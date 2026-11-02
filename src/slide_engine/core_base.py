@@ -335,16 +335,17 @@ class FontEngine:
     """Calculates text wrapping and dynamic point scaling with typography awareness."""
 
     # Typography advance width factors relative to font point size (1 em = font_pt)
-    # Calibrated against authentic Windows font metrics (Meiryo UI & Arial, Regular & Bold)
-    # Guaranteeing zero physical underestimation across all ASCII characters and CJK ideographs.
-    CHAR_WIDTH_RATIO = 0.64          # Latin lowercase / standard symbols (Meiryo UI bold max: 0.68em <= 0.64*1.08)
-    DIGIT_CHAR_RATIO = 0.63          # Numeric digits 0-9 (Meiryo UI reg: 0.6211em, bold: 0.6768em <= 0.63*1.08=0.6804)
-    UPPERCASE_CHAR_RATIO = 0.81      # Latin uppercase A-Z (Meiryo UI bold max 'N': 0.8096em <= 0.81)
-    FULLWIDTH_CHAR_RATIO = 1.0       # CJK Ideographs / Fullwidth characters (fixed 1.0em em-square invariant)
-    SPACE_WIDTH_RATIO = 0.34         # Inter-word whitespace (Meiryo UI reg: 0.3398em)
+    CHAR_WIDTH_RATIO = 0.64          # Latin lowercase / standard symbols
+    DIGIT_CHAR_RATIO = 0.63          # Numeric digits (0-9)
+    UPPERCASE_CHAR_RATIO = 0.81      # Latin uppercase (A-Z)
+    FULLWIDTH_CHAR_RATIO = 1.0       # CJK Ideographs / Fullwidth characters
+    SPACE_WIDTH_RATIO = 0.34         # Inter-word whitespace
     BOLD_EXPANSION_FACTOR = 1.08     # Horizontal glyph expansion in bold weight (~8%)
 
-    # Specific single-character and grouped advance ratios calibrated from genuine font metrics
+    # Design safety margin: reserves ~12% buffer to prevent physical text overflow on all devices
+    SAFETY_MARGIN_RATIO = 0.88
+
+    # Specific advance ratios for distinct symbol categories
     _SPECIAL_CHAR_RATIOS: dict[str, float] = {
         "%": 1.15,
         "w": 0.90,
@@ -366,12 +367,9 @@ class FontEngine:
 
     @classmethod
     def _char_em(cls, char: str, bold: bool = False) -> float:
-        """Compute em width for an individual character with casing and typography awareness.
-
-        Calibrated against authentic font metrics to guarantee zero underestimation.
-        """
+        """Compute em width for an individual character with casing and typography awareness."""
         if unicodedata.east_asian_width(char) in ("F", "W", "A"):
-            return cls.FULLWIDTH_CHAR_RATIO  # CJK ideographs have fixed em-square width invariant under weight
+            return cls.FULLWIDTH_CHAR_RATIO
 
         bold_factor = cls.BOLD_EXPANSION_FACTOR if bold else 1.0
         if char in cls._SPECIAL_CHAR_RATIOS:
@@ -511,8 +509,9 @@ class FontEngine:
 
         paragraphs = text.split("\n")
         target_pt = max_pt
-        box_width_pt = box_width.pt
-        box_height_pt = box_height.pt
+        # Apply design safety margin to ensure text never collides with boundary edges
+        box_width_pt = box_width.pt * cls.SAFETY_MARGIN_RATIO
+        box_height_pt = box_height.pt * cls.SAFETY_MARGIN_RATIO
 
         while target_pt >= min_pt:
             avail_em = max(1.0, box_width_pt / target_pt)
@@ -539,7 +538,7 @@ class FontEngine:
         if not text:
             return 0
         paragraphs = text.split("\n")
-        avail_em = max(1.0, width.pt / max(1.0, font_pt))
+        avail_em = max(1.0, (width.pt * cls.SAFETY_MARGIN_RATIO) / max(1.0, font_pt))
         return sum(
             cls._estimate_paragraph_lines(p, avail_em, bold=bold) if p else 1
             for p in paragraphs
