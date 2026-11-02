@@ -45,10 +45,12 @@
    - 1つの関数の循環的複雑度は最大 **10**（`max-complexity = 10`）に制限されている。
    - 不要な深いネストを避け、可読性の高い関数構造を保て。
 6. **物理レイアウト不変量（Physical Invariants）の厳守:**
-   - **可読性フォント下限:** すべてのテキストは `min_pt=8.0` を下限とし、`FontEngine.calculate_font_size` で動的縮小せよ。
+   - **可読性フォント下限:** すべてのテキストは `min_pt=8.0` を下限とし、`FontEngine.calculate_font_size` で動的縮小せよ。太字を使用する場合は文字幅膨張（1.08倍）が生じるため、必ず `bold=True` を渡して計算せよ。
    - **コンテンツシェイプの最小サイズ:** テキスト、表、またはチャートを持つ図形は `width >= Inches(0.35)` かつ `height >= Inches(0.20)` でなければならない。
    - **非コンテンツ補助図形:** コネクタ線や区切り線などの補助図形は、正の寸法（`width > 0, height > 0`）でありスライド内に収まっていれば良い。
    - **テキスト衝突の禁止:** テキストを持つシェイプ同士が物理的に重なってはならない。余白とゾーン（Y座標帯）を明確に分離せよ。
+   - **チャート内フォント統制と系列整合性:** チャート（`shape.has_chart`）を描画する際は、凡例フォントサイズ（`legend.font.size`）、カテゴリ軸・数値軸のフォントサイズ（`tick_labels.font.size`）を必ず `8.0pt〜12.0pt` の範囲で明示設定せよ。また円グラフ（`pie`）は OpenXML 仕様上単一系列のみサポートされるため、`len(series) == 1` をバリデーションで強制せよ。
+   - **コネクタ幾何トポロジー保存:** 連続するステップを線で結ぶコンポーネント（ウォーターフォール等）は、直前ステップの物理終端 Y 座標を次ステップの始端 Y 座標へ確実に引き継ぎ（Chained Placement）、コネクタ線とバーの接点を 1 EMU の狂いもなく完全一致させよ。
 7. **厳格な型アノテーション（Mypy `--strict`）:**
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（プライベート関数含む）に完全な型ヒントを付与せよ。
 
@@ -183,13 +185,15 @@ ShapeBuilder.add_styled_textbox(
 tb = ShapeBuilder.add_textbox(slide, text_box, margin_zero=True)
 tf = tb.text_frame
 
-# 手動での動的フォント計算
+# 手動での動的フォント計算（太字を適用する場合は必ず bold=True を渡して字幅膨張を計算させる）
 fitted_size = FontEngine.calculate_font_size(
     text="1,250",
     box_width=text_box.width,
     box_height=text_box.height,
     max_pt=36.0,
     min_pt=12.0,
+    bold=True,                         # 太字による水平膨張（1.08倍）を反映
+    space_after_pt=space_gap_pt * 0.8, # 段落後余白がある場合は必ず指定
 )
 p = tf.paragraphs[0]
 p.text = "1,250"
@@ -221,7 +225,7 @@ safe_w = clamp_length(box.width - gap, min_val=Inches(0.500), max_val=Inches(5.0
 1. **基底クラス:** 必ず `BasePayload`（`extra="forbid", frozen=True` 設定済み）を継承せよ。
 2. **文字列型:** `ShortText`（最大80文字）、`SafeText`（最大150文字）を使用せよ。
 3. **コレクション制約:** `list[...]` には必ず `Field(min_length=..., max_length=...)` を指定せよ。
-4. **分割密度検証:** 左右分割で幅が狭くなる場合に備え、`validate_split_density(self, pane_name: str, template_id: str) -> None` をオーバーライドして要素数制限を課せ。
+4. **分割密度検証:** 左右分割で幅が狭くなる場合に備え、`validate_split_density(self, pane_name: str, template_id: str) -> None` をオーバーライドして要素数制限を課せ。狭小ペイン（幅30%〜50%）では要素数だけでなく、行数に応じた文字数制約（例: テーブルで行数が多い場合は1セル22文字以下に抑えるなど）を行い、物理的縦溢れを確実に防止せよ。
 5. **サンプルデータの必須定義:**
    - `_SAMPLE_COREXX`: 単独ストレステスト用。**必ずコレクションの上限（`max_length`）いっぱいの要素数**で定義せよ。
    - `_SAMPLE_COREXX_SPLIT`: 分割ストレステスト用。狭小ペイン（幅30%）に収まる安全な要素数で定義せよ。

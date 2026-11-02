@@ -102,12 +102,12 @@ slide-engine --input examples/sample_deck.json --output output/presentation.pptx
 | `CORE-02` | アジェンダ (Agenda) | 目次・セクション中扉・現在地ハイライト（1〜8項目） | 不可 |
 | `CORE-10` | データテーブル (Table) | 可変構造化表（1〜8列 × 1〜15行）・特定行ハイライト | **対応** |
 | `CORE-20` | プロセスフロー (Process) | 時系列・業務ステップ（2〜6段階） | **対応** |
-| `CORE-30` | ネイティブチャート (Chart) | OpenXML 縦棒・横棒・折れ線・円グラフ | **対応** |
+| `CORE-30` | ネイティブチャート (Chart) | OpenXML 縦棒・横棒・折れ線・円グラフ（円グラフは単一系列のみ） | **対応** |
 | `CORE-40` | 2×2マトリクス (Matrix) | 縦軸・横軸ラベル付き4象限ポジショニングマップ | **対応** |
 | `CORE-50` | ビジュアル枠 (Visual Frame) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション | **対応** |
 | `CORE-60` | KPIカード (KPI Cards) | 重要指標ビッグナンバー並列カード（2〜4枚） | **対応** |
 | `CORE-70` | 左右対比 (Comparison) | Before/After・As-Is/To-Be 比較ボックス | **対応** |
-| `CORE-80` | ウォーターフォール (Waterfall) | 累積・増減ステップチャート（2〜8段階） | **対応** |
+| `CORE-80` | ウォーターフォール (Waterfall) | 累積・増減ステップチャート（2〜8段階、幾何トポロジー完全接続） | **対応** |
 
 ※ 具体的な入力 JSON の記述例については `examples/sample_deck.json` を参照してください。
 

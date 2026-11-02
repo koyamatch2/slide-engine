@@ -61,12 +61,13 @@ class Core10Payload(BasePayload):
                 f"{pane_name} table '{template_id}' in split layout exceeds legibility limit: "
                 f"{len(self.headers)} columns > 4 columns maximum."
             )
+        max_cell_len = 22 if len(self.rows) > 5 else 35
         for r_idx, row in enumerate(self.rows):
             for c_idx, cell in enumerate(row):
-                if len(cell) > 35:
+                if len(cell) > max_cell_len:
                     raise ValueError(
                         f"{pane_name} table '{template_id}' cell ({r_idx},{c_idx}) in split layout exceeds "
-                        f"density limit: {len(cell)} chars > 35 chars maximum."
+                        f"density limit: {len(cell)} chars > {max_cell_len} chars maximum."
                     )
 
 

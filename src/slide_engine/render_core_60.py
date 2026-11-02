@@ -125,6 +125,8 @@ def _render_kpi_card(
         val_avail_h,
         max_pt=38.0,
         min_pt=10.0,
+        space_after_pt=space_gap_pt * 0.8,
+        bold=True,
     )
 
     p_val = tf.add_paragraph()

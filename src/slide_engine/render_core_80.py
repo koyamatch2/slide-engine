@@ -88,7 +88,7 @@ SPEC = TemplateSpec(
 GAP_X = Inches(0.180)
 VAL_H = Inches(0.350)
 LABEL_H = Inches(0.450)
-MIN_BAR_H = Inches(0.200)
+MIN_BAR_H = Inches(0.040)
 CHART_GAP_Y = Inches(0.080)
 MIN_USABLE_H = Inches(1.000)
 MIN_AVAIL_BAR_SPACE = Inches(0.500)
@@ -204,6 +204,43 @@ def _render_connector(slide: Slide, curr_x: Length, bar_w: Length, gap_x: Length
     ShapeBuilder.add_card(slide, conn_box, bg_color=SlideMaster.COLORS["border"], border_width_pt=0.0)
 
 
+def _resolve_step_geometry(
+    step: WaterfallStep,
+    e_val: float,
+    scale: float,
+    max_v: float,
+    chart_area_top: Length,
+    chart_area_bottom: Length,
+    y_zero: Length,
+    prev_end_y: Length,
+) -> tuple[Length, Length, Length]:
+    """Resolve (bar_top, bar_h, curr_end_y) preserving vertical chaining topology."""
+    if step.is_total:
+        target_end_y = Length(chart_area_top + int(round((max_v - e_val) * scale)))
+        target_end_y = clamp_length(target_end_y, min_val=chart_area_top, max_val=chart_area_bottom)
+        raw_h = abs(int(target_end_y - y_zero))
+        bar_h = Length(max(int(MIN_BAR_H), raw_h))
+        if e_val >= 0:
+            bar_top = Length(max(int(chart_area_top), int(y_zero - bar_h)))
+            curr_end_y = bar_top
+        else:
+            bar_top = Length(min(int(chart_area_bottom - bar_h), int(y_zero)))
+            curr_end_y = Length(bar_top + bar_h)
+        return bar_top, bar_h, curr_end_y
+
+    delta_px = int(round(step.value * scale))
+    if step.value >= 0:
+        bar_h = Length(max(int(MIN_BAR_H), abs(delta_px)))
+        bar_top = Length(max(int(chart_area_top), int(prev_end_y - bar_h)))
+        curr_end_y = bar_top
+    else:
+        bar_h = Length(max(int(MIN_BAR_H), abs(delta_px)))
+        bar_top = Length(min(int(chart_area_bottom - bar_h), int(prev_end_y)))
+        curr_end_y = Length(bar_top + bar_h)
+
+    return bar_top, bar_h, curr_end_y
+
+
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
     """Render dynamic waterfall chart using relative shape coordinates.
 
@@ -220,7 +257,12 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     usable_h = clamp_length(chart_area_bottom - chart_area_top, min_val=MIN_USABLE_H)
 
     val_range = max_v - min_v
-    scale = float(usable_h / val_range) if val_range > 0 else 1.0
+    if val_range > 0.0:
+        scale = float(usable_h / val_range)
+        y_zero = Length(chart_area_top + int(round(max_v * scale)))
+    else:
+        scale = 1.0
+        y_zero = Length(chart_area_top + int(usable_h / 2))
 
     num_steps = len(payload.steps)
     gap_x = clamp_length(GAP_X, max_val=box.width * MAX_GAP_X_RATIO)
@@ -229,21 +271,19 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     bar_w = Length(int(avail_bar_space / num_steps))
 
     curr_x = box.left
-    for idx, (s_val, e_val, step) in enumerate(spans):
-        y_start = chart_area_top + int(round((max_v - s_val) * scale))
-        y_end = chart_area_top + int(round((max_v - e_val) * scale))
-        bar_top = Length(min(y_start, y_end))
-        bar_h = clamp_length(abs(y_start - y_end), min_val=MIN_BAR_H)
-
-        if bar_top + bar_h > chart_area_bottom:
-            bar_top = clamp_length(chart_area_bottom - bar_h, min_val=chart_area_top)
+    prev_end_y = y_zero
+    for idx, (_s_val, e_val, step) in enumerate(spans):
+        bar_top, bar_h, curr_end_y = _resolve_step_geometry(
+            step, e_val, scale, max_v,
+            chart_area_top, chart_area_bottom, y_zero, prev_end_y,
+        )
 
         bar_box = BoundingBox(curr_x, bar_top, bar_w, bar_h)
-        is_pos = (step.value >= 0) if step.is_total else (e_val >= s_val)
+        is_pos = (step.value >= 0) if step.is_total else (e_val >= _s_val)
         _render_step(slide, step, payload.unit, bar_box, is_pos, lbl_top, box.top)
 
         if idx < num_steps - 1:
-            conn_y = bar_top if e_val >= s_val else Length(bar_top + bar_h)
-            _render_connector(slide, curr_x, bar_w, gap_x, conn_y)
+            _render_connector(slide, curr_x, bar_w, gap_x, curr_end_y)
 
+        prev_end_y = curr_end_y
         curr_x = Length(curr_x + bar_w + gap_x)

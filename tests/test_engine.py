@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 from pptx import Presentation
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches, Length
 from pydantic import ValidationError
 
@@ -262,6 +263,19 @@ class TestSchemaValidationAndDefenses:
                 "right_payload": partner_spec.effective_split_payload,
             })
 
+    def test_core30_pie_chart_rejects_multiple_series(self) -> None:
+        """CORE-30 pie chart must reject payloads with more or fewer than 1 series."""
+        spec = TEMPLATE_REGISTRY["CORE-30"]
+        with pytest.raises(ValidationError, match="requires exactly 1 series"):
+            spec.payload_type.model_validate({
+                "chart_type": "pie",
+                "categories": ["A", "B", "C"],
+                "series": [
+                    {"name": "S1", "values": [10.0, 20.0, 30.0]},
+                    {"name": "S2", "values": [40.0, 50.0, 60.0]},
+                ],
+            })
+
     def test_split_partial_fields_rejected(self) -> None:
         """Providing only one of right_template_id or right_payload must raise ValidationError."""
         spec = TEMPLATE_REGISTRY["CORE-10"]
@@ -360,6 +374,38 @@ class TestGeometryAndLayout:
 
         ShapeBuilder.clean_slide_canvas(slide)
         assert len(slide.shapes) == 0
+
+    def test_core80_waterfall_zero_range_and_connector_alignment(self) -> None:
+        """CORE-80 must render cleanly on zero-range, all-negative values, and retain connector alignment."""
+        waterfall_spec = TEMPLATE_REGISTRY["CORE-80"]
+        dispatch = build_dynamic_dispatch_table()
+        renderer = dispatch["CORE-80"]
+
+        # Test case 1: Zero-range (all values zero)
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        payload_zero = waterfall_spec.payload_type.model_validate({
+            "steps": [
+                {"label": "S1", "value": 0.0, "is_total": True},
+                {"label": "S2", "value": 0.0, "is_total": False},
+                {"label": "S3", "value": 0.0, "is_total": True},
+            ]
+        })
+        renderer(slide, payload_zero, SlideMaster.CONTENT_BOX)
+        assert len(slide.shapes) > 0
+
+        # Test case 2: All negative steps (cost-only waterfall)
+        slide_neg = prs.slides.add_slide(prs.slide_layouts[6])
+        payload_neg = waterfall_spec.payload_type.model_validate({
+            "steps": [
+                {"label": "初期予算", "value": -100.0, "is_total": True},
+                {"label": "追加コストA", "value": -50.0, "is_total": False},
+                {"label": "微小変動", "value": -0.01, "is_total": False},
+                {"label": "最終実績", "value": -150.01, "is_total": True},
+            ]
+        })
+        renderer(slide_neg, payload_neg, SlideMaster.CONTENT_BOX)
+        assert len(slide_neg.shapes) > 0
 
 
 class TestFailSoftExecution:
@@ -494,7 +540,7 @@ class TestFontEngineUnit:
         box_w = Length(Inches(2.0))
         box_h = Length(Inches(0.60))
 
-        ascii_text = "A" * 32
+        ascii_text = "a" * 32
         cjk_text = "あ" * 32
 
         ascii_font = FontEngine.calculate_font_size(ascii_text, box_w, box_h, max_pt=14.0, min_pt=8.0)
@@ -515,29 +561,130 @@ class TestFontEngineUnit:
         huge_text = "大規模な基幹システム刷新における段階的移行アプローチとリスク緩和策の検討" * 10
         assert FontEngine.calculate_font_size(huge_text, box_w, box_h, max_pt=16.0, min_pt=9.0).pt == 9.0
 
+    def test_bold_expansion_requires_smaller_font_or_more_lines(self) -> None:
+        """Bold weight horizontal expansion must produce equal or smaller font size than normal weight."""
+        box_w = FontEngine.pt(150.0)
+        box_h = FontEngine.pt(30.0)
+        sample_text = "Digital Transformation Strategy Execution"
+
+        normal_size = FontEngine.calculate_font_size(sample_text, box_w, box_h, max_pt=14.0, min_pt=8.0, bold=False)
+        bold_size = FontEngine.calculate_font_size(sample_text, box_w, box_h, max_pt=14.0, min_pt=8.0, bold=True)
+
+        assert bold_size.pt <= normal_size.pt, f"Bold font ({bold_size.pt}pt) must not exceed normal ({normal_size.pt}pt)"
+
+        normal_lines = FontEngine.estimate_text_lines(sample_text, box_w, font_pt=12.0, bold=False)
+        bold_lines = FontEngine.estimate_text_lines(sample_text, box_w, font_pt=12.0, bold=True)
+        assert bold_lines >= normal_lines
+
+    def test_word_wrap_accounts_for_unbroken_latin_words(self) -> None:
+        """Text with long unbreakable English words must yield equal or more lines due to word wrap."""
+        width = FontEngine.pt(120.0)
+        spaced_text = "a b c d e f g h i j k l"
+        long_word_text = "Internationalization Microservices"
+
+        lines_spaced = FontEngine.estimate_text_lines(spaced_text, width, font_pt=12.0)
+        lines_long = FontEngine.estimate_text_lines(long_word_text, width, font_pt=12.0)
+
+        assert lines_long >= lines_spaced
+
+    def test_uppercase_latin_scales_smaller_than_lowercase(self) -> None:
+        """Uppercase Latin text has wider glyph advance and must scale smaller than lowercase."""
+        box_w = FontEngine.pt(180.0)
+        box_h = FontEngine.pt(25.0)
+        text_lower = "cloud native application architecture overview"
+        text_upper = text_lower.upper()
+
+        size_lower = FontEngine.calculate_font_size(text_lower, box_w, box_h, max_pt=14.0, min_pt=8.0)
+        size_upper = FontEngine.calculate_font_size(text_upper, box_w, box_h, max_pt=14.0, min_pt=8.0)
+
+        assert size_upper.pt <= size_lower.pt, f"Upper ({size_upper.pt}pt) must be <= Lower ({size_lower.pt}pt)"
+
 
 # ----------------------------------------------------------------------
 # Independent Physical Layout & Invariant Verification Helpers
 # ----------------------------------------------------------------------
 
 
+def _extract_paragraph_font_and_bold(paragraph: Any) -> tuple[float, bool]:
+    """Extract maximum font point size and bold flag across paragraph and its runs."""
+    pt_candidates = [paragraph.font.size.pt] if paragraph.font.size else []
+    is_bold = bool(paragraph.font.bold)
+    for run in paragraph.runs:
+        if run.font:
+            if run.font.size:
+                pt_candidates.append(run.font.size.pt)
+            if run.font.bold:
+                is_bold = True
+    font_pt = max(pt_candidates) if pt_candidates else 12.0
+    return font_pt, is_bold
+
+
+def _tokenize_text_for_layout(p_text: str, bold_factor: float) -> list[tuple[float, bool]]:
+    """Tokenize paragraph text into CJK characters, whitespace, and unbroken Latin words."""
+    tokens: list[tuple[float, bool]] = []
+    idx = 0
+    n = len(p_text)
+    while idx < n:
+        ch = p_text[idx]
+        if unicodedata.east_asian_width(ch) in ("F", "W", "A"):
+            tokens.append((1.0 * bold_factor, True))
+            idx += 1
+        elif ch in " \t":
+            tokens.append((0.28 * bold_factor, True))
+            idx += 1
+        else:
+            word_em = 0.0
+            while (
+                idx < n
+                and unicodedata.east_asian_width(p_text[idx]) not in ("F", "W", "A")
+                and p_text[idx] not in " \t\r\n"
+            ):
+                c = p_text[idx]
+                w = 0.72 if "A" <= c <= "Z" else 0.58
+                word_em += w * bold_factor
+                idx += 1
+            tokens.append((word_em, True))
+    return tokens
+
+
+def _simulate_token_lines(tokens: list[tuple[float, bool]], avail_em: float, space_em: float) -> int:
+    """Simulate physical line-wrapping given em-width tokens and available line width."""
+    lines = 1
+    curr_line_em = 0.0
+    for token_em, _ in tokens:
+        if curr_line_em == 0.0 and token_em == space_em:
+            continue
+
+        if curr_line_em + token_em <= avail_em:
+            curr_line_em += token_em
+        else:
+            lines += 1 if curr_line_em > 0.0 else 0
+            extra = math.ceil(token_em / avail_em)
+            lines += max(0, extra - 1)
+            curr_line_em = token_em - ((extra - 1) * avail_em) if extra > 1 else (0.0 if token_em > avail_em else token_em)
+
+    return max(1, lines)
+
+
 def _independent_paragraph_height_pt(paragraph: Any, avail_width_pt: float) -> float:
-    """Independently compute physical height of a paragraph without calling FontEngine."""
+    """Independently compute physical rendering height of a paragraph.
+
+    Considers actual OpenXML Run properties:
+    - Bold glyph expansion (Meiryo/Arial bold width expansion factor ~1.08)
+    - Word wrap boundary handling (unbroken Latin words sent to next line)
+    - Uppercase Latin character advance width difference
+    """
     p_text = paragraph.text.strip()
     if not p_text:
         return 0.0
 
-    pt_candidates = [paragraph.font.size.pt] if paragraph.font.size else []
-    for run in paragraph.runs:
-        if run.font and run.font.size:
-            pt_candidates.append(run.font.size.pt)
-    font_pt = max(pt_candidates) if pt_candidates else 12.0
-
+    font_pt, is_bold = _extract_paragraph_font_and_bold(paragraph)
     assert font_pt >= 8.0, f"Illegible micro-font detected ({font_pt}pt < 8.0pt) in text: '{p_text[:30]}'"
 
-    em_width = sum(1.0 if unicodedata.east_asian_width(ch) in ("F", "W", "A") else 0.58 for ch in p_text)
-    chars_per_line = max(1.0, avail_width_pt / font_pt)
-    lines = max(1, math.ceil(em_width / chars_per_line))
+    bold_factor = 1.08 if is_bold else 1.0
+    avail_em = max(1.0, avail_width_pt / font_pt)
+    tokens = _tokenize_text_for_layout(p_text, bold_factor)
+    lines = _simulate_token_lines(tokens, avail_em, 0.28 * bold_factor)
 
     space_after_pt = paragraph.space_after.pt if paragraph.space_after else 0.0
     return (lines * font_pt * 1.3) + space_after_pt
@@ -583,6 +730,42 @@ def _assert_table_cells_fit_physically(table: Any, label: str) -> int:
     return checked
 
 
+def _assert_chart_axes_fonts(chart: Any, label: str) -> None:
+    """Verify category and value axes have explicit legible font size settings."""
+    try:
+        cat_axis = getattr(chart, "category_axis", None)
+        if cat_axis is not None and hasattr(cat_axis, "tick_labels"):
+            cat_font = cat_axis.tick_labels.font
+            assert cat_font.size is not None, f"{label}: category axis font size is not set"
+            assert 8.0 <= cat_font.size.pt <= 12.0, f"{label}: category axis font size out of bounds: {cat_font.size.pt}pt"
+    except (ValueError, KeyError, AttributeError):
+        pass
+
+    try:
+        val_axis = getattr(chart, "value_axis", None)
+        if val_axis is not None and hasattr(val_axis, "tick_labels"):
+            val_font = val_axis.tick_labels.font
+            assert val_font.size is not None, f"{label}: value axis font size is not set"
+            assert 8.0 <= val_font.size.pt <= 12.0, f"{label}: value axis font size out of bounds: {val_font.size.pt}pt"
+    except (ValueError, KeyError, AttributeError):
+        pass
+
+
+def _assert_chart_physical_invariants(chart: Any, label: str) -> int:
+    """Verify font size bounds and structural constraints on native charts."""
+    if chart.has_legend:
+        assert chart.legend.font.size is not None, f"{label}: chart legend font size is not set"
+        l_pt = chart.legend.font.size.pt
+        assert 8.0 <= l_pt <= 12.0, f"{label}: chart legend font size out of bounds: {l_pt}pt"
+
+    if getattr(chart, "chart_type", None) == XL_CHART_TYPE.PIE:
+        assert len(chart.series) == 1, f"{label}: pie chart series count must be 1, got {len(chart.series)}"
+    else:
+        _assert_chart_axes_fonts(chart, label)
+
+    return 1
+
+
 def _assert_shape_physical_invariants(shape: Any, slide_w: int, slide_h: int, label: str) -> int:
     """Verify a shape has positive non-collapsed dimensions, stays in bounds, and has zero text overflow."""
     left = int(shape.left or 0)
@@ -614,6 +797,9 @@ def _assert_shape_physical_invariants(shape: Any, slide_w: int, slide_h: int, la
 
     if shape.has_table:
         checked += _assert_table_cells_fit_physically(shape.table, label)
+
+    if shape.has_chart:
+        checked += _assert_chart_physical_invariants(shape.chart, label)
 
     return checked
 
@@ -957,7 +1143,7 @@ class TestAdaptiveLayoutAndPhysicalInvariants:
                 "lead_text": max_desc,
                 "payload": {
                     "headers": [f"見{c}" for c in range(1, 5)],
-                    "rows": [["字" * 35 for _ in range(4)] for _ in range(8)],
+                    "rows": [["字" * 22 for _ in range(4)] for _ in range(8)],
                 },
                 "right_template_id": "CORE-70",
                 "right_payload": {

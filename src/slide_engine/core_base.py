@@ -321,11 +321,14 @@ class ParagraphSpec:
 
 
 class FontEngine:
-    """Calculates text wrapping and dynamic point scaling."""
+    """Calculates text wrapping and dynamic point scaling with typography awareness."""
 
-    # Approximate width per character relative to font size (Heuristic factor)
-    CHAR_WIDTH_RATIO = 0.58
-    FULLWIDTH_CHAR_RATIO = 1.0
+    # Typography advance width factors relative to font point size (1 em = font_pt)
+    CHAR_WIDTH_RATIO = 0.58          # Latin lowercase, digits, symbols
+    UPPERCASE_CHAR_RATIO = 0.72      # Latin uppercase (A-Z) advance width
+    FULLWIDTH_CHAR_RATIO = 1.0       # CJK Ideographs / Fullwidth characters
+    SPACE_WIDTH_RATIO = 0.28         # Standard inter-word whitespace
+    BOLD_EXPANSION_FACTOR = 1.08     # Horizontal glyph expansion in bold weight (~8%)
 
     @staticmethod
     def pt(size: float) -> Length:
@@ -333,15 +336,80 @@ class FontEngine:
         return Length(Pt(size))
 
     @classmethod
-    def _effective_text_em_width(cls, text: str) -> float:
-        """Compute effective width in em units using Unicode East Asian Width properties."""
+    def _effective_text_em_width(cls, text: str, bold: bool = False) -> float:
+        """Compute effective total width in em units using East Asian Width and character casing."""
+        bold_factor = cls.BOLD_EXPANSION_FACTOR if bold else 1.0
         total_em = 0.0
         for char in text:
             if unicodedata.east_asian_width(char) in ("F", "W", "A"):
-                total_em += cls.FULLWIDTH_CHAR_RATIO
+                total_em += cls.FULLWIDTH_CHAR_RATIO * bold_factor
+            elif "A" <= char <= "Z":
+                total_em += cls.UPPERCASE_CHAR_RATIO * bold_factor
+            elif char in " \t":
+                total_em += cls.SPACE_WIDTH_RATIO * bold_factor
             else:
-                total_em += cls.CHAR_WIDTH_RATIO
+                total_em += cls.CHAR_WIDTH_RATIO * bold_factor
         return total_em
+
+    @classmethod
+    def _tokenize_paragraph(cls, p_text: str, bold_factor: float) -> list[tuple[float, bool]]:
+        """Tokenize a paragraph into em-width tokens with breakability indicators."""
+        tokens: list[tuple[float, bool]] = []
+        idx = 0
+        n = len(p_text)
+        while idx < n:
+            ch = p_text[idx]
+            if unicodedata.east_asian_width(ch) in ("F", "W", "A"):
+                tokens.append((cls.FULLWIDTH_CHAR_RATIO * bold_factor, True))
+                idx += 1
+            elif ch in " \t":
+                tokens.append((cls.SPACE_WIDTH_RATIO * bold_factor, True))
+                idx += 1
+            else:
+                word_em = 0.0
+                while (
+                    idx < n
+                    and unicodedata.east_asian_width(p_text[idx]) not in ("F", "W", "A")
+                    and p_text[idx] not in " \t\r\n"
+                ):
+                    c = p_text[idx]
+                    w = cls.UPPERCASE_CHAR_RATIO if "A" <= c <= "Z" else cls.CHAR_WIDTH_RATIO
+                    word_em += w * bold_factor
+                    idx += 1
+                tokens.append((word_em, True))
+        return tokens
+
+    @staticmethod
+    def _wrap_tokens(
+        tokens: list[tuple[float, bool]],
+        avail_em: float,
+        space_em: float,
+    ) -> int:
+        """Simulate greedy line-wrapping for a sequence of tokens."""
+        lines = 1
+        curr_line_em = 0.0
+        for token_em, _ in tokens:
+            if curr_line_em == 0.0 and token_em == space_em:
+                continue
+
+            if curr_line_em + token_em <= avail_em:
+                curr_line_em += token_em
+            else:
+                lines += 1 if curr_line_em > 0.0 else 0
+                extra = math.ceil(token_em / avail_em)
+                lines += max(0, extra - 1)
+                curr_line_em = token_em - ((extra - 1) * avail_em) if extra > 1 else (0.0 if token_em > avail_em else token_em)
+
+        return max(1, lines)
+
+    @classmethod
+    def _estimate_paragraph_lines(cls, p_text: str, avail_em: float, bold: bool = False) -> int:
+        """Estimate lines for a single paragraph taking word wrap into account."""
+        if not p_text:
+            return 1
+        bold_factor = cls.BOLD_EXPANSION_FACTOR if bold else 1.0
+        tokens = cls._tokenize_paragraph(p_text, bold_factor)
+        return cls._wrap_tokens(tokens, avail_em, cls.SPACE_WIDTH_RATIO * bold_factor)
 
     @classmethod
     def calculate_font_size(
@@ -353,6 +421,7 @@ class FontEngine:
         min_pt: float = 9.0,
         line_height_multiplier: float = 1.3,
         space_after_pt: float = 0.0,
+        bold: bool = False,
     ) -> Length:
         """Compute the optimal font size to fit text within the target bounding box.
 
@@ -364,6 +433,7 @@ class FontEngine:
             min_pt: Minimum font size in points.
             line_height_multiplier: Inter-line spacing multiplier.
             space_after_pt: Optional extra space after paragraph in points.
+            bold: Whether font has bold weight (applies horizontal expansion).
 
         Returns:
             Optimal Pt value.
@@ -371,17 +441,17 @@ class FontEngine:
         if not text:
             return cls.pt(max_pt)
 
-        # Precompute paragraph em widths once to avoid expensive repetitive scans in search loop
         paragraphs = text.split("\n")
-        para_specs = [(cls._effective_text_em_width(p) if p else 0.0, bool(p)) for p in paragraphs]
-
         target_pt = max_pt
         box_width_pt = box_width.pt
         box_height_pt = box_height.pt
 
         while target_pt >= min_pt:
             avail_em = max(1.0, box_width_pt / target_pt)
-            lines_count = cls._estimate_line_count(para_specs, avail_em)
+            lines_count = sum(
+                cls._estimate_paragraph_lines(p, avail_em, bold=bold) if p else 1
+                for p in paragraphs
+            )
             total_text_height = (lines_count * target_pt * line_height_multiplier) + space_after_pt
             if total_text_height <= box_height_pt:
                 return cls.pt(target_pt)
@@ -389,33 +459,30 @@ class FontEngine:
 
         return cls.pt(min_pt)
 
-    @staticmethod
-    def _estimate_line_count(para_specs: list[tuple[float, bool]], avail_em: float) -> int:
-        """Estimate lines needed across all paragraphs with zero deep nesting."""
-        lines = 0
-        for eff_em, is_non_empty in para_specs:
-            if not is_non_empty:
-                lines += 1
-            else:
-                lines += max(1, math.ceil(eff_em / avail_em))
-        return lines
-
     @classmethod
-    def estimate_text_lines(cls, text: str, width: Length, font_pt: float) -> int:
+    def estimate_text_lines(
+        cls,
+        text: str,
+        width: Length,
+        font_pt: float,
+        bold: bool = False,
+    ) -> int:
         """Estimate lines required to wrap text within available width at given font size."""
         if not text:
             return 0
         paragraphs = text.split("\n")
-        para_specs = [(cls._effective_text_em_width(p) if p else 0.0, bool(p)) for p in paragraphs]
         avail_em = max(1.0, width.pt / max(1.0, font_pt))
-        return cls._estimate_line_count(para_specs, avail_em)
+        return sum(
+            cls._estimate_paragraph_lines(p, avail_em, bold=bold) if p else 1
+            for p in paragraphs
+        )
 
 
 def _compute_spec_min_lines(spec: ParagraphSpec, width: Length) -> int:
     """Calculate minimum line count for a paragraph spec using its min_pt."""
     if not spec.text or not spec.text.strip():
         return 0
-    return max(1, FontEngine.estimate_text_lines(spec.text, width, spec.min_pt))
+    return max(1, FontEngine.estimate_text_lines(spec.text, width, spec.min_pt, bold=spec.bold))
 
 
 def _resolve_stack_spaces(
@@ -566,7 +633,43 @@ class ShapeBuilder:
         return chart_data
 
     @staticmethod
+    def _style_chart_axes(chart: Any, font_family: str) -> None:
+        """Apply uniform legible font styling to category and value axes."""
+        try:
+            cat_axis = getattr(chart, "category_axis", None)
+            if cat_axis is not None and hasattr(cat_axis, "tick_labels"):
+                cat_axis.tick_labels.font.name = font_family
+                cat_axis.tick_labels.font.size = FontEngine.pt(8.5)
+        except (ValueError, KeyError, AttributeError):
+            pass
+
+        try:
+            val_axis = getattr(chart, "value_axis", None)
+            if val_axis is not None and hasattr(val_axis, "tick_labels"):
+                val_axis.tick_labels.font.name = font_family
+                val_axis.tick_labels.font.size = FontEngine.pt(8.5)
+        except (ValueError, KeyError, AttributeError):
+            pass
+
+    @staticmethod
+    def _style_chart_fills(chart: Any, chart_type: XL_CHART_TYPE, series_colors: Sequence[RGBColor]) -> None:
+        """Apply solid fills to series or individual pie slices."""
+        if not series_colors:
+            return
+
+        if chart_type == XL_CHART_TYPE.PIE:
+            if chart.series and len(chart.series) > 0:
+                for idx, point in enumerate(chart.series[0].points):
+                    point.format.fill.solid()
+                    point.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
+        else:
+            for idx, series_obj in enumerate(chart.series):
+                series_obj.format.fill.solid()
+                series_obj.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
+
+    @classmethod
     def add_styled_chart(
+        cls,
         slide: Slide,
         chart_type: XL_CHART_TYPE,
         box: BoundingBox,
@@ -588,12 +691,10 @@ class ShapeBuilder:
         chart.legend.position = XL_LEGEND_POSITION.TOP
         chart.legend.include_in_layout = False
         chart.legend.font.name = font_family
+        chart.legend.font.size = FontEngine.pt(9.0)
 
-        if series_colors:
-            for idx, series_obj in enumerate(chart.series):
-                rgb_color = series_colors[idx % len(series_colors)]
-                series_obj.format.fill.solid()
-                series_obj.format.fill.fore_color.rgb = rgb_color
+        cls._style_chart_axes(chart, font_family)
+        cls._style_chart_fills(chart, chart_type, series_colors)
 
     @staticmethod
     def clean_slide_canvas(slide: Slide) -> None:
@@ -667,6 +768,7 @@ class ShapeBuilder:
             max_pt=max_pt,
             min_pt=min_pt,
             space_after_pt=space_after_pt or 0.0,
+            bold=bold,
         )
         p.font.bold = bold
         p.font.color.rgb = SlideMaster.COLORS[color_key]

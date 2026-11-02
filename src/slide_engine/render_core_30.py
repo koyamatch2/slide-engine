@@ -33,8 +33,8 @@ class Core30Payload(BasePayload):
     series: list[ChartSeries] = Field(min_length=1, max_length=6)
 
     @model_validator(mode="after")
-    def validate_series_length(self) -> Core30Payload:
-        """Validate that all series have exactly the same length as categories."""
+    def validate_chart_integrity(self) -> Core30Payload:
+        """Validate series lengths match categories, and enforce single series for pie charts."""
         expected_len = len(self.categories)
         for s in self.series:
             if len(s.values) != expected_len:
@@ -43,6 +43,9 @@ class Core30Payload(BasePayload):
                     f"categories length ({expected_len})."
                 )
                 raise ValueError(msg)
+        if self.chart_type == "pie" and len(self.series) != 1:
+            msg = f"Pie chart ('{self.chart_type}') requires exactly 1 series, got {len(self.series)}."
+            raise ValueError(msg)
         return self
 
     def validate_split_density(self, pane_name: str, template_id: str) -> None:
@@ -82,7 +85,15 @@ _INVALID_SAMPLES_CORE30: list[dict[str, Any]] = [
         "chart_type": "column",
         "categories": ["Q1", "Q2", "Q3"],
         "series": [{"name": "Revenue", "values": [10.0, 20.0]}],
-    }
+    },
+    {
+        "chart_type": "pie",
+        "categories": ["A", "B", "C"],
+        "series": [
+            {"name": "Series 1", "values": [10.0, 20.0, 30.0]},
+            {"name": "Series 2", "values": [40.0, 50.0, 60.0]},
+        ],
+    },
 ]
 
 SPEC = TemplateSpec(
@@ -116,7 +127,7 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
 
     xl_chart_type = CHART_TYPE_MAP.get(payload.chart_type, XL_CHART_TYPE.COLUMN_CLUSTERED)
 
-    color_keys = ["primary", "secondary", "accent", "border", "fallback_text"]
+    color_keys = ["primary", "secondary", "accent", "border", "text_muted", "fallback_bg"]
     series_colors = [SlideMaster.COLORS[k] for k in color_keys]
 
     ShapeBuilder.add_styled_chart(
