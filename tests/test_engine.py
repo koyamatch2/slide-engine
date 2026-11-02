@@ -474,6 +474,9 @@ class TestFailSoftExecution:
         notes = prs.slides[0].notes_slide.notes_text_frame.text
         assert "Simulated Database Render Failure" in notes
 
+        # Fallback slide itself must strictly conform to physical invariants
+        _assert_deck_physical_integrity(prs, 1, "FallbackSlide")
+
     def test_cli_fail_on_fallback_success(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -575,6 +578,28 @@ class TestFailSoftExecution:
         assert exc_info.value.code == 4
         captured = capsys.readouterr()
         assert "Strict Generation Failure: 1 slide(s)" in captured.err
+
+    def test_core00_saturated_dump_physical_integrity(self) -> None:
+        """CORE-00 fallback slide with saturated payload dump must satisfy all physical invariants."""
+        fallback_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if s.is_fallback)
+        fallback_spec = TEMPLATE_REGISTRY[fallback_tid]
+        dispatch_table = build_dynamic_dispatch_table()
+        renderer = dispatch_table[fallback_tid]
+
+        prs = _initialize_presentation("corporate_blue")
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        ShapeBuilder.clean_slide_canvas(slide)
+
+        saturated_payload = fallback_spec.payload_type.model_validate(
+            {
+                "error_title": "大規模分散システム刷新レンダリング例外ハンドリング検証",
+                "error_message": "PostgreSQL接続プール枯渇によるタイムアウト例外が発生しました。",
+                "raw_payload_dump": json.dumps({"key_" + str(i): "value_" + str(i) for i in range(100)}),
+            }
+        )
+        renderer(slide, saturated_payload, SlideMaster.CONTENT_BOX)
+
+        _assert_deck_physical_integrity(prs, 1, "SaturatedCore00")
 
 
 class TestFontEngineUnit:
@@ -725,7 +750,10 @@ def _assert_text_frame_fits_physically(
                 )
                 font_sizes.append(r_pt)
 
-        pt_val = max(font_sizes) if font_sizes else 12.0
+        assert len(font_sizes) > 0, (
+            f"{label} p[{p_idx}]: font size is missing (None); must be explicitly set on paragraph or runs"
+        )
+        pt_val = max(font_sizes)
         assert pt_val >= 8.0, (
             f"{label} p[{p_idx}]: font size illegibly small ({pt_val}pt < 8.0pt) in {p_text[:30]!r}"
         )
@@ -1093,6 +1121,13 @@ class TestTypographyAndSafetyGuards:
         r.font.size = FontEngine.pt(6.5)
         with pytest.raises(AssertionError, match="run font size illegibly small"):
             _assert_text_frame_fits_physically(tb.text_frame, 100.0, 20.0, "MicrofontRunTest")
+
+        # Missing font size detection test (neither paragraph nor run has font size)
+        p.text = "フォント未指定テキスト"
+        p.line_spacing = FontEngine.pt(12.0)
+        p.font.size = None
+        with pytest.raises(AssertionError, match="font size is missing"):
+            _assert_text_frame_fits_physically(tb.text_frame, 100.0, 20.0, "MissingFontSizeTest")
 
 
 class TestAdaptiveLayoutAndPhysicalInvariants:

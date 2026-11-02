@@ -125,6 +125,7 @@ def _render_kpi_card(
         val_avail_h,
         max_pt=38.0,
         min_pt=10.0,
+        line_height_multiplier=1.2,
         space_after_pt=space_gap_pt * 0.8,
         bold=True,
     )
