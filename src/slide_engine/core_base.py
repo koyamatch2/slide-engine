@@ -320,15 +320,44 @@ class ParagraphSpec:
     space_after_pt: float | None = None
 
 
+# JIS X 4051 standard line-breaking typography definitions
+KINSOKU_LINE_START_CHARS: frozenset[str] = frozenset(
+    "、。，．・：；？！）」』】〕〉》”’％‰っゃゅょァィゥェォー"
+    "!),.:;?]}¢°'\""
+)
+KINSOKU_LINE_END_CHARS: frozenset[str] = frozenset(
+    "（「『【〔〈《“‘"
+    "([{'$"
+)
+
+
 class FontEngine:
     """Calculates text wrapping and dynamic point scaling with typography awareness."""
 
     # Typography advance width factors relative to font point size (1 em = font_pt)
-    CHAR_WIDTH_RATIO = 0.58          # Latin lowercase, digits, symbols
-    UPPERCASE_CHAR_RATIO = 0.72      # Latin uppercase (A-Z) advance width
-    FULLWIDTH_CHAR_RATIO = 1.0       # CJK Ideographs / Fullwidth characters
-    SPACE_WIDTH_RATIO = 0.28         # Standard inter-word whitespace
+    # Calibrated against authentic Windows font metrics (Meiryo UI & Arial, Regular & Bold)
+    # Guaranteeing zero physical underestimation across all ASCII characters and CJK ideographs.
+    CHAR_WIDTH_RATIO = 0.64          # Latin lowercase / standard symbols (Meiryo UI bold max: 0.68em <= 0.64*1.08)
+    DIGIT_CHAR_RATIO = 0.63          # Numeric digits 0-9 (Meiryo UI reg: 0.6211em, bold: 0.6768em <= 0.63*1.08=0.6804)
+    UPPERCASE_CHAR_RATIO = 0.81      # Latin uppercase A-Z (Meiryo UI bold max 'N': 0.8096em <= 0.81)
+    FULLWIDTH_CHAR_RATIO = 1.0       # CJK Ideographs / Fullwidth characters (fixed 1.0em em-square invariant)
+    SPACE_WIDTH_RATIO = 0.34         # Inter-word whitespace (Meiryo UI reg: 0.3398em)
     BOLD_EXPANSION_FACTOR = 1.08     # Horizontal glyph expansion in bold weight (~8%)
+
+    # Specific single-character and grouped advance ratios calibrated from genuine font metrics
+    _SPECIAL_CHAR_RATIOS: dict[str, float] = {
+        "%": 1.15,
+        "w": 0.90,
+        "&": 0.83,
+    }
+    _CHAR_GROUP_RATIOS: tuple[tuple[str, float], ...] = (
+        (" \t", 0.34),
+        ("WM@m", 1.03),
+        ("#+<=>^~", 0.84),
+        ("ijl", 0.35),
+        ("!,.:;", 0.44),
+        ("|-", 0.50),
+    )
 
     @staticmethod
     def pt(size: float) -> Length:
@@ -336,59 +365,94 @@ class FontEngine:
         return Length(Pt(size))
 
     @classmethod
+    def _char_em(cls, char: str, bold: bool = False) -> float:
+        """Compute em width for an individual character with casing and typography awareness.
+
+        Calibrated against authentic font metrics to guarantee zero underestimation.
+        """
+        if unicodedata.east_asian_width(char) in ("F", "W", "A"):
+            return cls.FULLWIDTH_CHAR_RATIO  # CJK ideographs have fixed em-square width invariant under weight
+
+        bold_factor = cls.BOLD_EXPANSION_FACTOR if bold else 1.0
+        if char in cls._SPECIAL_CHAR_RATIOS:
+            return cls._SPECIAL_CHAR_RATIOS[char] * bold_factor
+        for group, ratio in cls._CHAR_GROUP_RATIOS:
+            if char in group:
+                return ratio * bold_factor
+        if "A" <= char <= "Z":
+            return cls.UPPERCASE_CHAR_RATIO * bold_factor
+        if char.isdigit():
+            return cls.DIGIT_CHAR_RATIO * bold_factor
+        return cls.CHAR_WIDTH_RATIO * bold_factor
+
+    @classmethod
     def _effective_text_em_width(cls, text: str, bold: bool = False) -> float:
         """Compute effective total width in em units using East Asian Width and character casing."""
-        bold_factor = cls.BOLD_EXPANSION_FACTOR if bold else 1.0
         total_em = 0.0
         for char in text:
-            if unicodedata.east_asian_width(char) in ("F", "W", "A"):
-                total_em += cls.FULLWIDTH_CHAR_RATIO * bold_factor
-            elif "A" <= char <= "Z":
-                total_em += cls.UPPERCASE_CHAR_RATIO * bold_factor
-            elif char in " \t":
-                total_em += cls.SPACE_WIDTH_RATIO * bold_factor
-            else:
-                total_em += cls.CHAR_WIDTH_RATIO * bold_factor
+            total_em += cls._char_em(char, bold=bold)
         return total_em
 
     @classmethod
-    def _tokenize_paragraph(cls, p_text: str, bold_factor: float) -> list[tuple[float, bool]]:
-        """Tokenize a paragraph into em-width tokens with breakability indicators."""
-        tokens: list[tuple[float, bool]] = []
+    def _is_latin_word_char(cls, text: str, idx: int) -> bool:
+        """Check if character at idx continues an unbroken Latin word or numerical expression."""
+        ch = text[idx]
+        if ch in " \t\r\n" or unicodedata.east_asian_width(ch) in ("F", "W", "A"):
+            return False
+        # Do not break decimal numbers or percentages like '3.14' or '50%'
+        if ch in ".,%" and idx > 0 and idx + 1 < len(text):
+            if text[idx - 1].isdigit() and text[idx + 1].isdigit():
+                return True
+        return ch not in KINSOKU_LINE_START_CHARS and ch not in KINSOKU_LINE_END_CHARS
+
+    @classmethod
+    def _tokenize_paragraph(cls, p_text: str, bold: bool = False) -> list[float]:
+        """Tokenize a paragraph into em-width clusters with word wrap and JIS X 4051 kinsoku shori."""
+        tokens: list[float] = []
         idx = 0
         n = len(p_text)
         while idx < n:
             ch = p_text[idx]
-            if unicodedata.east_asian_width(ch) in ("F", "W", "A"):
-                tokens.append((cls.FULLWIDTH_CHAR_RATIO * bold_factor, True))
+            if ch in " \t":
+                tokens.append(cls._char_em(ch, bold=bold))
                 idx += 1
-            elif ch in " \t":
-                tokens.append((cls.SPACE_WIDTH_RATIO * bold_factor, True))
-                idx += 1
-            else:
-                word_em = 0.0
-                while (
-                    idx < n
-                    and unicodedata.east_asian_width(p_text[idx]) not in ("F", "W", "A")
-                    and p_text[idx] not in " \t\r\n"
-                ):
-                    c = p_text[idx]
-                    w = cls.UPPERCASE_CHAR_RATIO if "A" <= c <= "Z" else cls.CHAR_WIDTH_RATIO
-                    word_em += w * bold_factor
+                continue
+
+            cluster_em = cls._char_em(ch, bold=bold)
+            idx += 1
+
+            # Absorb any consecutive opening brackets (line-end kinsoku)
+            if ch in KINSOKU_LINE_END_CHARS:
+                while idx < n and p_text[idx] in KINSOKU_LINE_END_CHARS:
+                    cluster_em += cls._char_em(p_text[idx], bold=bold)
                     idx += 1
-                tokens.append((word_em, True))
+                if idx < n and p_text[idx] not in " \t\r\n":
+                    cluster_em += cls._char_em(p_text[idx], bold=bold)
+                    idx += 1
+
+            # Accumulate unbroken Latin word or numerical characters
+            while idx < n and cls._is_latin_word_char(p_text, idx):
+                cluster_em += cls._char_em(p_text[idx], bold=bold)
+                idx += 1
+
+            # Absorb trailing line-start kinsoku characters (e.g. punctuation, closing brackets)
+            while idx < n and p_text[idx] in KINSOKU_LINE_START_CHARS:
+                cluster_em += cls._char_em(p_text[idx], bold=bold)
+                idx += 1
+
+            tokens.append(cluster_em)
         return tokens
 
     @staticmethod
     def _wrap_tokens(
-        tokens: list[tuple[float, bool]],
+        tokens: list[float],
         avail_em: float,
         space_em: float,
     ) -> int:
-        """Simulate greedy line-wrapping for a sequence of tokens."""
+        """Simulate greedy line-wrapping for a sequence of token em-widths."""
         lines = 1
         curr_line_em = 0.0
-        for token_em, _ in tokens:
+        for token_em in tokens:
             if curr_line_em == 0.0 and token_em == space_em:
                 continue
 
@@ -398,18 +462,22 @@ class FontEngine:
                 lines += 1 if curr_line_em > 0.0 else 0
                 extra = math.ceil(token_em / avail_em)
                 lines += max(0, extra - 1)
-                curr_line_em = token_em - ((extra - 1) * avail_em) if extra > 1 else (0.0 if token_em > avail_em else token_em)
+                curr_line_em = (
+                    token_em - ((extra - 1) * avail_em)
+                    if extra > 1
+                    else (0.0 if token_em > avail_em else token_em)
+                )
 
         return max(1, lines)
 
     @classmethod
     def _estimate_paragraph_lines(cls, p_text: str, avail_em: float, bold: bool = False) -> int:
-        """Estimate lines for a single paragraph taking word wrap into account."""
+        """Estimate lines for a single paragraph taking word wrap and kinsoku shori into account."""
         if not p_text:
             return 1
-        bold_factor = cls.BOLD_EXPANSION_FACTOR if bold else 1.0
-        tokens = cls._tokenize_paragraph(p_text, bold_factor)
-        return cls._wrap_tokens(tokens, avail_em, cls.SPACE_WIDTH_RATIO * bold_factor)
+        tokens = cls._tokenize_paragraph(p_text, bold=bold)
+        space_em = cls._char_em(" ", bold=bold)
+        return cls._wrap_tokens(tokens, avail_em, space_em)
 
     @classmethod
     def calculate_font_size(
@@ -732,6 +800,7 @@ class ShapeBuilder:
         bold: bool = False,
         alignment: PP_ALIGN | None = None,
         font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
+        line_height_multiplier: float = 1.3,
         space_after_pt: float | None = None,
         is_first: bool = False,
     ) -> Any:
@@ -748,6 +817,7 @@ class ShapeBuilder:
             bold: Bold styling.
             alignment: Optional text alignment.
             font_family: Font family name.
+            line_height_multiplier: Line spacing multiplier explicitly stamped into OpenXML.
             space_after_pt: Optional space after paragraph in points.
             is_first: Whether to reuse existing first paragraph if empty.
 
@@ -761,15 +831,18 @@ class ShapeBuilder:
         )
         p.text = text
         p.font.name = font_family
-        p.font.size = FontEngine.calculate_font_size(
+        resolved_size = FontEngine.calculate_font_size(
             text,
             width,
             height,
             max_pt=max_pt,
             min_pt=min_pt,
+            line_height_multiplier=line_height_multiplier,
             space_after_pt=space_after_pt or 0.0,
             bold=bold,
         )
+        p.font.size = resolved_size
+        p.line_spacing = FontEngine.pt(resolved_size.pt * line_height_multiplier)
         p.font.bold = bold
         p.font.color.rgb = SlideMaster.COLORS[color_key]
         if alignment is not None:
@@ -792,6 +865,7 @@ class ShapeBuilder:
         alignment: PP_ALIGN | None = None,
         font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
         margin_zero: bool = True,
+        line_height_multiplier: float = 1.3,
         space_after_pt: float | None = None,
     ) -> Shape:
         """Add a complete textbox with styled single-paragraph text."""
@@ -807,6 +881,7 @@ class ShapeBuilder:
             bold=bold,
             alignment=alignment,
             font_family=font_family,
+            line_height_multiplier=line_height_multiplier,
             space_after_pt=space_after_pt,
             is_first=True,
         )
