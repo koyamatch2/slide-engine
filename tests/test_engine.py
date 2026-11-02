@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -685,7 +687,7 @@ def _assert_text_frame_fits_physically(
     label: str,
     margins: tuple[float, float, float, float] | None = None,
 ) -> int:
-    """Verify text frame content conforms to physical legibility, margin, and word wrap invariants."""
+    """Verify text frame content conforms to physical legibility, margin, word wrap, and vertical containment."""
     if not tf or not tf.text.strip():
         return 0
 
@@ -693,6 +695,18 @@ def _assert_text_frame_fits_physically(
     assert box_h_pt >= 12.0, f"{label}: text frame height collapsed ({box_h_pt:.1f}pt < 12pt)"
     assert tf.word_wrap is True, f"{label}: text frame word_wrap is disabled"
 
+    if margins is not None:
+        m_l, m_r, m_t, m_b = margins
+    else:
+        m_l = tf.margin_left.pt if getattr(tf, "margin_left", None) is not None else 0.0
+        m_r = tf.margin_right.pt if getattr(tf, "margin_right", None) is not None else 0.0
+        m_t = tf.margin_top.pt if getattr(tf, "margin_top", None) is not None else 0.0
+        m_b = tf.margin_bottom.pt if getattr(tf, "margin_bottom", None) is not None else 0.0
+
+    eff_w = max(1.0, box_w_pt - (m_l + m_r))
+    eff_h = max(1.0, box_h_pt - (m_t + m_b))
+
+    total_required_h_pt = 0.0
     # Verify each non-empty paragraph respects typography bounds and line spacing type
     for p_idx, p in enumerate(tf.paragraphs):
         p_text = p.text.strip()
@@ -707,6 +721,29 @@ def _assert_text_frame_fits_physically(
             assert isinstance(p.line_spacing, Length), (
                 f"{label} p[{p_idx}]: line_spacing must be stamped as absolute Length (spcPts), got {type(p.line_spacing)}"
             )
+            line_spacing_pt = p.line_spacing.pt
+        else:
+            line_spacing_pt = pt_val * 1.3
+
+        space_after_pt = p.space_after.pt if getattr(p, "space_after", None) is not None else 0.0
+
+        # Physical minimum width lower-bound:
+        # Fullwidth/CJK = 1.0em, ASCII/Latin = 0.5em, spaces = 0.25em.
+        # This is a strict lower bound that understates rather than overstates text width.
+        total_em = sum(
+            1.0 if unicodedata.east_asian_width(ch) in ("F", "W", "A")
+            else (0.25 if ch in " \t" else 0.5)
+            for ch in p_text
+        )
+        min_lines = max(1, math.ceil((total_em * pt_val) / eff_w))
+        total_required_h_pt += (min_lines * line_spacing_pt) + space_after_pt
+
+    # Assert content fits within effective frame height (allow 1.5pt rounding slack)
+    tolerance = 1.5
+    assert total_required_h_pt <= eff_h + tolerance, (
+        f"{label}: Text vertically overflows frame by {total_required_h_pt - eff_h:.2f}pt "
+        f"(required {total_required_h_pt:.1f}pt > effective {eff_h:.1f}pt, box_h={box_h_pt:.1f}pt)"
+    )
 
     return 1
 
@@ -937,11 +974,19 @@ class TestTypographyAndSafetyGuards:
 
     def test_font_engine_applies_safety_margin(self) -> None:
         """FontEngine must reserve SAFETY_MARGIN_RATIO (0.88) buffer to prevent boundary collisions."""
-        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(100.0), FontEngine.pt(20.0))
-        text = "企業価値向上に向けた事業戦略の再構築"
-        calc_pt = FontEngine.calculate_font_size(text, box.width, box.height, max_pt=14.0, min_pt=8.0)
-        assert 8.0 <= calc_pt.pt <= 14.0
-        assert FontEngine.SAFETY_MARGIN_RATIO == 0.88
+        # 10 fullwidth CJK characters = 10 em.
+        # In a 100pt wide box at 10pt font, without safety margin (1.00), 10em fits in exactly 1 line.
+        # Under SAFETY_MARGIN_RATIO (0.88), effective width is 88pt = 8.8em, forcing a wrap into 2 lines.
+        sample_text = "あ" * 10
+        box_w = FontEngine.pt(100.0)
+        lines = FontEngine.estimate_text_lines(sample_text, box_w, font_pt=10.0)
+        assert lines == 2, "10 fullwidth characters at 10pt in 100pt width must wrap to 2 lines under 0.88 safety margin"
+
+        # In a 1-line height budget (15pt), 10.0pt font fails because it wraps into 2 lines (~26pt),
+        # so calculate_font_size must reduce font below 10.0pt to fit within the safety margin.
+        box_h = FontEngine.pt(15.0)
+        calc_size = FontEngine.calculate_font_size(sample_text, box_w, box_h, max_pt=10.0, min_pt=7.0)
+        assert calc_size.pt < 10.0, "Font must scale down because safety margin forces wrap"
 
     def test_line_spacing_absolute_pts_guarded(self) -> None:
         """Paragraph line spacing must use Length Pt (<a:spcPts>) rather than float ratio (<a:spcPct>)."""
@@ -979,6 +1024,31 @@ class TestTypographyAndSafetyGuards:
         massive_text = "極限文字数負荷テストにおけるフェイルソフト動作検証用テキスト。" * 20
         calc_pt = FontEngine.calculate_font_size(massive_text, box_w, box_h, max_pt=14.0, min_pt=8.0)
         assert calc_pt.pt == 8.0
+
+    def test_text_frame_physical_containment_detects_overflow(self) -> None:
+        """_assert_text_frame_fits_physically must raise AssertionError when text overflows vertically."""
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        # Box width: 100pt, height: 20pt (can fit at most 1 line of 10pt text with 13pt line spacing)
+        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(100.0), FontEngine.pt(20.0))
+        tb = ShapeBuilder.add_textbox(slide, box)
+        p = tb.text_frame.paragraphs[0]
+        # 30 fullwidth characters in 100pt width at 8pt font (80pt width per line) wraps to ~3 lines (3 * 10.4pt = 31.2pt > 20pt)
+        p.text = "あ" * 30
+        p.font.size = FontEngine.pt(8.0)
+        p.line_spacing = FontEngine.pt(10.4)
+
+        with pytest.raises(AssertionError, match="Text vertically overflows frame"):
+            _assert_text_frame_fits_physically(tb.text_frame, 100.0, 20.0, "OverflowTest")
+
+        # Cell margin deduction test: Text fits in 20pt height without margins,
+        # but fails when top+bottom margins consume 10pt leaving only 10pt
+        p.text = "短文テキスト"  # 1 line at 8pt = 10.4pt height
+        # With margins (0, 0, 6.0, 6.0), eff_h = 20.0 - 12.0 = 8.0pt < 10.4pt
+        with pytest.raises(AssertionError, match="Text vertically overflows frame"):
+            _assert_text_frame_fits_physically(
+                tb.text_frame, 100.0, 20.0, "MarginOverflowTest", margins=(0.0, 0.0, 6.0, 6.0)
+            )
 
 
 class TestAdaptiveLayoutAndPhysicalInvariants:
