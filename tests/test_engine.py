@@ -12,12 +12,14 @@ Verifies:
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 import math
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pptx import Presentation
@@ -599,10 +601,100 @@ class TestFontEngineUnit:
 
         assert size_upper.pt <= size_lower.pt, f"Upper ({size_upper.pt}pt) must be <= Lower ({size_lower.pt}pt)"
 
+    def test_kinsoku_shori_accounts_for_line_overflow(self) -> None:
+        """Line-start kinsoku characters (e.g. Japanese punctuation) must prevent orphan line breaks."""
+        width = FontEngine.pt(120.0)
+        base_text = "物理モデル検証"
+        text_with_kinsoku = "物理モデル検証。"
+        lines_base = FontEngine.estimate_text_lines(base_text, width, font_pt=12.0)
+        lines_kinsoku = FontEngine.estimate_text_lines(text_with_kinsoku, width, font_pt=12.0)
+        assert lines_kinsoku >= lines_base
+
 
 # ----------------------------------------------------------------------
 # Independent Physical Layout & Invariant Verification Helpers
+# (Completely independent from FontEngine implementation to eliminate tautology)
 # ----------------------------------------------------------------------
+
+# Unicode UAX #14 line breaking character definitions for independent oracle
+_UAX14_LINE_START_PROHIBITED: frozenset[str] = frozenset(
+    "、。，．・：；？！）」』】〕〉》”’％‰っゃゅょァィゥェォー"
+    "!),.:;?]}¢°'\""
+)
+_UAX14_LINE_END_PROHIBITED: frozenset[str] = frozenset(
+    "（「『【〔〈《“‘"
+    "([{'$"
+)
+
+
+@dataclass(frozen=True)
+class _TypographicAtom:
+    """Unbreakable segment of text with physical advance width and whitespace indicator."""
+
+    text: str
+    advance_pt: float
+    is_whitespace: bool
+
+
+_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "font_metrics.json"
+
+
+@functools.lru_cache(maxsize=1)
+def _load_font_metrics_fixture() -> dict[str, Any]:
+    """Load authentic typography metrics extracted directly from genuine Windows fonts."""
+    if not _FIXTURE_PATH.exists():
+        raise FileNotFoundError(
+            f"Required typography ground-truth fixture not found: {_FIXTURE_PATH}. "
+            f"Run tests/tools/extract_font_metrics.py to generate it."
+        )
+    return cast(dict[str, Any], json.loads(_FIXTURE_PATH.read_text(encoding="utf-8")))
+
+
+def _resolve_metric_table_key(font_family: str | None, is_bold: bool) -> str:
+    fam = (font_family or "").lower()
+    if "arial" in fam:
+        return "arial_bold" if is_bold else "arial_regular"
+    return "meiryo_ui_bold" if is_bold else "meiryo_ui_regular"
+
+
+def _get_natural_line_height(font_family: str | None = None) -> float:
+    """Obtain natural line height multiplier directly from font OS/2 typo metrics."""
+    metrics_data = _load_font_metrics_fixture()
+    table_key = _resolve_metric_table_key(font_family, is_bold=False)
+    font_dict = metrics_data["fonts"].get(table_key, {})
+    return float(font_dict.get("header", {}).get("os2", {}).get("typo_line_height_em", 1.5))
+
+
+def _oracle_char_advance_pt(ch: str, font_pt: float, is_bold: bool, font_family: str | None = None) -> float:
+    """Compute physical character advance width in points using authentic font metrics fixture."""
+    metrics_data = _load_font_metrics_fixture()
+    table_key = _resolve_metric_table_key(font_family, is_bold)
+    font_dict = metrics_data["fonts"].get(table_key, {})
+    glyph_widths = font_dict.get("glyph_widths", {})
+    summaries = font_dict.get("summaries", {})
+
+    if ch in glyph_widths:
+        return float(glyph_widths[ch]) * font_pt
+
+    # East Asian font fallback: if font is Latin (e.g. Arial) and char is not present in its cmap,
+    # authentic PowerPoint renders CJK glyphs using the East Asian font (Meiryo UI).
+    if table_key.startswith("arial_"):
+        ea_fallback_key = "meiryo_ui_bold" if is_bold else "meiryo_ui_regular"
+        ea_glyph_widths = metrics_data["fonts"].get(ea_fallback_key, {}).get("glyph_widths", {})
+        if ch in ea_glyph_widths:
+            return float(ea_glyph_widths[ch]) * font_pt
+
+    # Fallback for unlisted characters: CJK ideographs/fullwidth occupy 1.0em invariant
+    eaw = unicodedata.east_asian_width(ch)
+    if eaw in ("F", "W", "A"):
+        return 1.0 * font_pt
+
+    # Non-CJK unlisted glyph: use conservative maximum from authentic font summaries
+    fallback_em = max(
+        float(summaries.get("ascii_upper_max", 1.0)),
+        float(summaries.get("ascii_lower_max", 1.0)),
+    )
+    return fallback_em * font_pt
 
 
 def _extract_paragraph_font_and_bold(paragraph: Any) -> tuple[float, bool]:
@@ -619,75 +711,150 @@ def _extract_paragraph_font_and_bold(paragraph: Any) -> tuple[float, bool]:
     return font_pt, is_bold
 
 
-def _tokenize_text_for_layout(p_text: str, bold_factor: float) -> list[tuple[float, bool]]:
-    """Tokenize paragraph text into CJK characters, whitespace, and unbroken Latin words."""
-    tokens: list[tuple[float, bool]] = []
-    idx = 0
-    n = len(p_text)
-    while idx < n:
-        ch = p_text[idx]
-        if unicodedata.east_asian_width(ch) in ("F", "W", "A"):
-            tokens.append((1.0 * bold_factor, True))
-            idx += 1
-        elif ch in " \t":
-            tokens.append((0.28 * bold_factor, True))
-            idx += 1
+def _extract_runs_data(paragraph: Any) -> list[tuple[str, float, bool, str | None]]:
+    """Extract list of (text, font_size_pt, is_bold, font_name) tuples across paragraph runs."""
+    default_pt = paragraph.font.size.pt if paragraph.font.size else 12.0
+    default_bold = bool(paragraph.font.bold)
+    default_name = paragraph.font.name if paragraph.font else None
+
+    runs_data: list[tuple[str, float, bool, str | None]] = []
+    if paragraph.runs:
+        for run in paragraph.runs:
+            r_text = run.text or ""
+            if not r_text:
+                continue
+            r_pt = run.font.size.pt if (run.font and run.font.size) else default_pt
+            r_bold = bool(run.font.bold) if (run.font and run.font.bold is not None) else default_bold
+            r_name = run.font.name if (run.font and run.font.name) else default_name
+            assert r_pt >= 8.0, f"Illegible micro-font detected ({r_pt}pt < 8.0pt) in run: {r_text[:30]!r}"
+            runs_data.append((r_text, r_pt, r_bold, r_name))
+    else:
+        p_text = paragraph.text or ""
+        if p_text:
+            assert default_pt >= 8.0, f"Illegible micro-font detected ({default_pt}pt < 8.0pt) in text: {p_text[:30]!r}"
+            runs_data.append((p_text, default_pt, default_bold, default_name))
+
+    return runs_data
+
+
+def _can_break_between(prev_ch: str, next_ch: str, text: str, next_idx: int) -> bool:
+    """Determine whether a line break opportunity exists between prev_ch and next_ch according to UAX #14."""
+    # UAX #14 LB14 / LB15 / LB16: Do not break before line-start prohibited characters
+    if next_ch in _UAX14_LINE_START_PROHIBITED:
+        return False
+    # UAX #14 LB13: Do not break after line-end prohibited characters
+    if prev_ch in _UAX14_LINE_END_PROHIBITED:
+        return False
+    # UAX #14 LB18: Break opportunities around whitespace
+    if prev_ch in " \t" or next_ch in " \t":
+        return True
+    # UAX #14 LB25: Do not break between Prefix Numeric (PR) and Numeric (NU)
+    # Examples: +120, -5%, ¥100, $50, ±2.5
+    if prev_ch in "+-±~〜¥$€£" and (next_ch.isdigit() or next_ch in ".,"):
+        return False
+    # UAX #14 LB25: Do not break between Numeric (NU) and Infix Numeric Separator (IS) or Postfix (PO)
+    if prev_ch in ".,%" and next_idx - 2 >= 0:
+        if text[next_idx - 2].isdigit() and next_ch.isdigit():
+            return False
+    if prev_ch.isdigit() and next_ch in "%°℃":
+        return False
+    # UAX #14 LB21: Do not break within unbroken Latin alphanumeric sequences
+    prev_is_latin = unicodedata.east_asian_width(prev_ch) not in ("F", "W", "A") and prev_ch.isalnum()
+    next_is_latin = unicodedata.east_asian_width(next_ch) not in ("F", "W", "A") and next_ch.isalnum()
+    if prev_is_latin and next_is_latin:
+        return False
+    return True
+
+
+def _slice_into_atoms(runs_data: list[tuple[str, float, bool, str | None]]) -> list[_TypographicAtom]:
+    """Slice character stream into unbreakable TypographicAtoms using UAX #14 break boundaries."""
+    char_items: list[tuple[str, float, bool]] = []
+    for text, pt, bold, font_name in runs_data:
+        for ch in text:
+            w = _oracle_char_advance_pt(ch, pt, bold, font_family=font_name)
+            char_items.append((ch, w, ch in " \t"))
+
+    if not char_items:
+        return []
+
+    atoms: list[_TypographicAtom] = []
+    n = len(char_items)
+    full_text = "".join(item[0] for item in char_items)
+
+    curr_chars: list[str] = [char_items[0][0]]
+    curr_advance: float = char_items[0][1]
+    curr_is_ws: bool = char_items[0][2]
+
+    for i in range(1, n):
+        prev_ch = char_items[i - 1][0]
+        next_ch = char_items[i][0]
+        next_w = char_items[i][1]
+        next_is_ws = char_items[i][2]
+
+        if curr_is_ws != next_is_ws or _can_break_between(prev_ch, next_ch, full_text, i):
+            atoms.append(_TypographicAtom("".join(curr_chars), curr_advance, curr_is_ws))
+            curr_chars = [next_ch]
+            curr_advance = next_w
+            curr_is_ws = next_is_ws
         else:
-            word_em = 0.0
-            while (
-                idx < n
-                and unicodedata.east_asian_width(p_text[idx]) not in ("F", "W", "A")
-                and p_text[idx] not in " \t\r\n"
-            ):
-                c = p_text[idx]
-                w = 0.72 if "A" <= c <= "Z" else 0.58
-                word_em += w * bold_factor
-                idx += 1
-            tokens.append((word_em, True))
-    return tokens
+            curr_chars.append(next_ch)
+            curr_advance += next_w
+
+    if curr_chars:
+        atoms.append(_TypographicAtom("".join(curr_chars), curr_advance, curr_is_ws))
+
+    return atoms
 
 
-def _simulate_token_lines(tokens: list[tuple[float, bool]], avail_em: float, space_em: float) -> int:
-    """Simulate physical line-wrapping given em-width tokens and available line width."""
+def _simulate_independent_wrap(atoms: list[_TypographicAtom], avail_w_pt: float) -> int:
+    """Simulate physical lines needed for atoms on a line of avail_w_pt width."""
+    if not atoms:
+        return 0
     lines = 1
-    curr_line_em = 0.0
-    for token_em, _ in tokens:
-        if curr_line_em == 0.0 and token_em == space_em:
+    curr_line_w = 0.0
+    for atom in atoms:
+        # Skip leading whitespace at the beginning of a line
+        if curr_line_w == 0.0 and atom.is_whitespace:
             continue
 
-        if curr_line_em + token_em <= avail_em:
-            curr_line_em += token_em
+        if curr_line_w + atom.advance_pt <= avail_w_pt:
+            curr_line_w += atom.advance_pt
         else:
-            lines += 1 if curr_line_em > 0.0 else 0
-            extra = math.ceil(token_em / avail_em)
+            lines += 1 if curr_line_w > 0.0 else 0
+            extra = math.ceil(atom.advance_pt / avail_w_pt)
             lines += max(0, extra - 1)
-            curr_line_em = token_em - ((extra - 1) * avail_em) if extra > 1 else (0.0 if token_em > avail_em else token_em)
-
+            curr_line_w = (
+                atom.advance_pt - ((extra - 1) * avail_w_pt)
+                if extra > 1
+                else (0.0 if atom.advance_pt > avail_w_pt else atom.advance_pt)
+            )
     return max(1, lines)
 
 
 def _independent_paragraph_height_pt(paragraph: Any, avail_width_pt: float) -> float:
-    """Independently compute physical rendering height of a paragraph.
-
-    Considers actual OpenXML Run properties:
-    - Bold glyph expansion (Meiryo/Arial bold width expansion factor ~1.08)
-    - Word wrap boundary handling (unbroken Latin words sent to next line)
-    - Uppercase Latin character advance width difference
-    """
+    """Independently compute physical rendering height of a paragraph via external typography oracle."""
     p_text = paragraph.text.strip()
     if not p_text:
         return 0.0
 
-    font_pt, is_bold = _extract_paragraph_font_and_bold(paragraph)
-    assert font_pt >= 8.0, f"Illegible micro-font detected ({font_pt}pt < 8.0pt) in text: '{p_text[:30]}'"
+    runs_data = _extract_runs_data(paragraph)
+    atoms = _slice_into_atoms(runs_data)
+    lines = _simulate_independent_wrap(atoms, avail_width_pt)
 
-    bold_factor = 1.08 if is_bold else 1.0
-    avail_em = max(1.0, avail_width_pt / font_pt)
-    tokens = _tokenize_text_for_layout(p_text, bold_factor)
-    lines = _simulate_token_lines(tokens, avail_em, 0.28 * bold_factor)
+    # Line spacing from OpenXML: distinguish absolute Length (spcPts) from ratio (spcPct)
+    if isinstance(paragraph.line_spacing, Length):
+        line_box_pt = paragraph.line_spacing.pt
+    elif isinstance(paragraph.line_spacing, int | float):
+        font_pt, _ = _extract_paragraph_font_and_bold(paragraph)
+        typo_lh = _get_natural_line_height(paragraph.font.name if paragraph.font else None)
+        line_box_pt = typo_lh * font_pt * float(paragraph.line_spacing)
+    else:
+        font_pt, _ = _extract_paragraph_font_and_bold(paragraph)
+        typo_lh = _get_natural_line_height(paragraph.font.name if paragraph.font else None)
+        line_box_pt = typo_lh * font_pt
 
     space_after_pt = paragraph.space_after.pt if paragraph.space_after else 0.0
-    return (lines * font_pt * 1.3) + space_after_pt
+    return (lines * line_box_pt) + space_after_pt
 
 
 def _assert_text_frame_fits_physically(
@@ -695,37 +862,54 @@ def _assert_text_frame_fits_physically(
     box_w_pt: float,
     box_h_pt: float,
     label: str,
+    margins: tuple[float, float, float, float] | None = None,
 ) -> int:
-    """Verify text frame content fits physically inside (box_w_pt, box_h_pt) without artificial padding."""
+    """Verify text frame content fits physically inside (box_w_pt, box_h_pt) with true OpenXML margins."""
     if not tf or not tf.text.strip():
         return 0
 
     assert box_w_pt >= 24.0, f"{label}: text frame width collapsed ({box_w_pt:.1f}pt < 24pt)"
     assert box_h_pt >= 12.0, f"{label}: text frame height collapsed ({box_h_pt:.1f}pt < 12pt)"
+    assert tf.word_wrap is True, f"{label}: text frame word_wrap is disabled"
 
-    total_req_pt = sum(_independent_paragraph_height_pt(p, box_w_pt) for p in tf.paragraphs)
-    # Strict physical containment: text height must never exceed available box height (+0.5pt float epsilon)
-    assert total_req_pt <= box_h_pt + 0.5, (
-        f"{label} physical text overflow: required {total_req_pt:.1f}pt > available {box_h_pt:.1f}pt "
+    # True internal padding from OpenXML (0.1in / 0.05in PowerPoint defaults if None)
+    if margins is not None:
+        m_l, m_r, m_t, m_b = margins
+    else:
+        m_l = tf.margin_left.pt if tf.margin_left is not None else 7.2
+        m_r = tf.margin_right.pt if tf.margin_right is not None else 7.2
+        m_t = tf.margin_top.pt if tf.margin_top is not None else 3.6
+        m_b = tf.margin_bottom.pt if tf.margin_bottom is not None else 3.6
+
+    avail_w_pt = max(1.0, box_w_pt - (m_l + m_r))
+    avail_h_pt = max(1.0, box_h_pt - (m_t + m_b))
+
+    total_req_pt = sum(_independent_paragraph_height_pt(p, avail_w_pt) for p in tf.paragraphs)
+    # Strict physical containment: text height must never exceed available height (+0.5pt float epsilon)
+    assert total_req_pt <= avail_h_pt + 0.5, (
+        f"{label} physical text overflow: required {total_req_pt:.1f}pt > available {avail_h_pt:.1f}pt "
         f"(text={tf.text.strip()[:40]!r})"
     )
     return 1
 
 
 def _assert_table_cells_fit_physically(table: Any, label: str) -> int:
-    """Verify all cells within a table meet text containment limits with zero deep nesting."""
+    """Verify all cells within a table meet text containment limits with true OpenXML cell margins."""
     col_w_pts = [col.width / 12700.0 for col in table.columns]
     row_h_pts = [row.height / 12700.0 for row in table.rows]
     checked = 0
     for r_idx, row in enumerate(table.rows):
         for c_idx, cell in enumerate(row.cells):
-            avail_w_pt = col_w_pts[c_idx] - 6.0
-            avail_h_pt = row_h_pts[r_idx] - 3.0
+            m_l = cell.margin_left.pt if cell.margin_left is not None else 3.6
+            m_r = cell.margin_right.pt if cell.margin_right is not None else 3.6
+            m_t = cell.margin_top.pt if cell.margin_top is not None else 1.8
+            m_b = cell.margin_bottom.pt if cell.margin_bottom is not None else 1.8
             checked += _assert_text_frame_fits_physically(
                 cell.text_frame,
-                avail_w_pt,
-                avail_h_pt,
+                col_w_pts[c_idx],
+                row_h_pts[r_idx],
                 f"{label} cell({r_idx},{c_idx})",
+                margins=(m_l, m_r, m_t, m_b),
             )
     return checked
 
@@ -898,6 +1082,304 @@ def _assert_deck_physical_integrity(
     assert total_shapes_checked == total_shapes_in_deck, "All shapes in all slides must be verified"
     assert total_shapes_checked >= expected_slides * 2, f"Expected average >= 2 shapes per slide, got {total_shapes_checked}"
     assert total_text_elements_checked >= expected_slides, f"Expected text elements >= slide count, got {total_text_elements_checked}"
+
+
+class TestPhysicalOracleFalsifiability:
+    """Verifies that the independent physical layout oracle is falsifiable (strictly rejects invalid layouts)."""
+
+    def test_oracle_rejects_untyped_ratio_line_spacing(self) -> None:
+        """Oracle must reject ratio-based line spacing (float) when height is tight due to Meiryo 1.501 expansion."""
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        # Box designed to fit 2 paragraphs at 10pt * 1.3 = 13.0pt each (total 26.0pt), box height 30.0pt (margins 0)
+        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(100.0), FontEngine.pt(30.0))
+        tb = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.margin_left = Inches(0)
+        tf.margin_right = Inches(0)
+        tf.margin_top = Inches(0)
+        tf.margin_bottom = Inches(0)
+
+        # 1st paragraph: 6 chars at 10pt = 60pt <= 100pt -> fits in exactly 1 line (13.0pt)
+        ShapeBuilder.add_styled_paragraph(
+            tf,
+            "一行目のテキスト",
+            box.width,
+            FontEngine.pt(15.0),
+            max_pt=10.0,
+            min_pt=10.0,
+            line_height_multiplier=1.3,
+            is_first=True,
+        )
+        # 2nd paragraph: 6 chars at 10pt = 60pt <= 100pt -> fits in exactly 1 line (13.0pt)
+        ShapeBuilder.add_styled_paragraph(
+            tf,
+            "二行目のテキスト",
+            box.width,
+            FontEngine.pt(15.0),
+            max_pt=10.0,
+            min_pt=10.0,
+            line_height_multiplier=1.3,
+        )
+
+        # Normal stamped shape with Length line_spacing (spcPts, total 26.0pt) must pass 30.0pt height
+        _assert_text_frame_fits_physically(tf, box.width.pt, box.height.pt, "StandardBox")
+
+        # Mutate paragraph line_spacing to float ratio (simulating old bug)
+        for p in tf.paragraphs:
+            p.line_spacing = 1.3  # spcPct -> 1.501 * 10 * 1.3 = 19.513pt per line -> total 39.0pt > 30.0pt
+
+        with pytest.raises(AssertionError) as exc_info:
+            _assert_text_frame_fits_physically(tf, box.width.pt, box.height.pt, "MutatedRatioBox")
+        assert "physical text overflow" in str(exc_info.value)
+
+    def test_oracle_detects_kinsoku_shori_boundary_overflow(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Oracle must simulate UAX #14 kinsoku wrapping and catch vertical overflow at line-break boundaries.
+
+        Mathematical boundary proof:
+        - Box: width 90.0pt (fits exactly 9 CJK chars at 10pt), height 26.5pt (fits exactly 2 lines at 10pt*1.3=13pt = 26.0pt).
+        - Text: 18 chars '一二三四五六七八九、一二三四五六七八' (char 9 '九' followed by kinsoku char '、').
+        - Without kinsoku (hypothetical naive break):
+            Line 1: 9 chars '一二三四五六七八九' = 90.0pt <= 90.0pt
+            Line 2: '、' (6.64pt) + 8 chars (80pt) = 86.64pt <= 90.0pt
+            Total: 2 lines -> height 26.0pt <= 26.5pt -> FITS.
+        - With UAX #14 kinsoku:
+            '九、' (16.64pt) cannot be broken and is pushed to Line 2.
+            Line 1: 8 chars = 80.0pt <= 90.0pt
+            Line 2: '九、' + 7 chars = 86.64pt <= 90.0pt
+            Line 3: Remaining 1 char '八' = 10.0pt
+            Total: 3 lines -> height 39.0pt > 26.5pt -> STRICT PHYSICAL OVERFLOW.
+        """
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(90.0), FontEngine.pt(26.5))
+        boundary_text = "一二三四五六七八九、一二三四五六七八"
+
+        tb = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.margin_left = Inches(0)
+        tf.margin_right = Inches(0)
+        tf.margin_top = Inches(0)
+        tf.margin_bottom = Inches(0)
+        p = tf.paragraphs[0]
+        p.text = boundary_text
+        p.font.name = "Meiryo UI"
+        p.font.size = FontEngine.pt(10.0)
+        p.line_spacing = FontEngine.pt(13.0)
+
+        # 1. Authentic oracle with kinsoku must reject due to 3 lines overflow
+        with pytest.raises(AssertionError) as exc_info:
+            _assert_text_frame_fits_physically(tf, box.width.pt, box.height.pt, "KinsokuBoundaryBox")
+        assert "physical text overflow" in str(exc_info.value)
+
+        # 2. Mutated oracle with kinsoku disabled must accept (2 lines fit in 26.5pt)
+        monkeypatch.setattr("tests.test_engine._UAX14_LINE_START_PROHIBITED", frozenset())
+        _assert_text_frame_fits_physically(tf, box.width.pt, box.height.pt, "KinsokuDisabledBox")
+
+    def test_kinsoku_shori_mutation_flips_atom_slicing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Disabling kinsoku prohibited start set must alter atom slicing and separate prohibited start glyphs."""
+        runs_data: list[tuple[str, float, bool, str | None]] = [("一二三四五六七八九、", 10.0, False, "Meiryo UI")]
+        # Normal oracle with UAX #14 kinsoku rules: '九、' is kept as an unbreakable atom
+        atoms_normal = _slice_into_atoms(runs_data)
+        assert any(a.text == "九、" for a in atoms_normal)
+
+        # Mutate oracle: purge prohibited line-start set
+        monkeypatch.setattr("tests.test_engine._UAX14_LINE_START_PROHIBITED", frozenset())
+        atoms_mutated = _slice_into_atoms(runs_data)
+        # Without kinsoku rule, '九' and '、' are sliced into separate atoms
+        assert not any(a.text == "九、" for a in atoms_mutated)
+        assert any(a.text == "、" for a in atoms_mutated)
+
+    def test_mutation_rejects_unaccounted_bold_expansion(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Mutating FontEngine to omit bold expansion must cause oracle to detect physical text overflow."""
+        # Box designed for exactly 1 line at 8.0pt bold (10.4pt <= 15.0pt) at width 100.0pt
+        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(100.0), FontEngine.pt(15.0))
+        text = "Revenue: 1234567890"
+
+        # Baseline: normal FontEngine correctly accounts for bold expansion, picks 8.0pt, and fits in 1 line
+        normal_pt = FontEngine.calculate_font_size(text, box.width, box.height, max_pt=12.0, min_pt=8.0, bold=True)
+        assert normal_pt.pt == 8.0
+
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        tb_norm = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf_norm = tb_norm.text_frame
+        tf_norm.word_wrap = True
+        tf_norm.margin_left = Inches(0)
+        tf_norm.margin_right = Inches(0)
+        tf_norm.margin_top = Inches(0)
+        tf_norm.margin_bottom = Inches(0)
+        p_norm = tf_norm.paragraphs[0]
+        p_norm.text = text
+        p_norm.font.name = "Meiryo UI"
+        p_norm.font.size = normal_pt
+        p_norm.font.bold = True
+        p_norm.line_spacing = FontEngine.pt(normal_pt.pt * 1.3)
+
+        # Baseline must pass
+        _assert_text_frame_fits_physically(tf_norm, box.width.pt, box.height.pt, "BaselineBoldBox")
+
+        # Mutate FontEngine: disable bold expansion (force 1.0)
+        monkeypatch.setattr(FontEngine, "BOLD_EXPANSION_FACTOR", 1.0)
+        mutated_pt = FontEngine.calculate_font_size(text, box.width, box.height, max_pt=12.0, min_pt=8.0, bold=True)
+        # Without bold expansion, FontEngine mistakenly calculates 8.5pt
+        assert mutated_pt.pt == 8.5
+
+        tb_mut = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf_mut = tb_mut.text_frame
+        tf_mut.word_wrap = True
+        tf_mut.margin_left = Inches(0)
+        tf_mut.margin_right = Inches(0)
+        tf_mut.margin_top = Inches(0)
+        tf_mut.margin_bottom = Inches(0)
+        p_mut = tf_mut.paragraphs[0]
+        p_mut.text = text
+        p_mut.font.name = "Meiryo UI"
+        p_mut.font.size = mutated_pt
+        p_mut.font.bold = True
+        p_mut.line_spacing = FontEngine.pt(mutated_pt.pt * 1.3)
+
+        # In authentic oracle, 8.5pt bold wraps to 2 lines and overflows 15.0pt box
+        with pytest.raises(AssertionError) as exc_info:
+            _assert_text_frame_fits_physically(tf_mut, box.width.pt, box.height.pt, "MutatedBoldBox")
+        assert "physical text overflow" in str(exc_info.value)
+
+    def test_mutation_font_engine_kinsoku_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Disabling FontEngine kinsoku logic causes font under-reduction and triggers oracle overflow."""
+        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(90.0), FontEngine.pt(26.5))
+        text = "一二三四五六七八九、一二三四五六七八"
+
+        # Baseline: normal FontEngine foresees 3-line wrap at 10pt and reduces font to 9.0pt
+        normal_pt = FontEngine.calculate_font_size(text, box.width, box.height, max_pt=10.0, min_pt=8.0)
+        assert normal_pt.pt == 9.0
+
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        tb_norm = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf_norm = tb_norm.text_frame
+        tf_norm.word_wrap = True
+        tf_norm.margin_left = Inches(0)
+        tf_norm.margin_right = Inches(0)
+        tf_norm.margin_top = Inches(0)
+        tf_norm.margin_bottom = Inches(0)
+        p_norm = tf_norm.paragraphs[0]
+        p_norm.text = text
+        p_norm.font.name = "Meiryo UI"
+        p_norm.font.size = normal_pt
+        p_norm.line_spacing = FontEngine.pt(normal_pt.pt * 1.3)
+        # Normal correctly fits (2 lines at 9pt = 23.4pt <= 26.5pt)
+        _assert_text_frame_fits_physically(tf_norm, box.width.pt, box.height.pt, "BaselineKinsokuFitBox")
+
+        # Mutate FontEngine: disable kinsoku tokenization
+        def _naive_tokenize(cls: Any, p_text: str, bold: bool = False) -> list[float]:
+            return [cls._char_em(c, bold=bold) for c in p_text]
+
+        monkeypatch.setattr(FontEngine, "_tokenize_paragraph", classmethod(_naive_tokenize))
+        mutated_pt = FontEngine.calculate_font_size(text, box.width, box.height, max_pt=10.0, min_pt=8.0)
+        assert mutated_pt.pt == 10.0
+
+        tb_mut = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf_mut = tb_mut.text_frame
+        tf_mut.word_wrap = True
+        tf_mut.margin_left = Inches(0)
+        tf_mut.margin_right = Inches(0)
+        tf_mut.margin_top = Inches(0)
+        tf_mut.margin_bottom = Inches(0)
+        p_mut = tf_mut.paragraphs[0]
+        p_mut.text = text
+        p_mut.font.name = "Meiryo UI"
+        p_mut.font.size = mutated_pt
+        p_mut.line_spacing = FontEngine.pt(mutated_pt.pt * 1.3)
+
+        # Mutated size causes 3 lines in real typography and overflows 26.5pt box
+        with pytest.raises(AssertionError) as exc_info:
+            _assert_text_frame_fits_physically(tf_mut, box.width.pt, box.height.pt, "MutatedKinsokuOverflowBox")
+        assert "physical text overflow" in str(exc_info.value)
+
+    def test_mutation_table_cell_margin_omitted(self) -> None:
+        """Omitting cell margin deduction during cell font calculation triggers table oracle overflow."""
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        table_shape = slide.shapes.add_table(1, 1, Inches(1), Inches(1), Inches(1.0), Inches(0.25))
+        table = table_shape.table
+        cell = table.cell(0, 0)
+        ShapeBuilder.set_cell_solid_fill(cell, SlideMaster.COLORS["bg_light"])
+        cell.text_frame.word_wrap = True
+
+        col_w_pt = table.columns[0].width / 12700.0  # 72.0pt
+        row_h_pt = table.rows[0].height / 12700.0     # 18.0pt
+        m_l = cell.margin_left.pt                      # 3.0pt
+        m_r = cell.margin_right.pt                     # 3.0pt
+        m_t = cell.margin_top.pt                       # 1.5pt
+        m_b = cell.margin_bottom.pt                    # 1.5pt
+        avail_w_pt = col_w_pt - (m_l + m_r)           # 66.0pt
+        avail_h_pt = row_h_pt - (m_t + m_b)           # 15.0pt
+
+        text = "一二三四五六七"  # 7 kanji = 70pt at 10pt
+
+        # Correct calculation: uses available width (66.0pt) and height (15.0pt) -> 9.0pt
+        calc_correct = FontEngine.calculate_font_size(
+            text, FontEngine.pt(avail_w_pt), FontEngine.pt(avail_h_pt), max_pt=10.0, min_pt=8.0
+        )
+        assert calc_correct.pt == 9.0
+
+        # Mutated calculation: omits padding and calculates on raw cell dimensions -> 10.0pt
+        calc_mutated = FontEngine.calculate_font_size(
+            text, FontEngine.pt(col_w_pt), FontEngine.pt(row_h_pt), max_pt=10.0, min_pt=8.0
+        )
+        assert calc_mutated.pt == 10.0
+
+        # Baseline: correct font size passes table cell physical assertion
+        p = cell.text_frame.paragraphs[0]
+        p.text = text
+        p.font.name = "Meiryo UI"
+        p.font.size = calc_correct
+        p.line_spacing = FontEngine.pt(calc_correct.pt * 1.3)
+        _assert_table_cells_fit_physically(table, "CorrectTable")
+
+        # Mutated: applying 10.0pt text into cell causes wrapping to 2 lines and triggers overflow
+        p.font.size = calc_mutated
+        p.line_spacing = FontEngine.pt(calc_mutated.pt * 1.3)
+        with pytest.raises(AssertionError) as exc_info:
+            _assert_table_cells_fit_physically(table, "MutatedTable")
+        assert "physical text overflow" in str(exc_info.value)
+
+    def test_oracle_detects_precise_boundary_overflow(self) -> None:
+        """Oracle precisely passes boundary-fit text and fails when exactly 1 additional character is added."""
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        # Box: exactly 10 CJK characters at 10pt (100.0pt), height for 1 line (14.0pt)
+        box = BoundingBox(Inches(1), Inches(1), FontEngine.pt(100.0), FontEngine.pt(14.0))
+
+        # 10 kanji (100.0pt) exactly fits in 100.0pt width -> 1 line -> fits in 14.0pt box
+        fit_text = "一二三四五六七八九十"
+        tb_fit = ShapeBuilder.add_styled_textbox(
+            slide,
+            box,
+            fit_text,
+            max_pt=10.0,
+            min_pt=10.0,
+            line_height_multiplier=1.3,
+            margin_zero=True,
+        )
+        _assert_text_frame_fits_physically(tb_fit.text_frame, box.width.pt, box.height.pt, "ExactBoundaryFitBox")
+
+        # 11 kanji (110.0pt) exceeds 100.0pt width -> wraps to 2 lines (26.0pt) -> overflows 14.0pt box
+        overflow_text = "一二三四五六七八九十一"
+        tb_overflow = ShapeBuilder.add_styled_textbox(
+            slide,
+            box,
+            overflow_text,
+            max_pt=10.0,
+            min_pt=10.0,
+            line_height_multiplier=1.3,
+            margin_zero=True,
+        )
+        with pytest.raises(AssertionError) as exc_info:
+            _assert_text_frame_fits_physically(tb_overflow.text_frame, box.width.pt, box.height.pt, "BoundaryOverflowBox")
+        assert "physical text overflow" in str(exc_info.value)
 
 
 class TestAdaptiveLayoutAndPhysicalInvariants:
