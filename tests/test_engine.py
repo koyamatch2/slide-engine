@@ -712,31 +712,52 @@ def _assert_text_frame_fits_physically(
         p_text = p.text.strip()
         if not p_text:
             continue
-        pt_val = p.font.size.pt if p.font and p.font.size else 12.0
+
+        # Inspect paragraph font and run-level fonts
+        font_sizes: list[float] = []
+        if p.font and p.font.size:
+            font_sizes.append(p.font.size.pt)
+        for r_idx, r in enumerate(p.runs):
+            if r.font and r.font.size:
+                r_pt = r.font.size.pt
+                assert r_pt >= 8.0, (
+                    f"{label} p[{p_idx}] run[{r_idx}]: run font size illegibly small ({r_pt}pt < 8.0pt) in {r.text[:20]!r}"
+                )
+                font_sizes.append(r_pt)
+
+        pt_val = max(font_sizes) if font_sizes else 12.0
         assert pt_val >= 8.0, (
             f"{label} p[{p_idx}]: font size illegibly small ({pt_val}pt < 8.0pt) in {p_text[:30]!r}"
         )
-        # Line spacing must be stamped as absolute Length (spcPts) to prevent Meiryo line inflation
-        if p.line_spacing is not None:
-            assert isinstance(p.line_spacing, Length), (
-                f"{label} p[{p_idx}]: line_spacing must be stamped as absolute Length (spcPts), got {type(p.line_spacing)}"
-            )
-            line_spacing_pt = p.line_spacing.pt
-        else:
-            line_spacing_pt = pt_val * 1.3
+
+        # Line spacing must be strictly stamped as absolute Length (spcPts) to prevent Meiryo line inflation
+        assert p.line_spacing is not None, (
+            f"{label} p[{p_idx}]: line_spacing is missing (None); must be stamped as absolute Length (spcPts)"
+        )
+        assert isinstance(p.line_spacing, Length), (
+            f"{label} p[{p_idx}]: line_spacing must be stamped as absolute Length (spcPts), got {type(p.line_spacing)}"
+        )
+        line_spacing_pt = p.line_spacing.pt
 
         space_after_pt = p.space_after.pt if getattr(p, "space_after", None) is not None else 0.0
 
         # Physical minimum width lower-bound:
         # Fullwidth/CJK = 1.0em, ASCII/Latin = 0.5em, spaces = 0.25em.
-        # This is a strict lower bound that understates rather than overstates text width.
-        total_em = sum(
-            1.0 if unicodedata.east_asian_width(ch) in ("F", "W", "A")
-            else (0.25 if ch in " \t" else 0.5)
-            for ch in p_text
-        )
-        min_lines = max(1, math.ceil((total_em * pt_val) / eff_w))
-        total_required_h_pt += (min_lines * line_spacing_pt) + space_after_pt
+        # Split paragraph into explicit lines if embedded newlines or soft breaks exist.
+        lines_text = p_text.replace("\x0b", "\n").split("\n")
+        para_min_lines = 0
+        for l_text in lines_text:
+            if not l_text.strip():
+                para_min_lines += 1
+                continue
+            total_em = sum(
+                1.0 if unicodedata.east_asian_width(ch) in ("F", "W", "A")
+                else (0.25 if ch in " \t" else 0.5)
+                for ch in l_text
+            )
+            para_min_lines += max(1, math.ceil((total_em * pt_val) / eff_w))
+
+        total_required_h_pt += (para_min_lines * line_spacing_pt) + space_after_pt
 
     # Assert content fits within effective frame height (allow 1.5pt rounding slack)
     tolerance = 1.5
@@ -1049,6 +1070,29 @@ class TestTypographyAndSafetyGuards:
             _assert_text_frame_fits_physically(
                 tb.text_frame, 100.0, 20.0, "MarginOverflowTest", margins=(0.0, 0.0, 6.0, 6.0)
             )
+
+        # Embedded newline overflow test: 3 short lines fit horizontally in 1 line width,
+        # but vertical height requires 3 * 10.4pt = 31.2pt > 20pt
+        p.text = "行1\n行2\n行3"
+        p.font.size = FontEngine.pt(8.0)
+        p.line_spacing = FontEngine.pt(10.4)
+        with pytest.raises(AssertionError, match="Text vertically overflows frame"):
+            _assert_text_frame_fits_physically(tb.text_frame, 100.0, 20.0, "NewlineOverflowTest")
+
+        # Missing line_spacing detection test
+        p.text = "一行テキスト"
+        p.line_spacing = None
+        with pytest.raises(AssertionError, match="line_spacing is missing"):
+            _assert_text_frame_fits_physically(tb.text_frame, 100.0, 20.0, "MissingLineSpacingTest")
+
+        # Run-level sub-8pt microfont detection test
+        p.line_spacing = FontEngine.pt(10.4)
+        p.text = ""
+        r = p.add_run()
+        r.text = "微小文字"
+        r.font.size = FontEngine.pt(6.5)
+        with pytest.raises(AssertionError, match="run font size illegibly small"):
+            _assert_text_frame_fits_physically(tb.text_frame, 100.0, 20.0, "MicrofontRunTest")
 
 
 class TestAdaptiveLayoutAndPhysicalInvariants:

@@ -133,6 +133,7 @@ def _render_kpi_card(
     p_val.text = metric.value
     p_val.font.name = SlideMaster.FONT_FAMILY_SECONDARY
     p_val.font.size = val_font_len
+    p_val.line_spacing = FontEngine.pt(val_font_len.pt * 1.2)
     p_val.font.bold = True
     p_val.font.color.rgb = SlideMaster.COLORS["primary"]
 

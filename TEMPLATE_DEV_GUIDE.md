@@ -200,6 +200,7 @@ p = tf.paragraphs[0]
 p.text = "1,250"
 p.font.name = SlideMaster.FONT_FAMILY_SECONDARY
 p.font.size = fitted_size
+p.line_spacing = FontEngine.pt(fitted_size.pt * 1.2)  # 絶対Ptで刻印（メイリオ行高膨張防止）
 p.font.bold = True
 p.font.color.rgb = SlideMaster.COLORS["primary"]
 
