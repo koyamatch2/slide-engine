@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -20,6 +20,19 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length, Pt
 
 ColorType = RGBColor
+ColorKey = Literal[
+    "primary",
+    "secondary",
+    "accent",
+    "text_dark",
+    "text_light",
+    "text_muted",
+    "bg_light",
+    "bg_white",
+    "border",
+    "fallback_bg",
+    "fallback_text",
+]
 
 # BoundingBox Inset Default Minimum Dimensions
 DEFAULT_INSET_MIN_W: Final[Length] = Inches(0.400)
@@ -239,7 +252,7 @@ class SlideMaster:
     CHART_SERIES_LABEL_WIDTH_RATIO: float = 0.80
 
     # Color Palette (Enterprise Navy & Neutral Standard)
-    COLORS: dict[str, RGBColor] = {
+    COLORS: Final[Mapping[ColorKey, RGBColor]] = {
         "primary": RGBColor(16, 44, 87),       # Deep Navy
         "secondary": RGBColor(53, 95, 142),    # Steel Blue
         "accent": RGBColor(218, 98, 43),       # Burnt Orange
@@ -368,7 +381,7 @@ class ParagraphSpec:
 
     text: str | None
     font_pt: float = SlideMaster.FONT_PT_BODY
-    color_key: str = "text_dark"
+    color_key: ColorKey = "text_dark"
     bold: bool = False
     alignment: PP_ALIGN | None = None
     font_family: str = SlideMaster.FONT_FAMILY_PRIMARY
@@ -491,7 +504,7 @@ class ShapeBuilder:
     def _resolve_table_row_colors(
         is_highlighted: bool,
         is_even: bool,
-    ) -> tuple[RGBColor, str]:
+    ) -> tuple[RGBColor, ColorKey]:
         """Resolve background color and text color key for a table data row."""
         if is_highlighted:
             return SlideMaster.COLORS["fallback_bg"], "primary"
@@ -871,7 +884,7 @@ class ShapeBuilder:
         text: str,
         *,
         font_pt: float = SlideMaster.FONT_PT_BODY,
-        color_key: str = "text_dark",
+        color_key: ColorKey = "text_dark",
         bold: bool = False,
         alignment: PP_ALIGN | None = None,
         font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
@@ -966,7 +979,7 @@ class ShapeBuilder:
         text: str,
         *,
         font_pt: float = SlideMaster.FONT_PT_BODY,
-        color_key: str = "text_dark",
+        color_key: ColorKey = "text_dark",
         bold: bool = False,
         alignment: PP_ALIGN | None = None,
         vertical_anchor: MSO_ANCHOR | None = MSO_ANCHOR.MIDDLE,
