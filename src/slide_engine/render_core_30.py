@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, model_validator
 
-from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
+from slide_engine.core_base import BoundingBox, ColorKey, ShapeBuilder, SlideMaster
 from slide_engine.models import BasePayload, ShortText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -128,7 +128,7 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
 
     xl_chart_type = CHART_TYPE_MAP.get(payload.chart_type, XL_CHART_TYPE.COLUMN_CLUSTERED)
 
-    color_keys = ["primary", "secondary", "accent", "border", "text_muted", "fallback_bg"]
+    color_keys: list[ColorKey] = ["primary", "secondary", "accent", "border", "text_muted", "fallback_bg"]
     series_colors = [SlideMaster.COLORS[k] for k in color_keys]
 
     ShapeBuilder.add_styled_chart(

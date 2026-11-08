@@ -14,6 +14,7 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -132,7 +133,7 @@ def _render_comparison_column(
         max_ratio_x=0.08,
         max_ratio_y=0.08,
     )
-    header_col_key = "accent" if column.is_highlighted else "primary"
+    header_col_key: ColorKey = "accent" if column.is_highlighted else "primary"
 
     specs: list[ParagraphSpec] = [
         ParagraphSpec(

@@ -14,6 +14,7 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -102,7 +103,7 @@ SPEC = TemplateSpec(
 MIN_KPI_COL_WIDTH = Inches(1.850)
 
 
-def _resolve_trend_color(is_positive: bool | None) -> str:
+def _resolve_trend_color(is_positive: bool | None) -> ColorKey:
     """Resolve trend badge color key based on polarity."""
     if is_positive is True:
         return "secondary"

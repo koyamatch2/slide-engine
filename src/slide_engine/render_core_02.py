@@ -14,6 +14,7 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -128,7 +129,7 @@ def _render_agenda_row(
         width=badge_w,
         height=badge_h,
     )
-    badge_col_key = "accent" if item.is_active else "secondary"
+    badge_col_key: ColorKey = "accent" if item.is_active else "secondary"
     ShapeBuilder.add_styled_textbox(
         slide,
         badge_box,
@@ -149,8 +150,8 @@ def _render_agenda_row(
         width=content_width,
         height=content_height,
     )
-    title_col_key = "text_light" if item.is_active else "text_dark"
-    desc_col_key = "bg_light" if item.is_active else "text_muted"
+    title_col_key: ColorKey = "text_light" if item.is_active else "text_dark"
+    desc_col_key: ColorKey = "bg_light" if item.is_active else "text_muted"
 
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
