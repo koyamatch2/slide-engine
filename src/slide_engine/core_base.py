@@ -181,12 +181,18 @@ class SlideMaster:
     MARGIN_TOP = Inches(0.600)
     MARGIN_BOTTOM = Inches(0.600)
 
+    # Header parameters
+    HEADER_HEIGHT = Inches(1.000)
+    HEADER_BODY_GAP = Inches(0.200)
+
     # Standard body content box (without lead text)
     CONTENT_BOX = BoundingBox(
-        left=Inches(0.800),
-        top=Inches(1.800),
-        width=Inches(11.733),
-        height=Inches(5.100),
+        left=MARGIN_LEFT,
+        top=Length(MARGIN_TOP + HEADER_HEIGHT + HEADER_BODY_GAP),
+        width=Length(SLIDE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT),
+        height=Length(
+            SLIDE_HEIGHT - MARGIN_BOTTOM - (MARGIN_TOP + HEADER_HEIGHT + HEADER_BODY_GAP)
+        ),
     )
 
     # Half content box for 50/50 split left pane (SSOT)

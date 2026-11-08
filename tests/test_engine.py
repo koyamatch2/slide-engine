@@ -574,6 +574,23 @@ class TestGeometryAndRendering:
             count += 1
         return count
 
+    def test_content_box_calculated_matches_legacy_constants(self) -> None:
+        """Calculated CONTENT_BOX must match legacy hardcoded dimensions exactly down to the EMU."""
+        legacy_box = BoundingBox(
+            left=Inches(0.800),
+            top=Inches(1.800),
+            width=Inches(11.733),
+            height=Inches(5.100),
+        )
+        assert SlideMaster.CONTENT_BOX.left == legacy_box.left
+        assert SlideMaster.CONTENT_BOX.top == legacy_box.top
+        assert SlideMaster.CONTENT_BOX.width == legacy_box.width
+        assert SlideMaster.CONTENT_BOX.height == legacy_box.height
+        assert isinstance(SlideMaster.CONTENT_BOX.left, Length)
+        assert isinstance(SlideMaster.CONTENT_BOX.top, Length)
+        assert isinstance(SlideMaster.CONTENT_BOX.width, Length)
+        assert isinstance(SlideMaster.CONTENT_BOX.height, Length)
+
     def test_bounding_box_geometry_and_invariants(self) -> None:
         """BoundingBox coordinate math and inset behavior must maintain Length types and clamp safely."""
         box = BoundingBox(
