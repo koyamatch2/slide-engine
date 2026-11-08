@@ -135,6 +135,30 @@ class BoundingBox:
         right_box = BoundingBox(right_left, self.top, right_width, self.height)
         return left_box, right_box
 
+    def split_vertical_top(
+        self,
+        height: Length,
+        gap: Length,
+    ) -> tuple[BoundingBox, BoundingBox]:
+        """Split this bounding box vertically with a fixed-height top pane.
+
+        Args:
+            height: Fixed height for the top pane.
+            gap: Vertical space between top and bottom panes.
+
+        Returns:
+            Tuple of (top_box, bottom_box).
+        """
+        offset = height + gap
+        top_box = BoundingBox(self.left, self.top, self.width, height)
+        bottom_box = BoundingBox(
+            left=self.left,
+            top=Length(self.top + offset),
+            width=self.width,
+            height=Length(self.height - offset),
+        )
+        return top_box, bottom_box
+
     def sub_grid(
         self,
         rows: int,
@@ -324,19 +348,9 @@ class SlideMaster:
         if not has_lead_text:
             return None, cls.CONTENT_BOX
 
-        lead_box = BoundingBox(
-            left=cls.CONTENT_BOX.left,
-            top=cls.CONTENT_BOX.top,
-            width=cls.CONTENT_BOX.width,
-            height=cls.LEAD_TEXT_HEIGHT,
-        )
-
-        offset = cls.LEAD_TEXT_HEIGHT + cls.LEAD_TEXT_GAP
-        body_box = BoundingBox(
-            left=cls.CONTENT_BOX.left,
-            top=Length(cls.CONTENT_BOX.top + offset),
-            width=cls.CONTENT_BOX.width,
-            height=Length(cls.CONTENT_BOX.height - offset),
+        lead_box, body_box = cls.CONTENT_BOX.split_vertical_top(
+            cls.LEAD_TEXT_HEIGHT,
+            cls.LEAD_TEXT_GAP,
         )
         return lead_box, body_box
 

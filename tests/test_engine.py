@@ -679,6 +679,14 @@ class TestGeometryAndRendering:
         assert body_box.top == expected_top
         assert body_box.height < SlideMaster.CONTENT_BOX.height
 
+        # Direct BoundingBox.split_vertical_top returns identical layout
+        direct_lead, direct_body = SlideMaster.CONTENT_BOX.split_vertical_top(
+            SlideMaster.LEAD_TEXT_HEIGHT,
+            SlideMaster.LEAD_TEXT_GAP,
+        )
+        assert direct_lead == lead_box
+        assert direct_body == body_box
+
         # Without lead text
         no_lead, full_body = SlideMaster.get_body_box_with_lead(has_lead_text=False)
         assert no_lead is None
