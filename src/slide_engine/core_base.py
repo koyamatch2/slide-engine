@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -20,6 +20,10 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length, Pt
 
 ColorType = RGBColor
+
+# BoundingBox Inset Default Minimum Dimensions
+DEFAULT_INSET_MIN_W: Final[Length] = Inches(0.400)
+DEFAULT_INSET_MIN_H: Final[Length] = Inches(0.300)
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
@@ -63,8 +67,8 @@ class BoundingBox:
         eff_pad_x = Length(min(int(pad_x), int(self.width * max_ratio_x)))
         eff_pad_y = Length(min(int(raw_pad_y), int(self.height * max_ratio_y)))
 
-        default_min_w = Inches(0.400) if min_w is None else min_w
-        default_min_h = Inches(0.300) if min_h is None else min_h
+        default_min_w = DEFAULT_INSET_MIN_W if min_w is None else min_w
+        default_min_h = DEFAULT_INSET_MIN_H if min_h is None else min_h
 
         inner_w = Length(max(int(default_min_w), int(self.width - (eff_pad_x * 2))))
         inner_h = Length(max(int(default_min_h), int(self.height - (eff_pad_y * 2))))
@@ -214,6 +218,14 @@ class SlideMaster:
     # Table Cell Margin Constants (SSOT)
     TABLE_CELL_MARGIN_X_PT: float = 3.0
     TABLE_CELL_MARGIN_Y_PT: float = 1.5
+
+    # Table Compact Thresholds (Rule.md §3-4 Special Case 1)
+    TABLE_COMPACT_ROW_THRESHOLD: int = 8
+    TABLE_COMPACT_COL_THRESHOLD: int = 4
+
+    # Chart Label Width Ratios
+    CHART_CATEGORY_LABEL_WIDTH_RATIO: float = 0.85
+    CHART_SERIES_LABEL_WIDTH_RATIO: float = 0.80
 
     # Color Palette (Enterprise Navy & Neutral Standard)
     COLORS: dict[str, RGBColor] = {
@@ -632,8 +644,8 @@ class ShapeBuilder:
             table.rows[r_idx].height = row_height
 
         is_compact = (
-            len(rows) > 8
-            or len(headers) > 4
+            len(rows) > SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
+            or len(headers) > SlideMaster.TABLE_COMPACT_COL_THRESHOLD
             or box.width < SlideMaster.CONTENT_BOX.width
         )
         cell_font_pt = (
@@ -739,7 +751,7 @@ class ShapeBuilder:
             return
 
         num_cats = len(categories)
-        cat_width = Length(int((box.width * 0.85) / num_cats))
+        cat_width = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / num_cats))
         cat_box = BoundingBox(left=box.left, top=box.top, width=cat_width, height=box.height)
         for cat in categories:
             cat_name = str(getattr(cat, "label", cat))
@@ -772,7 +784,7 @@ class ShapeBuilder:
             return
 
         num_series = len(series_list)
-        series_width = Length(int((box.width * 0.80) / num_series))
+        series_width = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / num_series))
         series_box = BoundingBox(left=box.left, top=box.top, width=series_width, height=box.height)
         for s in series_list:
             series_name = str(getattr(s, "name", ""))
