@@ -708,109 +708,6 @@ class ShapeBuilder:
         """Hook point for paragraph stack layouts (intercepted by devtools and tests)."""
         pass
 
-    @staticmethod
-    def _resolve_table_row_colors(
-        is_highlighted: bool,
-        is_even: bool,
-    ) -> tuple[RGBColor, ColorKey]:
-        """Resolve background color and text color key for a table data row."""
-        if is_highlighted:
-            return SlideMaster.COLORS["fallback_bg"], "primary"
-        if is_even:
-            return SlideMaster.COLORS["bg_white"], "text_dark"
-        return SlideMaster.COLORS["bg_light"], "text_dark"
-
-    @classmethod
-    def _render_table_header(
-        cls,
-        table: Any,
-        box: BoundingBox,
-        headers: Sequence[str],
-        col_width: Length,
-        pad_x: Length,
-        pad_y: Length,
-        eff_w: Length,
-        eff_h: Length,
-    ) -> None:
-        """Render table header row cells, styling and notifying paragraph stack hook."""
-        for col_idx, header_text in enumerate(headers):
-            cell = table.cell(0, col_idx)
-            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-            cls.set_cell_solid_fill(cell, SlideMaster.COLORS["primary"])
-
-            cell_left = Length(int(box.left + col_idx * col_width))
-            cell_box = BoundingBox(
-                left=Length(int(cell_left + pad_x)),
-                top=Length(int(box.top + pad_y)),
-                width=eff_w,
-                height=eff_h,
-            )
-            spec = ParagraphSpec(
-                text=header_text,
-                font_pt=SlideMaster.FONT_PT_TABLE_HEADER,
-                color_key="text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                max_lines=1,
-                is_heading=True,
-            )
-            cls.notify_paragraph_stack(cell_box, [spec])
-
-            tf = cell.text_frame
-            tf.word_wrap = True
-            cls.add_paragraph_from_spec(tf, spec, is_first=True)
-
-    @classmethod
-    def _render_table_data_rows(
-        cls,
-        table: Any,
-        box: BoundingBox,
-        rows: Sequence[Sequence[str]],
-        num_cols: int,
-        col_width: Length,
-        row_height: Length,
-        pad_x: Length,
-        pad_y: Length,
-        eff_w: Length,
-        eff_h: Length,
-        cell_font_pt: float,
-        highlight_row_index: int | None,
-    ) -> None:
-        """Render table data row cells, styling and notifying paragraph stack hook."""
-        for row_idx, row_data in enumerate(rows):
-            is_highlighted = highlight_row_index is not None and row_idx == highlight_row_index
-            bg_col, text_color_key = cls._resolve_table_row_colors(
-                is_highlighted, row_idx % 2 == 0
-            )
-
-            cell_top = Length(int(box.top + (row_idx + 1) * row_height))
-            for col_idx in range(num_cols):
-                cell = table.cell(row_idx + 1, col_idx)
-                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-                cls.set_cell_solid_fill(cell, bg_col)
-
-                cell_left = Length(int(box.left + col_idx * col_width))
-                cell_box = BoundingBox(
-                    left=Length(int(cell_left + pad_x)),
-                    top=Length(int(cell_top + pad_y)),
-                    width=eff_w,
-                    height=eff_h,
-                )
-                cell_text = row_data[col_idx] if col_idx < len(row_data) else ""
-                spec = ParagraphSpec(
-                    text=cell_text,
-                    font_pt=cell_font_pt,
-                    color_key=text_color_key,
-                    bold=is_highlighted,
-                    max_lines=None,
-                    is_heading=False,
-                )
-                cls.notify_paragraph_stack(cell_box, [spec])
-
-                tf = cell.text_frame
-                tf.word_wrap = True
-                cls.add_paragraph_from_spec(tf, spec, is_first=True)
-
     @classmethod
     def add_styled_table(
         cls,
@@ -836,8 +733,7 @@ class ShapeBuilder:
         Returns:
             The created table GraphicFrame shape instance.
         """
-        if not headers:
-            raise ValueError("Table headers cannot be empty.")
+        plan = plan_table(box, headers, rows, highlight_row_index)
 
         num_cols = len(headers)
         num_rows = len(rows) + 1
@@ -847,53 +743,22 @@ class ShapeBuilder:
         )
         table = table_shape.table
 
-        col_width = Length(int(box.width / num_cols))
-        row_height = Length(int(box.height / num_rows))
         for col_idx in range(num_cols):
-            table.columns[col_idx].width = col_width
+            table.columns[col_idx].width = plan.col_width
         for r_idx in range(num_rows):
-            table.rows[r_idx].height = row_height
+            table.rows[r_idx].height = plan.row_height
 
-        is_compact = (
-            len(rows) > SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
-            or len(headers) > SlideMaster.TABLE_COMPACT_COL_THRESHOLD
-            or box.width < SlideMaster.CONTENT_BOX.width
-        )
-        cell_font_pt = (
-            SlideMaster.FONT_PT_TABLE_COMPACT
-            if is_compact
-            else SlideMaster.FONT_PT_TABLE_CELL
-        )
+        for cell_plan in plan.cells:
+            cell = table.cell(cell_plan.row, cell_plan.col)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cls.set_cell_solid_fill(cell, cell_plan.bg_color)
+            cls.notify_paragraph_stack(cell_plan.box, [cell_plan.spec])
 
-        pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
-        pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-        eff_w = Length(max(0, int(col_width - pad_x * 2)))
-        eff_h = Length(max(0, int(row_height - pad_y * 2)))
+            tf = cell.text_frame
+            tf.word_wrap = True
+            cls.add_paragraph_from_spec(tf, cell_plan.spec, is_first=True)
 
-        cls._render_table_header(
-            table,
-            box,
-            headers,
-            col_width,
-            pad_x,
-            pad_y,
-            eff_w,
-            eff_h,
-        )
-        cls._render_table_data_rows(
-            table,
-            box,
-            rows,
-            num_cols,
-            col_width,
-            row_height,
-            pad_x,
-            pad_y,
-            eff_w,
-            eff_h,
-            cell_font_pt,
-            highlight_row_index,
-        )
+        return table_shape
 
         return table_shape
 
