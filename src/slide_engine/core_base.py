@@ -619,6 +619,82 @@ def plan_table(
     )
 
 
+def _plan_chart_category_labels(
+    box: BoundingBox,
+    chart_data: CategoryChartData,
+) -> list[tuple[BoundingBox, ParagraphSpec]]:
+    """Compute bounding boxes and paragraph specifications for chart category labels."""
+    categories: list[Any] = []
+    try:
+        if hasattr(chart_data, "categories") and chart_data.categories:
+            categories = list(chart_data.categories)
+    except (AttributeError, TypeError):
+        pass
+
+    if not categories:
+        return []
+
+    num_cats = len(categories)
+    cat_width = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / num_cats))
+    cat_box = BoundingBox(left=box.left, top=box.top, width=cat_width, height=box.height)
+    plans: list[tuple[BoundingBox, ParagraphSpec]] = []
+    for cat in categories:
+        cat_name = str(getattr(cat, "label", cat))
+        spec = ParagraphSpec(
+            text=cat_name,
+            font_pt=SlideMaster.FONT_PT_TABLE_COMPACT,
+            bold=True,
+            max_lines=1,
+            is_heading=True,
+        )
+        plans.append((cat_box, spec))
+    return plans
+
+
+def _plan_chart_series_labels(
+    box: BoundingBox,
+    chart_data: CategoryChartData,
+) -> list[tuple[BoundingBox, ParagraphSpec]]:
+    """Compute bounding boxes and paragraph specifications for chart series labels."""
+    series_list: list[Any] = []
+    try:
+        if hasattr(chart_data, "series") and chart_data.series:
+            series_list = list(chart_data.series)
+        elif hasattr(chart_data, "__iter__"):
+            series_list = list(chart_data)
+    except (AttributeError, TypeError):
+        pass
+
+    if not series_list:
+        return []
+
+    num_series = len(series_list)
+    series_width = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / num_series))
+    series_box = BoundingBox(left=box.left, top=box.top, width=series_width, height=box.height)
+    plans: list[tuple[BoundingBox, ParagraphSpec]] = []
+    for s in series_list:
+        series_name = str(getattr(s, "name", ""))
+        spec = ParagraphSpec(
+            text=series_name,
+            font_pt=SlideMaster.FONT_PT_CAPTION,
+            bold=True,
+            max_lines=1,
+            is_heading=True,
+        )
+        plans.append((series_box, spec))
+    return plans
+
+
+def plan_chart_labels(
+    box: BoundingBox,
+    chart_data: CategoryChartData,
+) -> tuple[tuple[BoundingBox, ParagraphSpec], ...]:
+    """Compute bounding boxes and paragraph specifications for chart labels."""
+    cat_plans = _plan_chart_category_labels(box, chart_data)
+    series_plans = _plan_chart_series_labels(box, chart_data)
+    return tuple(cat_plans + series_plans)
+
+
 class ShapeBuilder:
     """Helper methods for constructing PowerPoint shapes, borders, and text boxes."""
 
@@ -760,8 +836,6 @@ class ShapeBuilder:
 
         return table_shape
 
-        return table_shape
-
     @staticmethod
     def build_chart_data(
         categories: list[str],
@@ -812,65 +886,19 @@ class ShapeBuilder:
     @classmethod
     def _notify_chart_categories(
         cls,
-        box: BoundingBox,
-        chart_data: CategoryChartData,
+        category_plans: Sequence[tuple[BoundingBox, ParagraphSpec]],
     ) -> None:
-        """Notify introspection hook for chart category labels."""
-        categories: list[Any] = []
-        try:
-            if hasattr(chart_data, "categories") and chart_data.categories:
-                categories = list(chart_data.categories)
-        except (AttributeError, TypeError):
-            pass
-
-        if not categories:
-            return
-
-        num_cats = len(categories)
-        cat_width = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / num_cats))
-        cat_box = BoundingBox(left=box.left, top=box.top, width=cat_width, height=box.height)
-        for cat in categories:
-            cat_name = str(getattr(cat, "label", cat))
-            spec = ParagraphSpec(
-                text=cat_name,
-                font_pt=SlideMaster.FONT_PT_TABLE_COMPACT,
-                bold=True,
-                max_lines=1,
-                is_heading=True,
-            )
+        """Notify introspection hook for chart category labels from plans."""
+        for cat_box, spec in category_plans:
             cls.notify_paragraph_stack(cat_box, [spec])
 
     @classmethod
     def _notify_chart_series(
         cls,
-        box: BoundingBox,
-        chart_data: CategoryChartData,
+        series_plans: Sequence[tuple[BoundingBox, ParagraphSpec]],
     ) -> None:
-        """Notify introspection hook for chart series labels."""
-        series_list: list[Any] = []
-        try:
-            if hasattr(chart_data, "series") and chart_data.series:
-                series_list = list(chart_data.series)
-            elif hasattr(chart_data, "__iter__"):
-                series_list = list(chart_data)
-        except (AttributeError, TypeError):
-            pass
-
-        if not series_list:
-            return
-
-        num_series = len(series_list)
-        series_width = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / num_series))
-        series_box = BoundingBox(left=box.left, top=box.top, width=series_width, height=box.height)
-        for s in series_list:
-            series_name = str(getattr(s, "name", ""))
-            spec = ParagraphSpec(
-                text=series_name,
-                font_pt=SlideMaster.FONT_PT_CAPTION,
-                bold=True,
-                max_lines=1,
-                is_heading=True,
-            )
+        """Notify introspection hook for chart series labels from plans."""
+        for series_box, spec in series_plans:
             cls.notify_paragraph_stack(series_box, [spec])
 
     @classmethod
@@ -880,8 +908,8 @@ class ShapeBuilder:
         chart_data: CategoryChartData,
     ) -> None:
         """Notify paragraph stack introspection hook for chart categories and series."""
-        cls._notify_chart_categories(box, chart_data)
-        cls._notify_chart_series(box, chart_data)
+        for label_box, spec in plan_chart_labels(box, chart_data):
+            cls.notify_paragraph_stack(label_box, [spec])
 
     @classmethod
     def add_styled_chart(
