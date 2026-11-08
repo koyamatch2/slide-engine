@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Generator, Literal, Protocol
 
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -695,6 +697,34 @@ def plan_chart_labels(
     return tuple(cat_plans + series_plans)
 
 
+class LayoutObserver(Protocol):
+    """Protocol for observers listening to layout stack notifications."""
+
+    def __call__(self, box: BoundingBox, specs: Sequence[ParagraphSpec], /) -> None:
+        """Receive layout bounding box and paragraph specifications."""
+        ...
+
+
+_LAYOUT_OBSERVERS: ContextVar[tuple[LayoutObserver, ...]] = ContextVar(
+    "layout_observers",
+    default=(),
+)
+
+
+@contextmanager
+def observe_layout(observer: LayoutObserver) -> Generator[None, None, None]:
+    """Register an observer for paragraph stack layout notifications within this context.
+
+    Supports nested observers and is thread-safe / async-safe via ContextVar.
+    """
+    current = _LAYOUT_OBSERVERS.get()
+    token = _LAYOUT_OBSERVERS.set((*current, observer))
+    try:
+        yield
+    finally:
+        _LAYOUT_OBSERVERS.reset(token)
+
+
 class ShapeBuilder:
     """Helper methods for constructing PowerPoint shapes, borders, and text boxes."""
 
@@ -782,7 +812,8 @@ class ShapeBuilder:
         specs: Sequence[ParagraphSpec],
     ) -> None:
         """Hook point for paragraph stack layouts (intercepted by devtools and tests)."""
-        pass
+        for observer in _LAYOUT_OBSERVERS.get():
+            observer(box, specs)
 
     @classmethod
     def add_styled_table(

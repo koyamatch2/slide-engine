@@ -17,6 +17,7 @@ import inspect
 import io
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -37,11 +38,13 @@ from slide_engine.controller import (
 from slide_engine.core_base import (
     BoundingBox,
     FontEngine,
+    LayoutObserver,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
     TableCellPlan,
     TablePlan,
+    observe_layout,
     plan_chart_labels,
     plan_table,
 )
@@ -1068,6 +1071,54 @@ class TestGeometryAndRendering:
         # Empty chart data returns empty tuple
         empty_data = ShapeBuilder.build_chart_data(categories=[], series_items=[])
         assert plan_chart_labels(box, empty_data) == ()
+
+    def test_layout_observer_and_observe_layout(self) -> None:
+        """observe_layout registers observers, supports nesting, and cleans up on exit/exception."""
+        box = SlideMaster.CONTENT_BOX
+        spec = ParagraphSpec(text="Test")
+
+        outer_captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
+        inner_captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
+
+        def _outer_func(b: BoundingBox, s: Sequence[ParagraphSpec]) -> None:
+            outer_captured.append((b, list(s)))
+
+        def _inner_func(b: BoundingBox, s: Sequence[ParagraphSpec]) -> None:
+            inner_captured.append((b, list(s)))
+
+        outer_observer: LayoutObserver = _outer_func
+        inner_observer: LayoutObserver = _inner_func
+
+        # 1. Outer observer receives notification
+        with observe_layout(outer_observer):
+            ShapeBuilder.notify_paragraph_stack(box, [spec])
+            assert len(outer_captured) == 1
+            assert outer_captured[0][1][0].text == "Test"
+
+            # 2. Nested observers both receive notification
+            with observe_layout(inner_observer):
+                ShapeBuilder.notify_paragraph_stack(box, [spec])
+                assert len(outer_captured) == 2
+                assert len(inner_captured) == 1
+
+            # 3. Inner observer is removed after nested block exit
+            ShapeBuilder.notify_paragraph_stack(box, [spec])
+            assert len(outer_captured) == 3
+            assert len(inner_captured) == 1
+
+        # 4. Outer observer is removed after outer block exit
+        ShapeBuilder.notify_paragraph_stack(box, [spec])
+        assert len(outer_captured) == 3
+
+        # 5. Cleanup occurs even if an exception is raised
+        with pytest.raises(RuntimeError):
+            with observe_layout(outer_observer):
+                assert len(outer_captured) == 3
+                raise RuntimeError("Boom")
+
+        # After exception, observer is still detached
+        ShapeBuilder.notify_paragraph_stack(box, [spec])
+        assert len(outer_captured) == 3
 
     def test_shape_builder_add_styled_textbox_metadata_passthrough(self) -> None:
         """add_styled_textbox must properly pass max_lines and is_heading to ParagraphSpec."""
