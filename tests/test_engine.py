@@ -639,6 +639,11 @@ class TestGeometryAndRendering:
         assert right_box.right <= SlideMaster.SLIDE_WIDTH
         assert right_box.bottom <= SlideMaster.SLIDE_HEIGHT
 
+        # Direct BoundingBox.split_horizontal method returns identical layout
+        direct_left, direct_right = content_box.split_horizontal(0.5, gap)
+        assert direct_left == left_box
+        assert direct_right == right_box
+
     def test_adaptive_grid_layout_behavior(self) -> None:
         """adaptive_grid must handle zero items, balance 2x2 grids, and collapse in narrow boxes."""
         box = BoundingBox(Inches(1), Inches(1), Inches(10.0), Inches(6.0))

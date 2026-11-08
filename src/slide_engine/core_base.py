@@ -112,6 +112,29 @@ class BoundingBox:
         """Scale box width by a floating-point multiplier."""
         return Length(int(self.width * ratio))
 
+    def split_horizontal(
+        self,
+        ratio: float,
+        gap: Length,
+    ) -> tuple[BoundingBox, BoundingBox]:
+        """Split this bounding box horizontally into left and right panes.
+
+        Args:
+            ratio: Width ratio for the left pane (0.0 to 1.0).
+            gap: Space between left and right panes.
+
+        Returns:
+            Tuple of (left_box, right_box).
+        """
+        available_width = self.width - gap
+        left_width = Length(int(available_width * ratio))
+        right_width = Length(int(available_width * (1.0 - ratio)))
+        right_left = Length(self.left + left_width + gap)
+
+        left_box = BoundingBox(self.left, self.top, left_width, self.height)
+        right_box = BoundingBox(right_left, self.top, right_width, self.height)
+        return left_box, right_box
+
     def sub_grid(
         self,
         rows: int,
@@ -335,14 +358,7 @@ class SlideMaster:
             Tuple of (left_box, right_box).
         """
         effective_gap = cls.SPLIT_GAP if gap is None else gap
-        available_width = box.width - effective_gap
-        left_width = Length(int(available_width * split_ratio))
-        right_width = Length(int(available_width * (1.0 - split_ratio)))
-        right_left = Length(box.left + left_width + effective_gap)
-
-        left_box = BoundingBox(box.left, box.top, left_width, box.height)
-        right_box = BoundingBox(right_left, box.top, right_width, box.height)
-        return left_box, right_box
+        return box.split_horizontal(split_ratio, effective_gap)
 
     @staticmethod
     def resolve_slide_layout(prs: PresentationType, slide_type: str) -> SlideLayout:
