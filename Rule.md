@@ -16,7 +16,7 @@
 ### 1.1 第1層：単一情報源（SSOT: Single Source of Truth）
 
 - **`SlideMaster` (`src/slide_engine/core_base.py`):**
-  スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。
+  スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。標準描画領域定数（`CONTENT_BOX`、`CONTENT_BOX_LEFT_HALF`）も、外周マージンやヘッダー高さ・ギャップ定数（`HEADER_BODY_GAP` 等）および `split_horizontal` から計算で導出され、SSOTの整合性を保つ。
 - **個別テンプレート群 (`src/slide_engine/render_core_*.py`):**
   各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.split_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。
 
@@ -24,7 +24,7 @@
 
 - テンプレートの新規作成・レイアウト修正・`SlideMaster` 定数変更時に実行される逆算ジェネレーター（`python -m slide_engine.devtools`）である。
 - `TEMPLATE_REGISTRY` の全テンプレートに対し、各テンプレートの `sample_payload` / `split_sample_payload` をもとにフィールドマーカー（`__FIELD:...__`）を再帰注入したダミーペイロードを動的生成し、単体配置（`CONTENT_BOX`）および左右分割配置（`CONTENT_BOX_LEFT_HALF`）の2パターンで実際の `render_core_xx` を実行する。
-- 描画中に `ShapeBuilder`（段落スタック・テーブル・チャート）の単一フック窓口（`notify_paragraph_stack`）へ渡される実効 `BoundingBox` と `ParagraphSpec`（固定 `font_pt`、`max_lines`、`is_heading`）を傍受し、枠の実寸、固定フォントサイズ、および Pydantic フィールドメタデータから「物理限界文字数（100%）」および「生成AI向け推奨文字数（見出し安全率90%・本文/セル安全率80%）」を汎用逆算する。
+- 描画中に `observe_layout()` を通じて登録された observer により、`ShapeBuilder`（段落スタック・テーブル・チャート）の内部通知経路（`notify_paragraph_stack`）へ渡される実効 `BoundingBox` と `ParagraphSpec`（固定 `font_pt`、`max_lines`、`is_heading`）を傍受し、枠の実寸、固定フォントサイズ、および Pydantic フィールドメタデータから「物理限界文字数（100%）」および「生成AI向け推奨文字数（見出し安全率90%・本文/セル安全率80%）」を汎用逆算する。
 - 逆算結果に基づき、生成AI用システムプロンプト／ルール定義書（`artifacts/AI_SLIDE_RULES.md`）および人間による目視確認用スライド（`artifacts/visual_check_deck.pptx`）を自動出力する。特定テンプレートID（`CORE-XX`）やフィールド名に対するハードコード分岐は一切持たない。
 
 ### 1.3 第3層：上流工程：生成AI（LLM）
@@ -123,10 +123,11 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - `effective_is_heading`: `self.bold if self.is_heading is None else self.is_heading`（見出し判定。安全率90%を適用）。
    - `effective_max_lines`: `self.max_lines if self.max_lines is not None else (1 if self.effective_is_heading else None)`（固定行数制約）。
    - これにより、「非太字だが1行制限の段落（例：`CORE-60` の `trend`）」は `ParagraphSpec(..., max_lines=1, is_heading=False)`、「太字だが複数行折り返し可能な段落（例：`CORE-10` ハイライト行セル）」は `ParagraphSpec(..., bold=True, max_lines=None, is_heading=False)` と宣言的に記述でき、開発ツール側の文字列推測ハックを完全に排除する。
-3. **描画プリミティブの高水準API集約（テーブル・チャートの統一）:**
-   すべてのテキスト・テーブル・チャート描画は `ShapeBuilder` の共通APIへ集約され、内部フック窓口（`ShapeBuilder.notify_paragraph_stack`）を通じて一元通知される。
-   - **データテーブル（`CORE-10`）:** テンプレート側で独自にセル枠やテキストボックスを描画してはならない。必ず `ShapeBuilder.add_styled_table` を使用する。セルマージン（左右3pt・上下1.5pt）を控除した実効セル `BoundingBox` と `ParagraphSpec`（ヘッダー: `max_lines=1, is_heading=True`、データセル: `is_heading=False`）が自動的に内部フックへ通知される。
-   - **ネイティブチャート（`CORE-30`）:** `ShapeBuilder.add_styled_chart` を経由し、カテゴリ軸ラベルおよび系列凡例ラベルの仮想 `ParagraphSpec` スタックが自動的に内部フックへ通知される。
+3. **描画プリミティブの高水準API集約（テーブル・チャートの統一とPlan/Render分離）:**
+   すべてのテキスト・テーブル・チャート描画は `ShapeBuilder` の共通APIへ集約され、`observe_layout()` コンテキストマネージャで登録された observer へ内部通知経路（`ShapeBuilder.notify_paragraph_stack`）を通じて一元通知される。
+   テーブルやチャートの描画は純粋な計画生成（`plan_table` / `plan_chart_labels`）と OpenXML 描画の2段構成に分離され、テスタビリティと決定論的レイアウトを担保する。
+   - **データテーブル（`CORE-10`）:** テンプレート側で独自にセル枠やテキストボックスを描画してはならない。必ず `ShapeBuilder.add_styled_table`（内部で `plan_table` を呼び出し）を使用する。セルマージン（左右3pt・上下1.5pt）を控除した実効セル `BoundingBox` と `ParagraphSpec`（ヘッダー: `max_lines=1, is_heading=True`、データセル: `is_heading=False`）が計画され、描画時に自動的に observer へ通知される。
+   - **ネイティブチャート（`CORE-30`）:** `ShapeBuilder.add_styled_chart`（内部で `plan_chart_labels` を呼び出し）を経由し、カテゴリ軸ラベルおよび系列凡例ラベルの仮想 `ParagraphSpec` スタックが計画され、描画時に自動的に observer へ通知される。
 4. **Pydantic モデル自己記述メタデータ規約:**
    各テンプレートの Pydantic モデルは、開発ツールが外部辞書なしで完全自己完結的にルールを生成できるよう、以下の標準メタデータを記述しなければならない。
    - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）の自動置換をサポートする。
@@ -136,7 +137,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 5. **固定フォントサイズと明示的行高の刻印:**
    `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size = FontEngine.pt(font_pt)` および `p.line_spacing = FontEngine.pt(font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)` を OpenXML に直接刻印する。
 6. **`devtools.py` による実寸傍受と汎用逆算アルゴリズム:**
-   `devtools.py` はレンダラー実行中に `ShapeBuilder.notify_paragraph_stack` をフックして実効 `BoundingBox` と `specs: Sequence[ParagraphSpec]` を傍受し、以下の統一式で推奨文字数を算出する：
+   `devtools.py` はレンダラー実行中に `observe_layout()` コンテキストマネージャで observer を登録し（内部では `ShapeBuilder.notify_paragraph_stack` を経由）、実効 `BoundingBox` と `specs: Sequence[ParagraphSpec]` を傍受して、以下の統一式で推奨文字数を算出する：
    1. **行数・高さ予算の配分:**
       `effective_max_lines` が設定されている段落（見出しや固定行ラベル等）の所要高さを `fixed_h = sum(s.font_pt * 1.3 * s.effective_max_lines + (s.space_after_pt or 0) for s in specs if s.effective_max_lines)` として差し引き、残余高さを可変行段落（本文等）で均等配分して各段落の許容最大行数 `allowed_lines` を決定する。
    2. **文字数・安全率の計算:**
