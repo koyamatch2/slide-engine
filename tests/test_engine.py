@@ -20,7 +20,6 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 from pptx import Presentation
@@ -803,14 +802,14 @@ class TestGeometryAndRendering:
 
         captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
 
-        def _mock_notify(box: BoundingBox, specs: list[ParagraphSpec]) -> None:
+        def _mock_notify(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
             captured.append((box, list(specs)))
 
         headers = ["項目", "値"]
         rows = [["A", "100"], ["B", "200"]]
         box = SlideMaster.CONTENT_BOX
 
-        with patch.object(ShapeBuilder, "notify_paragraph_stack", side_effect=_mock_notify):
+        with observe_layout(_mock_notify):
             shape = ShapeBuilder.add_styled_table(
                 slide,
                 box,
@@ -857,11 +856,7 @@ class TestGeometryAndRendering:
         # Test compact font selection under 3 conditions:
         # Condition 1: split box (width < CONTENT_BOX.width)
         captured_compact: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
-        with patch.object(
-            ShapeBuilder,
-            "notify_paragraph_stack",
-            side_effect=lambda b, s: captured_compact.append((b, list(s))),
-        ):
+        with observe_layout(lambda b, s: captured_compact.append((b, list(s)))):
             ShapeBuilder.add_styled_table(
                 slide,
                 SlideMaster.CONTENT_BOX_LEFT_HALF,
@@ -873,11 +868,7 @@ class TestGeometryAndRendering:
 
         # Condition 2: rows > 8
         captured_rows: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
-        with patch.object(
-            ShapeBuilder,
-            "notify_paragraph_stack",
-            side_effect=lambda b, s: captured_rows.append((b, list(s))),
-        ):
+        with observe_layout(lambda b, s: captured_rows.append((b, list(s)))):
             ShapeBuilder.add_styled_table(
                 slide,
                 SlideMaster.CONTENT_BOX,
@@ -889,11 +880,7 @@ class TestGeometryAndRendering:
 
         # Condition 3: headers > 4
         captured_headers: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
-        with patch.object(
-            ShapeBuilder,
-            "notify_paragraph_stack",
-            side_effect=lambda b, s: captured_headers.append((b, list(s))),
-        ):
+        with observe_layout(lambda b, s: captured_headers.append((b, list(s)))):
             ShapeBuilder.add_styled_table(
                 slide,
                 SlideMaster.CONTENT_BOX,
@@ -916,7 +903,7 @@ class TestGeometryAndRendering:
 
         captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
 
-        def _mock_notify(box: BoundingBox, specs: list[ParagraphSpec]) -> None:
+        def _mock_notify(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
             captured.append((box, list(specs)))
 
         categories = ["Q1", "Q2", "Q3", "Q4"]
@@ -927,7 +914,7 @@ class TestGeometryAndRendering:
         chart_data = ShapeBuilder.build_chart_data(categories, series_items)
         box = SlideMaster.CONTENT_BOX
 
-        with patch.object(ShapeBuilder, "notify_paragraph_stack", side_effect=_mock_notify):
+        with observe_layout(_mock_notify):
             ShapeBuilder.add_styled_chart(
                 slide=slide,
                 chart_type=XL_CHART_TYPE.COLUMN_CLUSTERED,
@@ -1128,10 +1115,10 @@ class TestGeometryAndRendering:
 
         captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
 
-        def _mock_notify(b: BoundingBox, s: list[ParagraphSpec]) -> None:
+        def _mock_notify(b: BoundingBox, s: Sequence[ParagraphSpec]) -> None:
             captured.append((b, list(s)))
 
-        with patch.object(ShapeBuilder, "notify_paragraph_stack", side_effect=_mock_notify):
+        with observe_layout(_mock_notify):
             ShapeBuilder.add_styled_textbox(
                 slide,
                 box,
