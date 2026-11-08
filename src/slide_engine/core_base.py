@@ -908,6 +908,41 @@ class ShapeBuilder:
             del prs.slides._sldIdLst[i]
 
     @classmethod
+    def add_paragraph_from_spec(
+        cls,
+        tf: Any,
+        spec: ParagraphSpec,
+        *,
+        is_first: bool = False,
+    ) -> Any:
+        """Add and format a styled paragraph from a ParagraphSpec instance.
+
+        Args:
+            tf: Target TextFrame.
+            spec: Paragraph specification including styling and metadata.
+            is_first: Whether to reuse existing first paragraph if empty.
+
+        Returns:
+            The created or reused Paragraph.
+        """
+        p = (
+            tf.paragraphs[0]
+            if (is_first and len(tf.paragraphs) > 0 and not tf.paragraphs[0].text)
+            else tf.add_paragraph()
+        )
+        p.text = spec.text or ""
+        p.font.name = spec.font_family
+        p.font.size = FontEngine.pt(spec.font_pt)
+        p.line_spacing = FontEngine.pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
+        p.font.bold = spec.bold
+        p.font.color.rgb = SlideMaster.COLORS[spec.color_key]
+        if spec.alignment is not None:
+            p.alignment = spec.alignment
+        if spec.space_after_pt is not None:
+            p.space_after = FontEngine.pt(spec.space_after_pt)
+        return p
+
+    @classmethod
     def add_styled_paragraph(
         cls,
         tf: Any,
@@ -937,22 +972,16 @@ class ShapeBuilder:
         Returns:
             The created or reused Paragraph.
         """
-        p = (
-            tf.paragraphs[0]
-            if (is_first and len(tf.paragraphs) > 0 and not tf.paragraphs[0].text)
-            else tf.add_paragraph()
+        spec = ParagraphSpec(
+            text=text,
+            font_pt=font_pt,
+            color_key=color_key,
+            bold=bold,
+            alignment=alignment,
+            font_family=font_family,
+            space_after_pt=space_after_pt,
         )
-        p.text = text
-        p.font.name = font_family
-        p.font.size = FontEngine.pt(font_pt)
-        p.line_spacing = FontEngine.pt(font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
-        p.font.bold = bold
-        p.font.color.rgb = SlideMaster.COLORS[color_key]
-        if alignment is not None:
-            p.alignment = alignment
-        if space_after_pt is not None:
-            p.space_after = FontEngine.pt(space_after_pt)
-        return p
+        return cls.add_paragraph_from_spec(tf, spec, is_first=is_first)
 
     @classmethod
     def populate_paragraph_stack(
@@ -971,15 +1000,9 @@ class ShapeBuilder:
             return
 
         for idx, spec in enumerate(valid_specs):
-            cls.add_styled_paragraph(
+            cls.add_paragraph_from_spec(
                 tf,
-                spec.text,  # type: ignore[arg-type]
-                font_pt=spec.font_pt,
-                color_key=spec.color_key,
-                bold=spec.bold,
-                alignment=spec.alignment,
-                font_family=spec.font_family,
-                space_after_pt=spec.space_after_pt,
+                spec,
                 is_first=(idx == 0),
             )
 

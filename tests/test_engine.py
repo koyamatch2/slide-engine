@@ -24,6 +24,7 @@ from unittest.mock import patch
 import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field, ValidationError
 
@@ -732,6 +733,59 @@ class TestGeometryAndRendering:
         spec_single_body = ParagraphSpec(text="Trend", bold=False, max_lines=1)
         assert spec_single_body.effective_is_heading is False
         assert spec_single_body.effective_max_lines == 1
+
+    def test_shape_builder_add_paragraph_from_spec(self) -> None:
+        """ShapeBuilder.add_paragraph_from_spec must format paragraph accurately from spec."""
+        prs = Presentation()
+        prs.slide_width = SlideMaster.SLIDE_WIDTH
+        prs.slide_height = SlideMaster.SLIDE_HEIGHT
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        tb = ShapeBuilder.add_textbox(slide, SlideMaster.CONTENT_BOX)
+        tf = tb.text_frame
+
+        spec = ParagraphSpec(
+            text="Test Title",
+            font_pt=18.0,
+            color_key="primary",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            space_after_pt=6.0,
+        )
+
+        p1 = ShapeBuilder.add_paragraph_from_spec(tf, spec, is_first=True)
+        assert len(tf.paragraphs) == 1
+        assert p1.text == "Test Title"
+        assert p1.font.bold is True
+        assert p1.font.size == FontEngine.pt(18.0)
+        assert p1.line_spacing == FontEngine.pt(18.0 * SlideMaster.LINE_HEIGHT_MULTIPLIER)
+        assert p1.font.color.rgb == SlideMaster.COLORS["primary"]
+        assert p1.alignment == PP_ALIGN.CENTER
+        assert p1.space_after == FontEngine.pt(6.0)
+
+        # Second paragraph with is_first=False
+        spec2 = ParagraphSpec(text="Second Line", font_pt=10.0, color_key="text_dark")
+        p2 = ShapeBuilder.add_paragraph_from_spec(tf, spec2, is_first=False)
+        assert len(tf.paragraphs) == 2
+        assert p2.text == "Second Line"
+
+        # Delegated add_styled_paragraph consistency
+        p3 = ShapeBuilder.add_styled_paragraph(
+            tf,
+            "Third Line",
+            font_pt=12.0,
+            color_key="secondary",
+            bold=False,
+            is_first=False,
+        )
+        assert len(tf.paragraphs) == 3
+        assert p3.text == "Third Line"
+        assert p3.font.color.rgb == SlideMaster.COLORS["secondary"]
+
+        # None text handled gracefully
+        spec_none = ParagraphSpec(text=None)
+        p4 = ShapeBuilder.add_paragraph_from_spec(tf, spec_none, is_first=False)
+        assert len(tf.paragraphs) == 4
+        assert p4.text == ""
 
     def test_shape_builder_add_styled_table(self) -> None:
         """ShapeBuilder.add_styled_table must properly build tables, scale fonts, and notify hooks."""
