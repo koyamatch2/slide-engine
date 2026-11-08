@@ -275,9 +275,6 @@ class SlideMaster:
     # Half content box for 50/50 split left pane (SSOT: derived below via split_horizontal)
     CONTENT_BOX_LEFT_HALF: BoundingBox
 
-    # Header parameters
-    HEADER_HEIGHT = Inches(1.000)
-
     # Lead text offset parameters
     LEAD_TEXT_HEIGHT = Inches(0.600)
     LEAD_TEXT_GAP = Inches(0.250)
@@ -913,24 +910,6 @@ class ShapeBuilder:
             for idx, series_obj in enumerate(chart.series):
                 series_obj.format.fill.solid()
                 series_obj.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
-
-    @classmethod
-    def _notify_chart_categories(
-        cls,
-        category_plans: Sequence[tuple[BoundingBox, ParagraphSpec]],
-    ) -> None:
-        """Notify introspection hook for chart category labels from plans."""
-        for cat_box, spec in category_plans:
-            cls.notify_paragraph_stack(cat_box, [spec])
-
-    @classmethod
-    def _notify_chart_series(
-        cls,
-        series_plans: Sequence[tuple[BoundingBox, ParagraphSpec]],
-    ) -> None:
-        """Notify introspection hook for chart series labels from plans."""
-        for series_box, spec in series_plans:
-            cls.notify_paragraph_stack(series_box, [spec])
 
     @classmethod
     def _notify_chart_specs(
