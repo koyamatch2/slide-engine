@@ -195,13 +195,8 @@ class SlideMaster:
         ),
     )
 
-    # Half content box for 50/50 split left pane (SSOT)
-    CONTENT_BOX_LEFT_HALF = BoundingBox(
-        left=Inches(0.800),
-        top=Inches(1.800),
-        width=Inches(5.666),
-        height=Inches(5.100),
-    )
+    # Half content box for 50/50 split left pane (SSOT: derived below via split_horizontal)
+    CONTENT_BOX_LEFT_HALF: BoundingBox
 
     # Header parameters
     HEADER_HEIGHT = Inches(1.000)
@@ -344,6 +339,10 @@ class SlideMaster:
         if len(prs.slide_layouts) > 6:
             return prs.slide_layouts[6]
         return prs.slide_layouts[0]
+
+
+# Initialize CONTENT_BOX_LEFT_HALF derived directly from split_horizontal (SSOT)
+SlideMaster.CONTENT_BOX_LEFT_HALF = SlideMaster.split_horizontal(SlideMaster.CONTENT_BOX)[0]
 
 
 @dataclass(frozen=True)
