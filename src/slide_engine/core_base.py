@@ -8,7 +8,7 @@ It maintains zero external application dependencies to preserve a strict DAG.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -24,6 +24,17 @@ ColorType = RGBColor
 # BoundingBox Inset Default Minimum Dimensions
 DEFAULT_INSET_MIN_W: Final[Length] = Inches(0.400)
 DEFAULT_INSET_MIN_H: Final[Length] = Inches(0.300)
+
+# Slide Layout Resolution Constants
+LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = {
+    "cover": ("title", "cover", "タイトル", "表紙"),
+    "agenda": ("section", "header", "中扉", "セクション"),
+    "body": ("blank", "title and content", "白紙", "コンテンツ"),
+    "blank": ("blank", "白紙"),
+}
+DEFAULT_LAYOUT_TARGETS: Final[tuple[str, ...]] = ("blank", "白紙")
+FALLBACK_LAYOUT_INDEX_COVER: Final[int] = 0
+FALLBACK_LAYOUT_INDEX_BLANK: Final[int] = 6
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
@@ -331,13 +342,7 @@ class SlideMaster:
         Returns:
             The resolved SlideLayout object.
         """
-        name_targets: dict[str, list[str]] = {
-            "cover": ["title", "cover", "タイトル", "表紙"],
-            "agenda": ["section", "header", "中扉", "セクション"],
-            "body": ["blank", "title and content", "白紙", "コンテンツ"],
-            "blank": ["blank", "白紙"],
-        }
-        targets = name_targets.get(slide_type, ["blank", "白紙"])
+        targets = LAYOUT_NAME_TARGETS.get(slide_type, DEFAULT_LAYOUT_TARGETS)
 
         # Name-based match (case-insensitive)
         for layout in prs.slide_layouts:
@@ -346,11 +351,11 @@ class SlideMaster:
                 return layout
 
         # Fallback index logic: 0 for cover, 6 for blank, otherwise default first available
-        if slide_type == "cover" and len(prs.slide_layouts) > 0:
-            return prs.slide_layouts[0]
-        if len(prs.slide_layouts) > 6:
-            return prs.slide_layouts[6]
-        return prs.slide_layouts[0]
+        if slide_type == "cover" and len(prs.slide_layouts) > FALLBACK_LAYOUT_INDEX_COVER:
+            return prs.slide_layouts[FALLBACK_LAYOUT_INDEX_COVER]
+        if len(prs.slide_layouts) > FALLBACK_LAYOUT_INDEX_BLANK:
+            return prs.slide_layouts[FALLBACK_LAYOUT_INDEX_BLANK]
+        return prs.slide_layouts[FALLBACK_LAYOUT_INDEX_COVER]
 
 
 # Initialize CONTENT_BOX_LEFT_HALF derived directly from split_horizontal (SSOT)
