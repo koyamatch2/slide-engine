@@ -15,7 +15,7 @@
 - **文字数計算・縮小ロジック・文字数例外の記述禁止:**
   文字数のカウント、文字数や密度超過によるバリデーションエラー（旧 `validate_split_density` 等）、および実行時のフォントサイズ動的計算は一切記述してはならない。
 - **高水準描画API（`ParagraphSpec` スタック・`ShapeBuilder`）への統一:**
-  カード内の見出しと本文は別々のテキストボックスに分割せず、必ず `ParagraphSpec` と `ShapeBuilder.add_styled_paragraph_stack`（単一段落の場合は `ShapeBuilder.add_styled_textbox`、テーブルの場合は `ShapeBuilder.add_styled_table`）を用いて描画すること。これにより、開発ツール（`src/slide_engine/devtools.py`）が描画時の実寸と固定フォントサイズを単一フック窓口で自動傍受し、`artifacts/AI_SLIDE_RULES.md` の推奨文字数を自動逆算できる。
+  カード内の見出しと本文は別々のテキストボックスに分割せず、必ず `ParagraphSpec` と `ShapeBuilder.add_styled_paragraph_stack`（単一段落の場合は `ShapeBuilder.add_styled_textbox`、テーブルの場合は `ShapeBuilder.add_styled_table`）を用いて描画すること。これにより、開発ツール（`src/slide_engine/devtools.py`）が `observe_layout()` を通じて描画時の実寸と固定フォントサイズを自動傍受し、`artifacts/AI_SLIDE_RULES.md` の推奨文字数を自動逆算できる。
 
 ---
 
@@ -55,11 +55,17 @@
 
 ```python
 class SlideMaster:
-    # --- スライド・コンテンツ領域定数 ---
+    # --- スライド・コンテンツ領域定数 (外周余白・ヘッダー高さから計算導出) ---
     SLIDE_WIDTH = Inches(13.333)
     SLIDE_HEIGHT = Inches(7.500)
-    CONTENT_BOX = BoundingBox(left=Inches(0.800), top=Inches(1.800), width=Inches(11.733), height=Inches(5.100))
-    CONTENT_BOX_LEFT_HALF = BoundingBox(left=Inches(0.800), top=Inches(1.800), width=Inches(5.666), height=Inches(5.100))
+    HEADER_BODY_GAP = Inches(0.200)
+    CONTENT_BOX = BoundingBox(
+        left=MARGIN_LEFT,
+        top=Length(MARGIN_TOP + HEADER_HEIGHT + HEADER_BODY_GAP),
+        width=Length(SLIDE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT),
+        height=Length(SLIDE_HEIGHT - MARGIN_BOTTOM - (MARGIN_TOP + HEADER_HEIGHT + HEADER_BODY_GAP)),
+    )
+    CONTENT_BOX_LEFT_HALF = split_horizontal(CONTENT_BOX)[0]
 
     # --- 共通スペーシング定数 ---
     GRID_GAP = Inches(0.200)          # カード・要素間の標準ギャップ
@@ -203,7 +209,7 @@ ShapeBuilder.add_styled_textbox(
 )
 
 # 4. スタイル付きテーブルの描画 (CORE-10 等)
-# 列幅・行高の均等配分、マージン設定、セルフォント解決、および実効セルボックスの内部通知を一元処理
+# 内部で plan_table を呼び出し、均等配分・マージン・セルフォント・セル座標計画を行い、描画と同時に実効セルを observer へ通知
 ShapeBuilder.add_styled_table(
     slide,
     table_box,
@@ -286,7 +292,7 @@ val_font_pt = (
 ```mermaid
 flowchart TD
     A["1. 代表サンプルのロード<br/>(SPEC.sample_payload / split_sample_payload)"] --> B["2. 汎用マーカー注入<br/>(__FIELD:path__ を再帰埋め込み)"]
-    B --> C["3. 描画フックによる実寸傍受<br/>(ShapeBuilder.notify_paragraph_stack)"]
+    B --> C["3. observe_layout による実寸傍受<br/>(ShapeBuilder.notify_paragraph_stack)"]
     C --> D["4. メタデータ駆動の汎用逆算<br/>(ParagraphSpec & Pydantic Field クォータ)"]
     D --> E["5. AI_SLIDE_RULES.md 出力<br/>(説明文・プレースホルダー置換・推奨文字数)"]
     D --> F["6. visual_check_deck.pptx 出力<br/>(推奨文字数ダミーテキストによる15枚デッキ自動構築)"]
@@ -294,8 +300,8 @@ flowchart TD
 
 1. **完全SSOTによるマーカー注入:**
    `devtools.py` 内にダミー生成関数は存在しない。各テンプレートの `SPEC.sample_payload`（単体標準）および `SPEC.split_sample_payload`（左右分割または高密度標準）から直接読み込み、Pydantic モデルの `rule_group` メタデータを解決しながら `__FIELD:<path>__` を再帰注入する。
-2. **単一フック窓口（`ShapeBuilder.notify_paragraph_stack`）による傍受:**
-   通常のテキストスタックだけでなく、テーブル（`add_styled_table`）の実効セル枠やチャート（`add_styled_chart`）の軸・凡例枠もすべて同一の窓口で傍受される。
+2. **`observe_layout()` による統一傍受:**
+   `devtools.py` は `with observe_layout(_hook):` でレンダラーを実行する。通常のテキストスタックだけでなく、テーブル（`plan_table` 経由）の実効セル枠やチャート（`plan_chart_labels` 経由）の軸・凡例枠もすべて内部通知経路（`ShapeBuilder.notify_paragraph_stack`）を通じて一元的に傍受される。
 3. **組版メタデータによる汎用逆算アルゴリズム:**
    - `spec.effective_max_lines` が設定されている段落の高さを差し引き、残余高さを本文などの可変行段落で均等配分する。
    - 見出し（`spec.effective_is_heading=True`）は **安全率90%**、本文・セル・非見出し（`spec.effective_is_heading=False`）は **安全率80%** で推奨文字数を算出する。
