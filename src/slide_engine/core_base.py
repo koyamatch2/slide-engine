@@ -580,15 +580,7 @@ class ShapeBuilder:
 
             tf = cell.text_frame
             tf.word_wrap = True
-            cls.add_styled_paragraph(
-                tf,
-                header_text,
-                font_pt=spec.font_pt,
-                color_key=spec.color_key,
-                bold=spec.bold,
-                alignment=spec.alignment,
-                is_first=True,
-            )
+            cls.add_paragraph_from_spec(tf, spec, is_first=True)
 
     @classmethod
     def _render_table_data_rows(
@@ -639,14 +631,7 @@ class ShapeBuilder:
 
                 tf = cell.text_frame
                 tf.word_wrap = True
-                cls.add_styled_paragraph(
-                    tf,
-                    cell_text,
-                    font_pt=spec.font_pt,
-                    color_key=spec.color_key,
-                    bold=spec.bold,
-                    is_first=True,
-                )
+                cls.add_paragraph_from_spec(tf, spec, is_first=True)
 
     @classmethod
     def add_styled_table(
