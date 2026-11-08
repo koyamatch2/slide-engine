@@ -509,7 +509,295 @@ def observe_layout(observer: LayoutObserver) -> Generator[None, None, None]:
 
 
 # =============================================================================
-# 5. Primitives
+# 5. Table planning
+# =============================================================================
+
+@dataclass(frozen=True)
+class TableCellPlan:
+    """Plan for an individual table cell layout, styling, and content."""
+
+    row: int
+    col: int
+    box: BoundingBox
+    spec: ParagraphSpec
+    bg_color: RGBColor
+
+
+@dataclass(frozen=True)
+class TablePlan:
+    """Overall layout plan for a styled table."""
+
+    col_width: Length
+    row_height: Length
+    cells: tuple[TableCellPlan, ...]
+
+
+def _resolve_table_row_colors(
+    is_highlighted: bool,
+    is_even: bool,
+) -> tuple[RGBColor, ColorKey]:
+    """Resolve background color and text color key for a table data row."""
+    if is_highlighted:
+        return SlideMaster.COLORS["fallback_bg"], "primary"
+    if is_even:
+        return SlideMaster.COLORS["bg_white"], "text_dark"
+    return SlideMaster.COLORS["bg_light"], "text_dark"
+
+
+def _plan_table_header_cells(
+    box: BoundingBox,
+    headers: Sequence[str],
+    col_width: Length,
+    pad_x: Length,
+    pad_y: Length,
+    eff_w: Length,
+    eff_h: Length,
+) -> list[TableCellPlan]:
+    """Compute cell layout and specifications for table headers."""
+    cells: list[TableCellPlan] = []
+    for col_idx, header_text in enumerate(headers):
+        cell_left = Length(int(box.left + col_idx * col_width))
+        cell_box = BoundingBox(
+            left=Length(int(cell_left + pad_x)),
+            top=Length(int(box.top + pad_y)),
+            width=eff_w,
+            height=eff_h,
+        )
+        spec = ParagraphSpec(
+            text=header_text,
+            font_pt=SlideMaster.FONT_PT_TABLE_HEADER,
+            color_key="text_light",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=1,
+            is_heading=True,
+        )
+        cells.append(
+            TableCellPlan(
+                row=0,
+                col=col_idx,
+                box=cell_box,
+                spec=spec,
+                bg_color=SlideMaster.COLORS["primary"],
+            )
+        )
+    return cells
+
+
+def _plan_table_data_cells(
+    box: BoundingBox,
+    rows: Sequence[Sequence[str]],
+    num_cols: int,
+    col_width: Length,
+    row_height: Length,
+    pad_x: Length,
+    pad_y: Length,
+    eff_w: Length,
+    eff_h: Length,
+    cell_font_pt: float,
+    highlight_row_index: int | None,
+) -> list[TableCellPlan]:
+    """Compute cell layout and specifications for table data rows."""
+    cells: list[TableCellPlan] = []
+    for row_idx, row_data in enumerate(rows):
+        is_highlighted = highlight_row_index is not None and row_idx == highlight_row_index
+        bg_col, text_color_key = _resolve_table_row_colors(
+            is_highlighted, row_idx % 2 == 0
+        )
+        cell_top = Length(int(box.top + (row_idx + 1) * row_height))
+        for col_idx in range(num_cols):
+            cell_left = Length(int(box.left + col_idx * col_width))
+            cell_box = BoundingBox(
+                left=Length(int(cell_left + pad_x)),
+                top=Length(int(cell_top + pad_y)),
+                width=eff_w,
+                height=eff_h,
+            )
+            cell_text = row_data[col_idx] if col_idx < len(row_data) else ""
+            spec = ParagraphSpec(
+                text=cell_text,
+                font_pt=cell_font_pt,
+                color_key=text_color_key,
+                bold=is_highlighted,
+                max_lines=None,
+                is_heading=False,
+            )
+            cells.append(
+                TableCellPlan(
+                    row=row_idx + 1,
+                    col=col_idx,
+                    box=cell_box,
+                    spec=spec,
+                    bg_color=bg_col,
+                )
+            )
+    return cells
+
+
+def plan_table(
+    box: BoundingBox,
+    headers: Sequence[str],
+    rows: Sequence[Sequence[str]],
+    highlight_row_index: int | None = None,
+) -> TablePlan:
+    """Compute the complete layout, styling, and text plan for a table without pptx dependencies."""
+    if not headers:
+        raise ValueError("Table headers cannot be empty.")
+
+    num_cols = len(headers)
+    num_rows = len(rows) + 1
+
+    col_width = Length(int(box.width / num_cols))
+    row_height = Length(int(box.height / num_rows))
+
+    is_compact = (
+        len(rows) > SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
+        or len(headers) > SlideMaster.TABLE_COMPACT_COL_THRESHOLD
+        or box.width < SlideMaster.CONTENT_BOX.width
+    )
+    cell_font_pt = (
+        SlideMaster.FONT_PT_TABLE_COMPACT
+        if is_compact
+        else SlideMaster.FONT_PT_TABLE_CELL
+    )
+
+    pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
+    pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
+    eff_w = Length(max(0, int(col_width - pad_x * 2)))
+    eff_h = Length(max(0, int(row_height - pad_y * 2)))
+
+    header_cells = _plan_table_header_cells(
+        box, headers, col_width, pad_x, pad_y, eff_w, eff_h
+    )
+    data_cells = _plan_table_data_cells(
+        box,
+        rows,
+        num_cols,
+        col_width,
+        row_height,
+        pad_x,
+        pad_y,
+        eff_w,
+        eff_h,
+        cell_font_pt,
+        highlight_row_index,
+    )
+
+    return TablePlan(
+        col_width=col_width,
+        row_height=row_height,
+        cells=tuple(header_cells + data_cells),
+    )
+
+
+# =============================================================================
+# 6. Chart planning
+# =============================================================================
+
+def _plan_chart_category_labels(
+    box: BoundingBox,
+    chart_data: CategoryChartData,
+) -> list[tuple[BoundingBox, ParagraphSpec]]:
+    """Compute bounding boxes and paragraph specifications for chart category labels."""
+    categories: list[Any] = []
+    try:
+        if hasattr(chart_data, "categories") and chart_data.categories:
+            categories = list(chart_data.categories)
+    except (AttributeError, TypeError):
+        pass
+
+    if not categories:
+        return []
+
+    num_cats = len(categories)
+    cat_width = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / num_cats))
+    cat_box = BoundingBox(left=box.left, top=box.top, width=cat_width, height=box.height)
+    plans: list[tuple[BoundingBox, ParagraphSpec]] = []
+    for cat in categories:
+        cat_name = str(getattr(cat, "label", cat))
+        spec = ParagraphSpec(
+            text=cat_name,
+            font_pt=SlideMaster.FONT_PT_TABLE_COMPACT,
+            bold=True,
+            max_lines=1,
+            is_heading=True,
+        )
+        plans.append((cat_box, spec))
+    return plans
+
+
+def _plan_chart_series_labels(
+    box: BoundingBox,
+    chart_data: CategoryChartData,
+) -> list[tuple[BoundingBox, ParagraphSpec]]:
+    """Compute bounding boxes and paragraph specifications for chart series labels."""
+    series_list: list[Any] = []
+    try:
+        if hasattr(chart_data, "series") and chart_data.series:
+            series_list = list(chart_data.series)
+        elif hasattr(chart_data, "__iter__"):
+            series_list = list(chart_data)
+    except (AttributeError, TypeError):
+        pass
+
+    if not series_list:
+        return []
+
+    num_series = len(series_list)
+    series_width = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / num_series))
+    series_box = BoundingBox(left=box.left, top=box.top, width=series_width, height=box.height)
+    plans: list[tuple[BoundingBox, ParagraphSpec]] = []
+    for s in series_list:
+        series_name = str(getattr(s, "name", ""))
+        spec = ParagraphSpec(
+            text=series_name,
+            font_pt=SlideMaster.FONT_PT_CAPTION,
+            bold=True,
+            max_lines=1,
+            is_heading=True,
+        )
+        plans.append((series_box, spec))
+    return plans
+
+
+def plan_chart_labels(
+    box: BoundingBox,
+    chart_data: CategoryChartData,
+) -> tuple[tuple[BoundingBox, ParagraphSpec], ...]:
+    """Compute bounding boxes and paragraph specifications for chart labels."""
+    cat_plans = _plan_chart_category_labels(box, chart_data)
+    series_plans = _plan_chart_series_labels(box, chart_data)
+    return tuple(cat_plans + series_plans)
+
+
+# =============================================================================
+# 7. Presentation ops
+# =============================================================================
+
+def clean_slide_canvas(slide: Slide) -> None:
+    """Purge all shapes from the slide canvas while preserving backgrounds.
+
+    Deletes all slide-level shape elements without affecting master layout
+    backgrounds, theme graphics, or static master placeholders.
+
+    Args:
+        slide: Target slide.
+    """
+    for shape in list(slide.shapes):
+        sp_elem = shape.element
+        sp_elem.getparent().remove(sp_elem)
+
+
+def purge_existing_slides(prs: PresentationType) -> None:
+    """Purge all pre-existing dummy slides from the master presentation."""
+    for i in range(len(prs.slides) - 1, -1, -1):
+        r_id = prs.slides._sldIdLst[i].rId  # noqa: SLF001
+        prs.part.drop_rel(r_id)
+        del prs.slides._sldIdLst[i]  # noqa: SLF001
+
+
+# =============================================================================
+# 8. Shape builder
 # =============================================================================
 
 class ShapeBuilder:
@@ -909,300 +1197,11 @@ class ShapeBuilder:
         cls._notify_chart_specs(box, chart_data)
 
     # -------------------------------------------------------------------------
-    # Presentation Operations
+    # Presentation Operations (Delegations)
     # -------------------------------------------------------------------------
 
-    @staticmethod
-    def clean_slide_canvas(slide: Slide) -> None:
-        """Purge all shapes from the slide canvas while preserving backgrounds.
-
-        Deletes all slide-level shape elements without affecting master layout
-        backgrounds, theme graphics, or static master placeholders.
-
-        Args:
-            slide: Target slide.
-        """
-        for shape in list(slide.shapes):
-            sp_elem = shape.element
-            sp_elem.getparent().remove(sp_elem)
-
-    @staticmethod
-    def purge_existing_slides(prs: PresentationType) -> None:
-        """Purge all pre-existing dummy slides from the master presentation."""
-        for i in range(len(prs.slides) - 1, -1, -1):
-            r_id = prs.slides._sldIdLst[i].rId  # noqa: SLF001
-            prs.part.drop_rel(r_id)
-            del prs.slides._sldIdLst[i]  # noqa: SLF001
-
-
-# =============================================================================
-# 6. Table
-# =============================================================================
-
-@dataclass(frozen=True)
-class TableCellPlan:
-    """Plan for an individual table cell layout, styling, and content."""
-
-    row: int
-    col: int
-    box: BoundingBox
-    spec: ParagraphSpec
-    bg_color: RGBColor
-
-
-@dataclass(frozen=True)
-class TablePlan:
-    """Overall layout plan for a styled table."""
-
-    col_width: Length
-    row_height: Length
-    cells: tuple[TableCellPlan, ...]
-
-
-def _resolve_table_row_colors(
-    is_highlighted: bool,
-    is_even: bool,
-) -> tuple[RGBColor, ColorKey]:
-    """Resolve background color and text color key for a table data row."""
-    if is_highlighted:
-        return SlideMaster.COLORS["fallback_bg"], "primary"
-    if is_even:
-        return SlideMaster.COLORS["bg_white"], "text_dark"
-    return SlideMaster.COLORS["bg_light"], "text_dark"
-
-
-def _plan_table_header_cells(
-    box: BoundingBox,
-    headers: Sequence[str],
-    col_width: Length,
-    pad_x: Length,
-    pad_y: Length,
-    eff_w: Length,
-    eff_h: Length,
-) -> list[TableCellPlan]:
-    """Compute cell layout and specifications for table headers."""
-    cells: list[TableCellPlan] = []
-    for col_idx, header_text in enumerate(headers):
-        cell_left = Length(int(box.left + col_idx * col_width))
-        cell_box = BoundingBox(
-            left=Length(int(cell_left + pad_x)),
-            top=Length(int(box.top + pad_y)),
-            width=eff_w,
-            height=eff_h,
-        )
-        spec = ParagraphSpec(
-            text=header_text,
-            font_pt=SlideMaster.FONT_PT_TABLE_HEADER,
-            color_key="text_light",
-            bold=True,
-            alignment=PP_ALIGN.CENTER,
-            max_lines=1,
-            is_heading=True,
-        )
-        cells.append(
-            TableCellPlan(
-                row=0,
-                col=col_idx,
-                box=cell_box,
-                spec=spec,
-                bg_color=SlideMaster.COLORS["primary"],
-            )
-        )
-    return cells
-
-
-def _plan_table_data_cells(
-    box: BoundingBox,
-    rows: Sequence[Sequence[str]],
-    num_cols: int,
-    col_width: Length,
-    row_height: Length,
-    pad_x: Length,
-    pad_y: Length,
-    eff_w: Length,
-    eff_h: Length,
-    cell_font_pt: float,
-    highlight_row_index: int | None,
-) -> list[TableCellPlan]:
-    """Compute cell layout and specifications for table data rows."""
-    cells: list[TableCellPlan] = []
-    for row_idx, row_data in enumerate(rows):
-        is_highlighted = highlight_row_index is not None and row_idx == highlight_row_index
-        bg_col, text_color_key = _resolve_table_row_colors(
-            is_highlighted, row_idx % 2 == 0
-        )
-        cell_top = Length(int(box.top + (row_idx + 1) * row_height))
-        for col_idx in range(num_cols):
-            cell_left = Length(int(box.left + col_idx * col_width))
-            cell_box = BoundingBox(
-                left=Length(int(cell_left + pad_x)),
-                top=Length(int(cell_top + pad_y)),
-                width=eff_w,
-                height=eff_h,
-            )
-            cell_text = row_data[col_idx] if col_idx < len(row_data) else ""
-            spec = ParagraphSpec(
-                text=cell_text,
-                font_pt=cell_font_pt,
-                color_key=text_color_key,
-                bold=is_highlighted,
-                max_lines=None,
-                is_heading=False,
-            )
-            cells.append(
-                TableCellPlan(
-                    row=row_idx + 1,
-                    col=col_idx,
-                    box=cell_box,
-                    spec=spec,
-                    bg_color=bg_col,
-                )
-            )
-    return cells
-
-
-def plan_table(
-    box: BoundingBox,
-    headers: Sequence[str],
-    rows: Sequence[Sequence[str]],
-    highlight_row_index: int | None = None,
-) -> TablePlan:
-    """Compute the complete layout, styling, and text plan for a table without pptx dependencies."""
-    if not headers:
-        raise ValueError("Table headers cannot be empty.")
-
-    num_cols = len(headers)
-    num_rows = len(rows) + 1
-
-    col_width = Length(int(box.width / num_cols))
-    row_height = Length(int(box.height / num_rows))
-
-    is_compact = (
-        len(rows) > SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
-        or len(headers) > SlideMaster.TABLE_COMPACT_COL_THRESHOLD
-        or box.width < SlideMaster.CONTENT_BOX.width
-    )
-    cell_font_pt = (
-        SlideMaster.FONT_PT_TABLE_COMPACT
-        if is_compact
-        else SlideMaster.FONT_PT_TABLE_CELL
-    )
-
-    pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
-    pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-    eff_w = Length(max(0, int(col_width - pad_x * 2)))
-    eff_h = Length(max(0, int(row_height - pad_y * 2)))
-
-    header_cells = _plan_table_header_cells(
-        box, headers, col_width, pad_x, pad_y, eff_w, eff_h
-    )
-    data_cells = _plan_table_data_cells(
-        box,
-        rows,
-        num_cols,
-        col_width,
-        row_height,
-        pad_x,
-        pad_y,
-        eff_w,
-        eff_h,
-        cell_font_pt,
-        highlight_row_index,
-    )
-
-    return TablePlan(
-        col_width=col_width,
-        row_height=row_height,
-        cells=tuple(header_cells + data_cells),
-    )
-
-
-# =============================================================================
-# 7. Chart
-# =============================================================================
-
-def _plan_chart_category_labels(
-    box: BoundingBox,
-    chart_data: CategoryChartData,
-) -> list[tuple[BoundingBox, ParagraphSpec]]:
-    """Compute bounding boxes and paragraph specifications for chart category labels."""
-    categories: list[Any] = []
-    try:
-        if hasattr(chart_data, "categories") and chart_data.categories:
-            categories = list(chart_data.categories)
-    except (AttributeError, TypeError):
-        pass
-
-    if not categories:
-        return []
-
-    num_cats = len(categories)
-    cat_width = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / num_cats))
-    cat_box = BoundingBox(left=box.left, top=box.top, width=cat_width, height=box.height)
-    plans: list[tuple[BoundingBox, ParagraphSpec]] = []
-    for cat in categories:
-        cat_name = str(getattr(cat, "label", cat))
-        spec = ParagraphSpec(
-            text=cat_name,
-            font_pt=SlideMaster.FONT_PT_TABLE_COMPACT,
-            bold=True,
-            max_lines=1,
-            is_heading=True,
-        )
-        plans.append((cat_box, spec))
-    return plans
-
-
-def _plan_chart_series_labels(
-    box: BoundingBox,
-    chart_data: CategoryChartData,
-) -> list[tuple[BoundingBox, ParagraphSpec]]:
-    """Compute bounding boxes and paragraph specifications for chart series labels."""
-    series_list: list[Any] = []
-    try:
-        if hasattr(chart_data, "series") and chart_data.series:
-            series_list = list(chart_data.series)
-        elif hasattr(chart_data, "__iter__"):
-            series_list = list(chart_data)
-    except (AttributeError, TypeError):
-        pass
-
-    if not series_list:
-        return []
-
-    num_series = len(series_list)
-    series_width = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / num_series))
-    series_box = BoundingBox(left=box.left, top=box.top, width=series_width, height=box.height)
-    plans: list[tuple[BoundingBox, ParagraphSpec]] = []
-    for s in series_list:
-        series_name = str(getattr(s, "name", ""))
-        spec = ParagraphSpec(
-            text=series_name,
-            font_pt=SlideMaster.FONT_PT_CAPTION,
-            bold=True,
-            max_lines=1,
-            is_heading=True,
-        )
-        plans.append((series_box, spec))
-    return plans
-
-
-def plan_chart_labels(
-    box: BoundingBox,
-    chart_data: CategoryChartData,
-) -> tuple[tuple[BoundingBox, ParagraphSpec], ...]:
-    """Compute bounding boxes and paragraph specifications for chart labels."""
-    cat_plans = _plan_chart_category_labels(box, chart_data)
-    series_plans = _plan_chart_series_labels(box, chart_data)
-    return tuple(cat_plans + series_plans)
-
-
-# =============================================================================
-# 8. Presentation ops
-# =============================================================================
-
-clean_slide_canvas = ShapeBuilder.clean_slide_canvas
-purge_existing_slides = ShapeBuilder.purge_existing_slides
+    clean_slide_canvas = staticmethod(clean_slide_canvas)
+    purge_existing_slides = staticmethod(purge_existing_slides)
 
 
 # =============================================================================

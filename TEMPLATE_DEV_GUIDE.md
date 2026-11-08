@@ -141,7 +141,7 @@ grid_cells = box.adaptive_grid(
 class ParagraphSpec:
     text: str | None
     font_pt: float = SlideMaster.FONT_PT_BODY
-    color_key: str = "text_dark"
+    color_key: ColorKey = "text_dark"
     bold: bool = False
     alignment: PP_ALIGN | None = None
     font_family: str = SlideMaster.FONT_FAMILY_PRIMARY
@@ -257,10 +257,12 @@ ShapeBuilder.add_styled_chart(
 
 ### 4.1 特例1：`CORE-10`（データテーブル）のセルフォント切替
 
+`ShapeBuilder.add_styled_table`（内部の `plan_table`）が以下の条件を自動判定し、フォントサイズを切り替える。テンプレート側で個別分岐を記述する必要はない。
+
 ```python
 is_compact = (
-    len(payload.rows) > 8
-    or len(payload.headers) > 4
+    len(payload.rows) > SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
+    or len(payload.headers) > SlideMaster.TABLE_COMPACT_COL_THRESHOLD
     or box.width < SlideMaster.CONTENT_BOX.width
 )
 cell_font_pt = (

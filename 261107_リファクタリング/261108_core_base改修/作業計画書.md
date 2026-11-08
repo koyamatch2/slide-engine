@@ -231,10 +231,10 @@ flowchart LR
   | 2 | Design tokens | `ColorKey`, `SlideMaster`, `FontEngine` |
   | 3 | Specs | `ParagraphSpec` |
   | 4 | Layout observer | `LayoutObserver`, `observe_layout` |
-  | 5 | Primitives | `ShapeBuilder` の図形・段落・セル系メソッド |
-  | 6 | Table | `TableCellPlan`, `TablePlan`, `plan_table`、`ShapeBuilder.add_styled_table` |
-  | 7 | Chart | `plan_chart_labels`、`ShapeBuilder` のチャート系メソッド |
-  | 8 | Presentation ops | `purge_existing_slides`, `clean_slide_canvas`（`_sldIdLst` への `# noqa: SLF001` はここだけに限定） |
+  | 5 | Table planning | `TableCellPlan`, `TablePlan`, `plan_table` |
+  | 6 | Chart planning | `plan_chart_labels` |
+  | 7 | Presentation ops | `purge_existing_slides`, `clean_slide_canvas`（`_sldIdLst` への `# noqa: SLF001` はここだけに限定） |
+  | 8 | Shape builder | `ShapeBuilder` の図形・表・チャート系メソッドおよびプレゼン操作委譲 |
   | 9 | Slide header | `render_standard_header` |
 
 - `ShapeBuilder` の中のメソッドも、同じ順序（プリミティブ → 表 → チャート → プレゼン操作）に並べる。
