@@ -16,7 +16,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
-from unittest.mock import patch
 
 from pptx import Presentation
 
@@ -24,8 +23,8 @@ from slide_engine.controller import build_dynamic_dispatch_table, generate_prese
 from slide_engine.core_base import (
     BoundingBox,
     ParagraphSpec,
-    ShapeBuilder,
     SlideMaster,
+    observe_layout,
 )
 from slide_engine.models import (
     TEMPLATE_REGISTRY,
@@ -178,13 +177,13 @@ CapturedStack = tuple[BoundingBox, list[ParagraphSpec]]
 
 @contextmanager
 def capture_paragraph_stacks() -> Generator[list[CapturedStack], None, None]:
-    """Intercept ShapeBuilder.notify_paragraph_stack to capture bounding boxes and specs."""
+    """Intercept layout notifications via observe_layout to capture bounding boxes and specs."""
     stacks: list[CapturedStack] = []
 
     def _hook(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
         stacks.append((box, list(specs)))
 
-    with patch.object(ShapeBuilder, "notify_paragraph_stack", side_effect=_hook):
+    with observe_layout(_hook):
         yield stacks
 
 
