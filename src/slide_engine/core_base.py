@@ -21,42 +21,43 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length, Pt
 
-ColorType = RGBColor
-ColorKey = Literal[
-    "primary",
-    "secondary",
-    "accent",
-    "text_dark",
-    "text_light",
-    "text_muted",
-    "bg_light",
-    "bg_white",
-    "border",
-    "fallback_bg",
-    "fallback_text",
-]
-
-# BoundingBox Inset Default Minimum Dimensions
-DEFAULT_INSET_MIN_W: Final[Length] = Inches(0.400)
-DEFAULT_INSET_MIN_H: Final[Length] = Inches(0.300)
-
-# Slide Layout Resolution Constants
-LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = {
-    "cover": ("title", "cover", "タイトル", "表紙"),
-    "agenda": ("section", "header", "中扉", "セクション"),
-    "body": ("blank", "title and content", "白紙", "コンテンツ"),
-    "blank": ("blank", "白紙"),
-}
-DEFAULT_LAYOUT_TARGETS: Final[tuple[str, ...]] = ("blank", "白紙")
-FALLBACK_LAYOUT_INDEX_COVER: Final[int] = 0
-FALLBACK_LAYOUT_INDEX_BLANK: Final[int] = 6
-
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
     from pptx.shapes.autoshape import Shape
     from pptx.shapes.graphfrm import GraphicFrame
     from pptx.slide import Slide, SlideLayout
     from pptx.table import _Cell
+
+__all__ = [
+    "DEFAULT_INSET_MIN_H",
+    "DEFAULT_INSET_MIN_W",
+    "BoundingBox",
+    "ColorKey",
+    "ColorType",
+    "FontEngine",
+    "LayoutObserver",
+    "ParagraphSpec",
+    "ShapeBuilder",
+    "SlideMaster",
+    "TableCellPlan",
+    "TablePlan",
+    "clamp_length",
+    "clean_slide_canvas",
+    "observe_layout",
+    "plan_chart_labels",
+    "plan_table",
+    "purge_existing_slides",
+    "render_standard_header",
+]
+
+
+# =============================================================================
+# 1. Geometry
+# =============================================================================
+
+# BoundingBox Inset Default Minimum Dimensions
+DEFAULT_INSET_MIN_W: Final[Length] = Inches(0.400)
+DEFAULT_INSET_MIN_H: Final[Length] = Inches(0.300)
 
 
 @dataclass(frozen=True)
@@ -245,6 +246,37 @@ def clamp_length(
     return Length(val_int)
 
 
+# =============================================================================
+# 2. Design tokens
+# =============================================================================
+
+ColorType = RGBColor
+ColorKey = Literal[
+    "primary",
+    "secondary",
+    "accent",
+    "text_dark",
+    "text_light",
+    "text_muted",
+    "bg_light",
+    "bg_white",
+    "border",
+    "fallback_bg",
+    "fallback_text",
+]
+
+# Slide Layout Resolution Constants
+LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = {
+    "cover": ("title", "cover", "タイトル", "表紙"),
+    "agenda": ("section", "header", "中扉", "セクション"),
+    "body": ("blank", "title and content", "白紙", "コンテンツ"),
+    "blank": ("blank", "白紙"),
+}
+DEFAULT_LAYOUT_TARGETS: Final[tuple[str, ...]] = ("blank", "白紙")
+FALLBACK_LAYOUT_INDEX_COVER: Final[int] = 0
+FALLBACK_LAYOUT_INDEX_BLANK: Final[int] = 6
+
+
 class SlideMaster:
     """Design system constants, slide dimensions, and master layout resolver."""
 
@@ -404,6 +436,19 @@ class SlideMaster:
 SlideMaster.CONTENT_BOX_LEFT_HALF = SlideMaster.split_horizontal(SlideMaster.CONTENT_BOX)[0]
 
 
+class FontEngine:
+    """Typography helper for point size conversions conforming to banned-api rule."""
+
+    @staticmethod
+    def pt(size: float) -> Length:
+        """Safely construct a Pt instance conforming to banned-api rule."""
+        return Length(Pt(size))
+
+
+# =============================================================================
+# 3. Specs
+# =============================================================================
+
 @dataclass(frozen=True)
 class ParagraphSpec:
     """Specification for an individual paragraph inside a text stack."""
@@ -431,14 +476,468 @@ class ParagraphSpec:
         return 1 if self.effective_is_heading else None
 
 
-class FontEngine:
-    """Typography helper for point size conversions conforming to banned-api rule."""
+# =============================================================================
+# 4. Layout observer
+# =============================================================================
+
+class LayoutObserver(Protocol):
+    """Protocol for observers listening to layout stack notifications."""
+
+    def __call__(self, box: BoundingBox, specs: Sequence[ParagraphSpec], /) -> None:
+        """Receive layout bounding box and paragraph specifications."""
+        ...
+
+
+_LAYOUT_OBSERVERS: ContextVar[tuple[LayoutObserver, ...]] = ContextVar(
+    "layout_observers",
+    default=(),
+)
+
+
+@contextmanager
+def observe_layout(observer: LayoutObserver) -> Generator[None, None, None]:
+    """Register an observer for paragraph stack layout notifications within this context.
+
+    Supports nested observers and is thread-safe / async-safe via ContextVar.
+    """
+    current = _LAYOUT_OBSERVERS.get()
+    token = _LAYOUT_OBSERVERS.set((*current, observer))
+    try:
+        yield
+    finally:
+        _LAYOUT_OBSERVERS.reset(token)
+
+
+# =============================================================================
+# 5. Primitives
+# =============================================================================
+
+class ShapeBuilder:
+    """Helper methods for constructing PowerPoint shapes, borders, and text boxes."""
+
+    # -------------------------------------------------------------------------
+    # Primitives (Cards, Textboxes, Cell Fills, Paragraph Stacks)
+    # -------------------------------------------------------------------------
 
     @staticmethod
-    def pt(size: float) -> Length:
-        """Safely construct a Pt instance conforming to banned-api rule."""
-        return Length(Pt(size))
+    def add_card(
+        slide: Slide,
+        box: BoundingBox,
+        bg_color: RGBColor | None = None,
+        border_color: RGBColor | None = None,
+        border_width_pt: float = 1.0,
+    ) -> Shape:
+        """Add a rounded or standard rectangular card shape.
 
+        Args:
+            slide: Target slide.
+            box: BoundingBox coordinates.
+            bg_color: Fill color.
+            border_color: Line border color.
+            border_width_pt: Border width in points.
+
+        Returns:
+            The created Shape instance.
+        """
+        shape = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            box.left,
+            box.top,
+            box.width,
+            box.height,
+        )
+        if bg_color is not None:
+            shape.fill.solid()
+            shape.fill.fore_color.rgb = bg_color
+        else:
+            shape.fill.background()
+
+        if border_color is not None:
+            shape.line.color.rgb = border_color
+            shape.line.width = FontEngine.pt(border_width_pt)
+        else:
+            shape.line.fill.background()
+
+        return shape
+
+    @staticmethod
+    def add_textbox(
+        slide: Slide,
+        box: BoundingBox,
+        margin_zero: bool = True,
+    ) -> Shape:
+        """Add an empty text box with optional zero-margin reset.
+
+        Args:
+            slide: Target slide.
+            box: BoundingBox coordinates.
+            margin_zero: Whether to set text frame internal margins to 0.
+
+        Returns:
+            The created Shape instance.
+        """
+        textbox = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
+        tf = textbox.text_frame
+        tf.word_wrap = True
+        if margin_zero:
+            tf.margin_left = Inches(0)
+            tf.margin_right = Inches(0)
+            tf.margin_top = Inches(0)
+            tf.margin_bottom = Inches(0)
+        return textbox
+
+    @staticmethod
+    def set_cell_solid_fill(cell: _Cell, color: RGBColor) -> None:
+        """Apply solid fill and RGB color to a table cell."""
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = color
+        cell.margin_left = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
+        cell.margin_right = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
+        cell.margin_top = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
+        cell.margin_bottom = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
+
+    @classmethod
+    def notify_paragraph_stack(
+        cls,
+        box: BoundingBox,
+        specs: Sequence[ParagraphSpec],
+    ) -> None:
+        """Notify registered layout observers of a paragraph stack and its bounding box."""
+        for observer in _LAYOUT_OBSERVERS.get():
+            observer(box, specs)
+
+    @classmethod
+    def add_paragraph_from_spec(
+        cls,
+        tf: Any,
+        spec: ParagraphSpec,
+        *,
+        is_first: bool = False,
+    ) -> Any:
+        """Add and format a styled paragraph from a ParagraphSpec instance.
+
+        Args:
+            tf: Target TextFrame.
+            spec: Paragraph specification including styling and metadata.
+            is_first: Whether to reuse existing first paragraph if empty.
+
+        Returns:
+            The created or reused Paragraph.
+        """
+        p = (
+            tf.paragraphs[0]
+            if (is_first and len(tf.paragraphs) > 0 and not tf.paragraphs[0].text)
+            else tf.add_paragraph()
+        )
+        p.text = spec.text or ""
+        p.font.name = spec.font_family
+        p.font.size = FontEngine.pt(spec.font_pt)
+        p.line_spacing = FontEngine.pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
+        p.font.bold = spec.bold
+        p.font.color.rgb = SlideMaster.COLORS[spec.color_key]
+        if spec.alignment is not None:
+            p.alignment = spec.alignment
+        if spec.space_after_pt is not None:
+            p.space_after = FontEngine.pt(spec.space_after_pt)
+        return p
+
+    @classmethod
+    def add_styled_paragraph(
+        cls,
+        tf: Any,
+        text: str,
+        *,
+        font_pt: float = SlideMaster.FONT_PT_BODY,
+        color_key: ColorKey = "text_dark",
+        bold: bool = False,
+        alignment: PP_ALIGN | None = None,
+        font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
+        space_after_pt: float | None = None,
+        is_first: bool = False,
+    ) -> Any:
+        """Add and format a styled paragraph with fixed font size.
+
+        Args:
+            tf: Target TextFrame.
+            text: Text content.
+            font_pt: Font size in points.
+            color_key: Color name in SlideMaster.COLORS.
+            bold: Bold styling.
+            alignment: Optional text alignment.
+            font_family: Font family name.
+            space_after_pt: Optional space after paragraph in points.
+            is_first: Whether to reuse existing first paragraph if empty.
+
+        Returns:
+            The created or reused Paragraph.
+        """
+        spec = ParagraphSpec(
+            text=text,
+            font_pt=font_pt,
+            color_key=color_key,
+            bold=bold,
+            alignment=alignment,
+            font_family=font_family,
+            space_after_pt=space_after_pt,
+        )
+        return cls.add_paragraph_from_spec(tf, spec, is_first=is_first)
+
+    @classmethod
+    def populate_paragraph_stack(
+        cls,
+        tf: Any,
+        specs: Sequence[ParagraphSpec],
+    ) -> None:
+        """Render a vertical stack of styled paragraphs into a TextFrame with fixed font sizes.
+
+        Args:
+            tf: Target TextFrame.
+            specs: Sequence of ParagraphSpec to render.
+        """
+        valid_specs = [s for s in specs if s.text and s.text.strip()]
+        if not valid_specs:
+            return
+
+        for idx, spec in enumerate(valid_specs):
+            cls.add_paragraph_from_spec(
+                tf,
+                spec,
+                is_first=(idx == 0),
+            )
+
+    @classmethod
+    def add_styled_paragraph_stack(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        specs: Sequence[ParagraphSpec],
+        *,
+        margin_zero: bool = True,
+        vertical_anchor: MSO_ANCHOR | None = None,
+    ) -> Shape:
+        """Create a textbox and render a vertical stack of styled paragraphs."""
+        cls.notify_paragraph_stack(box, specs)
+        tb = cls.add_textbox(slide, box, margin_zero=margin_zero)
+        if vertical_anchor is not None:
+            tb.text_frame.vertical_anchor = vertical_anchor
+        cls.populate_paragraph_stack(tb.text_frame, specs)
+        return tb
+
+    @classmethod
+    def add_styled_textbox(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        text: str,
+        *,
+        font_pt: float = SlideMaster.FONT_PT_BODY,
+        color_key: ColorKey = "text_dark",
+        bold: bool = False,
+        alignment: PP_ALIGN | None = None,
+        vertical_anchor: MSO_ANCHOR | None = MSO_ANCHOR.MIDDLE,
+        font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
+        margin_zero: bool = True,
+        space_after_pt: float | None = None,
+        max_lines: int | None = None,
+        is_heading: bool | None = None,
+    ) -> Shape:
+        """Add a complete textbox with styled single-paragraph text by delegating to add_styled_paragraph_stack."""
+        spec = ParagraphSpec(
+            text=text,
+            font_pt=font_pt,
+            color_key=color_key,
+            bold=bold,
+            alignment=alignment,
+            font_family=font_family,
+            space_after_pt=space_after_pt,
+            max_lines=max_lines,
+            is_heading=is_heading,
+        )
+        return cls.add_styled_paragraph_stack(
+            slide,
+            box,
+            [spec],
+            margin_zero=margin_zero,
+            vertical_anchor=vertical_anchor,
+        )
+
+    # -------------------------------------------------------------------------
+    # Table Rendering
+    # -------------------------------------------------------------------------
+
+    @classmethod
+    def add_styled_table(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        headers: Sequence[str],
+        rows: Sequence[Sequence[str]],
+        highlight_row_index: int | None = None,
+    ) -> GraphicFrame:
+        """Create and style a structured table within the target bounding box.
+
+        Uniformly distributes column widths and row heights, determines compact font
+        scaling based on density/geometry, resolves row background and text colors,
+        and notifies the paragraph stack introspection hook with effective cell bounding boxes.
+
+        Args:
+            slide: Target slide.
+            box: Content BoundingBox for the table.
+            headers: Column header strings.
+            rows: Sequence of data row strings.
+            highlight_row_index: Optional zero-based index of data row to highlight.
+
+        Returns:
+            The created table GraphicFrame shape instance.
+        """
+        plan = plan_table(box, headers, rows, highlight_row_index)
+
+        num_cols = len(headers)
+        num_rows = len(rows) + 1
+
+        table_shape = slide.shapes.add_table(
+            num_rows, num_cols, box.left, box.top, box.width, box.height
+        )
+        table = table_shape.table
+
+        for col_idx in range(num_cols):
+            table.columns[col_idx].width = plan.col_width
+        for r_idx in range(num_rows):
+            table.rows[r_idx].height = plan.row_height
+
+        for cell_plan in plan.cells:
+            cell = table.cell(cell_plan.row, cell_plan.col)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cls.set_cell_solid_fill(cell, cell_plan.bg_color)
+            cls.notify_paragraph_stack(cell_plan.box, [cell_plan.spec])
+
+            tf = cell.text_frame
+            tf.word_wrap = True
+            cls.add_paragraph_from_spec(tf, cell_plan.spec, is_first=True)
+
+        return table_shape
+
+    # -------------------------------------------------------------------------
+    # Chart Rendering
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def build_chart_data(
+        categories: list[str],
+        series_items: Sequence[tuple[str, Sequence[float]]],
+    ) -> CategoryChartData:
+        """Construct CategoryChartData safely encapsulating untyped pptx calls."""
+        chart_data = CategoryChartData()
+        chart_data.categories = categories
+        for name, values in series_items:
+            chart_data.add_series(name, list(values))
+        return chart_data
+
+    @staticmethod
+    def _style_chart_axes(chart: Any, font_family: str) -> None:
+        """Apply uniform legible font styling to category and value axes."""
+        try:
+            cat_axis = getattr(chart, "category_axis", None)
+            if cat_axis is not None and hasattr(cat_axis, "tick_labels"):
+                cat_axis.tick_labels.font.name = font_family
+                cat_axis.tick_labels.font.size = FontEngine.pt(SlideMaster.FONT_PT_TABLE_COMPACT)
+        except (ValueError, KeyError, AttributeError):
+            pass
+
+        try:
+            val_axis = getattr(chart, "value_axis", None)
+            if val_axis is not None and hasattr(val_axis, "tick_labels"):
+                val_axis.tick_labels.font.name = font_family
+                val_axis.tick_labels.font.size = FontEngine.pt(SlideMaster.FONT_PT_TABLE_COMPACT)
+        except (ValueError, KeyError, AttributeError):
+            pass
+
+    @staticmethod
+    def _style_chart_fills(chart: Any, chart_type: XL_CHART_TYPE, series_colors: Sequence[RGBColor]) -> None:
+        """Apply solid fills to series or individual pie slices."""
+        if not series_colors:
+            return
+
+        if chart_type == XL_CHART_TYPE.PIE:
+            if chart.series and len(chart.series) > 0:
+                for idx, point in enumerate(chart.series[0].points):
+                    point.format.fill.solid()
+                    point.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
+        else:
+            for idx, series_obj in enumerate(chart.series):
+                series_obj.format.fill.solid()
+                series_obj.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
+
+    @classmethod
+    def _notify_chart_specs(
+        cls,
+        box: BoundingBox,
+        chart_data: CategoryChartData,
+    ) -> None:
+        """Notify paragraph stack introspection hook for chart categories and series."""
+        for label_box, spec in plan_chart_labels(box, chart_data):
+            cls.notify_paragraph_stack(label_box, [spec])
+
+    @classmethod
+    def add_styled_chart(
+        cls,
+        slide: Slide,
+        chart_type: XL_CHART_TYPE,
+        box: BoundingBox,
+        chart_data: CategoryChartData,
+        font_family: str,
+        series_colors: Sequence[RGBColor],
+    ) -> None:
+        """Add and style a chart within the target bounding box."""
+        chart_shape = slide.shapes.add_chart(
+            chart_type,
+            box.left,
+            box.top,
+            box.width,
+            box.height,
+            chart_data,  # type: ignore[arg-type]
+        )
+        chart: Any = getattr(chart_shape, "chart", chart_shape)
+        chart.has_legend = True
+        chart.legend.position = XL_LEGEND_POSITION.TOP
+        chart.legend.include_in_layout = False
+        chart.legend.font.name = font_family
+        chart.legend.font.size = FontEngine.pt(SlideMaster.FONT_PT_CAPTION)
+
+        cls._style_chart_axes(chart, font_family)
+        cls._style_chart_fills(chart, chart_type, series_colors)
+        cls._notify_chart_specs(box, chart_data)
+
+    # -------------------------------------------------------------------------
+    # Presentation Operations
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def clean_slide_canvas(slide: Slide) -> None:
+        """Purge all shapes from the slide canvas while preserving backgrounds.
+
+        Deletes all slide-level shape elements without affecting master layout
+        backgrounds, theme graphics, or static master placeholders.
+
+        Args:
+            slide: Target slide.
+        """
+        for shape in list(slide.shapes):
+            sp_elem = shape.element
+            sp_elem.getparent().remove(sp_elem)
+
+    @staticmethod
+    def purge_existing_slides(prs: PresentationType) -> None:
+        """Purge all pre-existing dummy slides from the master presentation."""
+        for i in range(len(prs.slides) - 1, -1, -1):
+            r_id = prs.slides._sldIdLst[i].rId  # noqa: SLF001
+            prs.part.drop_rel(r_id)
+            del prs.slides._sldIdLst[i]  # noqa: SLF001
+
+
+# =============================================================================
+# 6. Table
+# =============================================================================
 
 @dataclass(frozen=True)
 class TableCellPlan:
@@ -618,6 +1117,10 @@ def plan_table(
     )
 
 
+# =============================================================================
+# 7. Chart
+# =============================================================================
+
 def _plan_chart_category_labels(
     box: BoundingBox,
     chart_data: CategoryChartData,
@@ -694,440 +1197,17 @@ def plan_chart_labels(
     return tuple(cat_plans + series_plans)
 
 
-class LayoutObserver(Protocol):
-    """Protocol for observers listening to layout stack notifications."""
+# =============================================================================
+# 8. Presentation ops
+# =============================================================================
 
-    def __call__(self, box: BoundingBox, specs: Sequence[ParagraphSpec], /) -> None:
-        """Receive layout bounding box and paragraph specifications."""
-        ...
-
-
-_LAYOUT_OBSERVERS: ContextVar[tuple[LayoutObserver, ...]] = ContextVar(
-    "layout_observers",
-    default=(),
-)
+clean_slide_canvas = ShapeBuilder.clean_slide_canvas
+purge_existing_slides = ShapeBuilder.purge_existing_slides
 
 
-@contextmanager
-def observe_layout(observer: LayoutObserver) -> Generator[None, None, None]:
-    """Register an observer for paragraph stack layout notifications within this context.
-
-    Supports nested observers and is thread-safe / async-safe via ContextVar.
-    """
-    current = _LAYOUT_OBSERVERS.get()
-    token = _LAYOUT_OBSERVERS.set((*current, observer))
-    try:
-        yield
-    finally:
-        _LAYOUT_OBSERVERS.reset(token)
-
-
-class ShapeBuilder:
-    """Helper methods for constructing PowerPoint shapes, borders, and text boxes."""
-
-    @staticmethod
-    def add_card(
-        slide: Slide,
-        box: BoundingBox,
-        bg_color: RGBColor | None = None,
-        border_color: RGBColor | None = None,
-        border_width_pt: float = 1.0,
-    ) -> Shape:
-        """Add a rounded or standard rectangular card shape.
-
-        Args:
-            slide: Target slide.
-            box: BoundingBox coordinates.
-            bg_color: Fill color.
-            border_color: Line border color.
-            border_width_pt: Border width in points.
-
-        Returns:
-            The created Shape instance.
-        """
-        shape = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            box.left,
-            box.top,
-            box.width,
-            box.height,
-        )
-        if bg_color is not None:
-            shape.fill.solid()
-            shape.fill.fore_color.rgb = bg_color
-        else:
-            shape.fill.background()
-
-        if border_color is not None:
-            shape.line.color.rgb = border_color
-            shape.line.width = FontEngine.pt(border_width_pt)
-        else:
-            shape.line.fill.background()
-
-        return shape
-
-    @staticmethod
-    def add_textbox(
-        slide: Slide,
-        box: BoundingBox,
-        margin_zero: bool = True,
-    ) -> Shape:
-        """Add an empty text box with optional zero-margin reset.
-
-        Args:
-            slide: Target slide.
-            box: BoundingBox coordinates.
-            margin_zero: Whether to set text frame internal margins to 0.
-
-        Returns:
-            The created Shape instance.
-        """
-        textbox = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
-        tf = textbox.text_frame
-        tf.word_wrap = True
-        if margin_zero:
-            tf.margin_left = Inches(0)
-            tf.margin_right = Inches(0)
-            tf.margin_top = Inches(0)
-            tf.margin_bottom = Inches(0)
-        return textbox
-
-    @staticmethod
-    def set_cell_solid_fill(cell: _Cell, color: RGBColor) -> None:
-        """Apply solid fill and RGB color to a table cell."""
-        cell.fill.solid()
-        cell.fill.fore_color.rgb = color
-        cell.margin_left = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
-        cell.margin_right = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
-        cell.margin_top = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-        cell.margin_bottom = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-
-    @classmethod
-    def notify_paragraph_stack(
-        cls,
-        box: BoundingBox,
-        specs: Sequence[ParagraphSpec],
-    ) -> None:
-        """Notify registered layout observers of a paragraph stack and its bounding box."""
-        for observer in _LAYOUT_OBSERVERS.get():
-            observer(box, specs)
-
-    @classmethod
-    def add_styled_table(
-        cls,
-        slide: Slide,
-        box: BoundingBox,
-        headers: Sequence[str],
-        rows: Sequence[Sequence[str]],
-        highlight_row_index: int | None = None,
-    ) -> GraphicFrame:
-        """Create and style a structured table within the target bounding box.
-
-        Uniformly distributes column widths and row heights, determines compact font
-        scaling based on density/geometry, resolves row background and text colors,
-        and notifies the paragraph stack introspection hook with effective cell bounding boxes.
-
-        Args:
-            slide: Target slide.
-            box: Content BoundingBox for the table.
-            headers: Column header strings.
-            rows: Sequence of data row strings.
-            highlight_row_index: Optional zero-based index of data row to highlight.
-
-        Returns:
-            The created table GraphicFrame shape instance.
-        """
-        plan = plan_table(box, headers, rows, highlight_row_index)
-
-        num_cols = len(headers)
-        num_rows = len(rows) + 1
-
-        table_shape = slide.shapes.add_table(
-            num_rows, num_cols, box.left, box.top, box.width, box.height
-        )
-        table = table_shape.table
-
-        for col_idx in range(num_cols):
-            table.columns[col_idx].width = plan.col_width
-        for r_idx in range(num_rows):
-            table.rows[r_idx].height = plan.row_height
-
-        for cell_plan in plan.cells:
-            cell = table.cell(cell_plan.row, cell_plan.col)
-            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-            cls.set_cell_solid_fill(cell, cell_plan.bg_color)
-            cls.notify_paragraph_stack(cell_plan.box, [cell_plan.spec])
-
-            tf = cell.text_frame
-            tf.word_wrap = True
-            cls.add_paragraph_from_spec(tf, cell_plan.spec, is_first=True)
-
-        return table_shape
-
-    @staticmethod
-    def build_chart_data(
-        categories: list[str],
-        series_items: Sequence[tuple[str, Sequence[float]]],
-    ) -> CategoryChartData:
-        """Construct CategoryChartData safely encapsulating untyped pptx calls."""
-        chart_data = CategoryChartData()
-        chart_data.categories = categories
-        for name, values in series_items:
-            chart_data.add_series(name, list(values))
-        return chart_data
-
-    @staticmethod
-    def _style_chart_axes(chart: Any, font_family: str) -> None:
-        """Apply uniform legible font styling to category and value axes."""
-        try:
-            cat_axis = getattr(chart, "category_axis", None)
-            if cat_axis is not None and hasattr(cat_axis, "tick_labels"):
-                cat_axis.tick_labels.font.name = font_family
-                cat_axis.tick_labels.font.size = FontEngine.pt(SlideMaster.FONT_PT_TABLE_COMPACT)
-        except (ValueError, KeyError, AttributeError):
-            pass
-
-        try:
-            val_axis = getattr(chart, "value_axis", None)
-            if val_axis is not None and hasattr(val_axis, "tick_labels"):
-                val_axis.tick_labels.font.name = font_family
-                val_axis.tick_labels.font.size = FontEngine.pt(SlideMaster.FONT_PT_TABLE_COMPACT)
-        except (ValueError, KeyError, AttributeError):
-            pass
-
-    @staticmethod
-    def _style_chart_fills(chart: Any, chart_type: XL_CHART_TYPE, series_colors: Sequence[RGBColor]) -> None:
-        """Apply solid fills to series or individual pie slices."""
-        if not series_colors:
-            return
-
-        if chart_type == XL_CHART_TYPE.PIE:
-            if chart.series and len(chart.series) > 0:
-                for idx, point in enumerate(chart.series[0].points):
-                    point.format.fill.solid()
-                    point.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
-        else:
-            for idx, series_obj in enumerate(chart.series):
-                series_obj.format.fill.solid()
-                series_obj.format.fill.fore_color.rgb = series_colors[idx % len(series_colors)]
-
-    @classmethod
-    def _notify_chart_specs(
-        cls,
-        box: BoundingBox,
-        chart_data: CategoryChartData,
-    ) -> None:
-        """Notify paragraph stack introspection hook for chart categories and series."""
-        for label_box, spec in plan_chart_labels(box, chart_data):
-            cls.notify_paragraph_stack(label_box, [spec])
-
-    @classmethod
-    def add_styled_chart(
-        cls,
-        slide: Slide,
-        chart_type: XL_CHART_TYPE,
-        box: BoundingBox,
-        chart_data: CategoryChartData,
-        font_family: str,
-        series_colors: Sequence[RGBColor],
-    ) -> None:
-        """Add and style a chart within the target bounding box."""
-        chart_shape = slide.shapes.add_chart(
-            chart_type,
-            box.left,
-            box.top,
-            box.width,
-            box.height,
-            chart_data,  # type: ignore[arg-type]
-        )
-        chart: Any = getattr(chart_shape, "chart", chart_shape)
-        chart.has_legend = True
-        chart.legend.position = XL_LEGEND_POSITION.TOP
-        chart.legend.include_in_layout = False
-        chart.legend.font.name = font_family
-        chart.legend.font.size = FontEngine.pt(SlideMaster.FONT_PT_CAPTION)
-
-        cls._style_chart_axes(chart, font_family)
-        cls._style_chart_fills(chart, chart_type, series_colors)
-        cls._notify_chart_specs(box, chart_data)
-
-    @staticmethod
-    def clean_slide_canvas(slide: Slide) -> None:
-        """Purge all shapes from the slide canvas while preserving backgrounds.
-
-        Deletes all slide-level shape elements without affecting master layout
-        backgrounds, theme graphics, or static master placeholders.
-
-        Args:
-            slide: Target slide.
-        """
-        for shape in list(slide.shapes):
-            sp_elem = shape.element
-            sp_elem.getparent().remove(sp_elem)
-
-    @staticmethod
-    def purge_existing_slides(prs: PresentationType) -> None:
-        """Purge all pre-existing dummy slides from the master presentation."""
-        for i in range(len(prs.slides) - 1, -1, -1):
-            r_id = prs.slides._sldIdLst[i].rId
-            prs.part.drop_rel(r_id)
-            del prs.slides._sldIdLst[i]
-
-    @classmethod
-    def add_paragraph_from_spec(
-        cls,
-        tf: Any,
-        spec: ParagraphSpec,
-        *,
-        is_first: bool = False,
-    ) -> Any:
-        """Add and format a styled paragraph from a ParagraphSpec instance.
-
-        Args:
-            tf: Target TextFrame.
-            spec: Paragraph specification including styling and metadata.
-            is_first: Whether to reuse existing first paragraph if empty.
-
-        Returns:
-            The created or reused Paragraph.
-        """
-        p = (
-            tf.paragraphs[0]
-            if (is_first and len(tf.paragraphs) > 0 and not tf.paragraphs[0].text)
-            else tf.add_paragraph()
-        )
-        p.text = spec.text or ""
-        p.font.name = spec.font_family
-        p.font.size = FontEngine.pt(spec.font_pt)
-        p.line_spacing = FontEngine.pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
-        p.font.bold = spec.bold
-        p.font.color.rgb = SlideMaster.COLORS[spec.color_key]
-        if spec.alignment is not None:
-            p.alignment = spec.alignment
-        if spec.space_after_pt is not None:
-            p.space_after = FontEngine.pt(spec.space_after_pt)
-        return p
-
-    @classmethod
-    def add_styled_paragraph(
-        cls,
-        tf: Any,
-        text: str,
-        *,
-        font_pt: float = SlideMaster.FONT_PT_BODY,
-        color_key: ColorKey = "text_dark",
-        bold: bool = False,
-        alignment: PP_ALIGN | None = None,
-        font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
-        space_after_pt: float | None = None,
-        is_first: bool = False,
-    ) -> Any:
-        """Add and format a styled paragraph with fixed font size.
-
-        Args:
-            tf: Target TextFrame.
-            text: Text content.
-            font_pt: Font size in points.
-            color_key: Color name in SlideMaster.COLORS.
-            bold: Bold styling.
-            alignment: Optional text alignment.
-            font_family: Font family name.
-            space_after_pt: Optional space after paragraph in points.
-            is_first: Whether to reuse existing first paragraph if empty.
-
-        Returns:
-            The created or reused Paragraph.
-        """
-        spec = ParagraphSpec(
-            text=text,
-            font_pt=font_pt,
-            color_key=color_key,
-            bold=bold,
-            alignment=alignment,
-            font_family=font_family,
-            space_after_pt=space_after_pt,
-        )
-        return cls.add_paragraph_from_spec(tf, spec, is_first=is_first)
-
-    @classmethod
-    def populate_paragraph_stack(
-        cls,
-        tf: Any,
-        specs: Sequence[ParagraphSpec],
-    ) -> None:
-        """Render a vertical stack of styled paragraphs into a TextFrame with fixed font sizes.
-
-        Args:
-            tf: Target TextFrame.
-            specs: Sequence of ParagraphSpec to render.
-        """
-        valid_specs = [s for s in specs if s.text and s.text.strip()]
-        if not valid_specs:
-            return
-
-        for idx, spec in enumerate(valid_specs):
-            cls.add_paragraph_from_spec(
-                tf,
-                spec,
-                is_first=(idx == 0),
-            )
-
-    @classmethod
-    def add_styled_paragraph_stack(
-        cls,
-        slide: Slide,
-        box: BoundingBox,
-        specs: Sequence[ParagraphSpec],
-        *,
-        margin_zero: bool = True,
-        vertical_anchor: MSO_ANCHOR | None = None,
-    ) -> Shape:
-        """Create a textbox and render a vertical stack of styled paragraphs."""
-        cls.notify_paragraph_stack(box, specs)
-        tb = cls.add_textbox(slide, box, margin_zero=margin_zero)
-        if vertical_anchor is not None:
-            tb.text_frame.vertical_anchor = vertical_anchor
-        cls.populate_paragraph_stack(tb.text_frame, specs)
-        return tb
-
-    @classmethod
-    def add_styled_textbox(
-        cls,
-        slide: Slide,
-        box: BoundingBox,
-        text: str,
-        *,
-        font_pt: float = SlideMaster.FONT_PT_BODY,
-        color_key: ColorKey = "text_dark",
-        bold: bool = False,
-        alignment: PP_ALIGN | None = None,
-        vertical_anchor: MSO_ANCHOR | None = MSO_ANCHOR.MIDDLE,
-        font_family: str = SlideMaster.FONT_FAMILY_PRIMARY,
-        margin_zero: bool = True,
-        space_after_pt: float | None = None,
-        max_lines: int | None = None,
-        is_heading: bool | None = None,
-    ) -> Shape:
-        """Add a complete textbox with styled single-paragraph text by delegating to add_styled_paragraph_stack."""
-        spec = ParagraphSpec(
-            text=text,
-            font_pt=font_pt,
-            color_key=color_key,
-            bold=bold,
-            alignment=alignment,
-            font_family=font_family,
-            space_after_pt=space_after_pt,
-            max_lines=max_lines,
-            is_heading=is_heading,
-        )
-        return cls.add_styled_paragraph_stack(
-            slide,
-            box,
-            [spec],
-            margin_zero=margin_zero,
-            vertical_anchor=vertical_anchor,
-        )
-
+# =============================================================================
+# 9. Slide header
+# =============================================================================
 
 def render_standard_header(
     slide: Slide,
