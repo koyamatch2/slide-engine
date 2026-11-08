@@ -9,14 +9,17 @@ from __future__ import annotations
 import glob
 import importlib
 import os
-from typing import Annotated, Any, Literal
+import types
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 # Maximum limits to prevent denial of service and memory exhaustion
 MAX_SLIDES_PER_DECK = 100
-MAX_SHORT_TEXT_LEN = 80
-MAX_SAFE_TEXT_LEN = 150
+MAX_SHORT_TEXT_LEN = 1000
+MAX_SAFE_TEXT_LEN = 1000
 
 # String type constraints
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SHORT_TEXT_LEN)]
@@ -37,9 +40,170 @@ class BasePayload(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, validate_assignment=True)
 
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Validate payload density when rendered in a split pane. Default: no restriction."""
-        return
+
+# ----------------------------------------------------------------------
+# Field Metadata & Extraction Helpers
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FieldMeta:
+    """Field metadata resolved from Pydantic models for build-time calculations."""
+
+    field_path: str
+    description: str = ""
+    quota: tuple[int, int] | None = None
+    ratio_quota: float | None = None
+    rule_group: str | None = None
+
+    def format_description(self, **kwargs: Any) -> str:
+        """Format description substituting dynamic placeholders safely."""
+        if not self.description:
+            return ""
+
+        class _SafeDict(dict[str, Any]):
+            def __missing__(self, key: str) -> str:
+                return f"{{{key}}}"
+
+        try:
+            return self.description.format_map(_SafeDict(**kwargs))
+        except Exception:
+            return self.description
+
+
+def unwrap_model_type(annotation: Any) -> type[BasePayload] | None:
+    """Extract a BasePayload subclass from an annotation if present."""
+    if annotation is None:
+        return None
+    if isinstance(annotation, type) and issubclass(annotation, BasePayload):
+        return annotation
+
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+
+    # Handle Annotated[T, ...]
+    if origin is Annotated and args:
+        return unwrap_model_type(args[0])
+
+    # Handle Union[T, None] or types.UnionType (T | None)
+    if origin in (Union, types.UnionType):
+        for arg in args:
+            if arg is not type(None):
+                unwrapped = unwrap_model_type(arg)
+                if unwrapped is not None:
+                    return unwrapped
+
+    # Handle list[T], Sequence[T], tuple[T, ...], set[T], etc.
+    if origin in (list, Sequence, tuple, set) and args:
+        return unwrap_model_type(args[0])
+
+    return None
+
+
+def _parse_field_extras(
+    raw_extra: Any,
+) -> tuple[tuple[int, int] | None, float | None, str | None]:
+    """Parse quota, ratio_quota, and rule_group from field's json_schema_extra."""
+    if not isinstance(raw_extra, dict):
+        return None, None, None
+
+    quota: tuple[int, int] | None = None
+    raw_quota = raw_extra.get("quota")
+    if isinstance(raw_quota, (tuple, list)) and len(raw_quota) == 2:
+        try:
+            quota = (int(raw_quota[0]), int(raw_quota[1]))
+        except (TypeError, ValueError):
+            quota = None
+
+    ratio_quota: float | None = None
+    raw_ratio = raw_extra.get("ratio_quota")
+    if raw_ratio is not None:
+        try:
+            ratio_quota = float(raw_ratio)
+        except (TypeError, ValueError):
+            ratio_quota = None
+
+    raw_group = raw_extra.get("rule_group")
+    rule_group: str | None = str(raw_group) if raw_group is not None else None
+
+    return quota, ratio_quota, rule_group
+
+
+def _register_sub_model_metas(
+    results: dict[str, FieldMeta],
+    sub_metas: dict[str, FieldMeta],
+    prefix: str,
+    name: str,
+    canonical_segment: str,
+    meta: FieldMeta,
+) -> None:
+    """Register child model metadata along with optional raw field aliases."""
+    child_prefix = f"{prefix}.{canonical_segment}" if prefix else canonical_segment
+    for path, child_meta in sub_metas.items():
+        results[path] = child_meta
+        if canonical_segment != name:
+            raw_segment = f"{prefix}.{name}" if prefix else name
+            suffix = path[len(child_prefix) :]
+            alias_path = f"{raw_segment}{suffix}"
+            results.setdefault(alias_path, child_meta)
+
+    results.setdefault(child_prefix, meta)
+    if canonical_segment != name:
+        raw_prefix = f"{prefix}.{name}" if prefix else name
+        results.setdefault(raw_prefix, meta)
+
+
+def extract_field_metadata(
+    model_cls: type[BasePayload],
+    prefix: str = "",
+) -> dict[str, FieldMeta]:
+    """Recursively extract field metadata from a BasePayload subclass.
+
+    Traverses Pydantic model fields, unwraps nested models or containers, and
+    builds a mapping of canonical field paths to FieldMeta objects. Supports
+    'rule_group' consolidation, 'quota' limits, and 'ratio_quota' ratios.
+
+    Args:
+        model_cls: BasePayload subclass to inspect.
+        prefix: Current field path prefix (for recursion).
+
+    Returns:
+        Mapping of field paths to FieldMeta instances.
+    """
+    results: dict[str, FieldMeta] = {}
+
+    for name, field_info in model_cls.model_fields.items():
+        description = field_info.description or ""
+        quota, ratio_quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
+        canonical_segment = rule_group or name
+        canonical_path = f"{prefix}.{canonical_segment}" if prefix else canonical_segment
+
+        field_meta = FieldMeta(
+            field_path=canonical_path,
+            description=description,
+            quota=quota,
+            ratio_quota=ratio_quota,
+            rule_group=rule_group,
+        )
+
+        sub_model = unwrap_model_type(field_info.annotation)
+        if sub_model is not None:
+            sub_metas = extract_field_metadata(sub_model, prefix=canonical_path)
+            _register_sub_model_metas(
+                results,
+                sub_metas,
+                prefix=prefix,
+                name=name,
+                canonical_segment=canonical_segment,
+                meta=field_meta,
+            )
+        else:
+            results[canonical_path] = field_meta
+            if canonical_segment != name:
+                raw_path = f"{prefix}.{name}" if prefix else name
+                results.setdefault(raw_path, field_meta)
+
+    return results
 
 
 # ----------------------------------------------------------------------
@@ -58,27 +222,17 @@ class TemplateSpec(BasePayload):
     invalid_sample_payloads: list[dict[str, Any]] = Field(default_factory=list)
     renders_header: bool = True
     layout_type: Literal["cover", "agenda", "body", "blank"] = "body"
-    is_fallback: bool = False
+    secondary_mode_label: str | None = None
+
+    @property
+    def has_secondary_layout(self) -> bool:
+        """Whether this template has a split or high-density secondary layout mode."""
+        return self.supports_split or self.split_sample_payload is not None
 
     @property
     def effective_split_payload(self) -> dict[str, Any]:
         """Return split-optimized payload, or default sample_payload if none specified."""
         return self.split_sample_payload if self.split_sample_payload is not None else self.sample_payload
-
-    def create_fallback_payload(
-        self,
-        error_title: str,
-        error_message: str,
-        raw_dump: str,
-    ) -> BasePayload:
-        """Create a fallback payload instance if this template is configured as a fallback."""
-        if not self.is_fallback:
-            raise TypeError(f"Template '{self.description}' is not configured as a fallback template.")
-        return self.payload_type.model_validate({
-            "error_title": error_title,
-            "error_message": error_message,
-            "raw_payload_dump": raw_dump,
-        })
 
 
 # ----------------------------------------------------------------------
@@ -158,7 +312,7 @@ class SlideDefinition(BaseModel):
 
     @model_validator(mode="after")
     def validate_split_constraints(self) -> SlideDefinition:
-        """Validate split layout rules and density constraints with zero __setattr__ bypass."""
+        """Validate split layout rules and structural constraints."""
         if self.right_payload is None:
             return self
 
@@ -169,8 +323,6 @@ class SlideDefinition(BaseModel):
         if not self.right_template_id:
             raise ValueError("right_template_id must be specified when right_payload is present.")
 
-        self.payload.validate_split_density("Left", self.template_id)
-        self.right_payload.validate_split_density("Right", self.right_template_id)
         return self
 
 

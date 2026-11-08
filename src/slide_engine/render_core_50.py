@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
+from pydantic import Field
 
 from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
 from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
@@ -26,8 +27,8 @@ class Core50Payload(BasePayload):
     Completely eliminates external file I/O and Pillow dependency.
     """
 
-    placeholder_label: ShortText
-    caption: SafeText | None = None
+    placeholder_label: ShortText = Field(description="ガイド枠中央指示ラベル")
+    caption: SafeText | None = Field(default=None, description="下部キャプション注釈")
 
 
 _SAMPLE_CORE50: dict[str, Any] = {
@@ -36,7 +37,7 @@ _SAMPLE_CORE50: dict[str, Any] = {
 }
 
 _INVALID_SAMPLES_CORE50: list[dict[str, Any]] = [
-    {"placeholder_label": "A" * 150},  # Exceeds MAX_SHORT_TEXT_LEN
+    {},  # Missing required 'placeholder_label' field
 ]
 
 SPEC = TemplateSpec(
@@ -85,8 +86,7 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
         slide,
         frame_box,
         f"[ 画像・図解配置エリア: {payload.placeholder_label} ]",
-        max_pt=13.0,
-        min_pt=9.0,
+        font_pt=SlideMaster.FONT_PT_CARD_TITLE,
         color_key="text_muted",
         bold=True,
         alignment=PP_ALIGN.CENTER,
@@ -104,8 +104,7 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
             slide,
             caption_box,
             f"※ {payload.caption}",
-            max_pt=9.5,
-            min_pt=8.0,
+            font_pt=SlideMaster.FONT_PT_CAPTION,
             color_key="text_muted",
             alignment=PP_ALIGN.LEFT,
         )

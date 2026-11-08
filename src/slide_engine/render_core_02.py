@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -28,31 +28,41 @@ if TYPE_CHECKING:
 class AgendaItem(BasePayload):
     """Item for Agenda slide."""
 
-    number: ShortText
-    title: ShortText
-    description: SafeText | None = None
-    is_active: bool = False
+    number: ShortText = Field(
+        description="アジェンダ番号バッジ",
+        json_schema_extra=dict[str, Any](quota=(6, 4)),
+    )
+    title: ShortText = Field(description="アジェンダ項目見出し")
+    description: SafeText | None = Field(
+        default=None,
+        description="アジェンダ項目説明文",
+    )
+    is_active: bool = Field(default=False, description="アクティブ項目フラグ")
 
 
 class Core02Payload(BasePayload):
     """Payload for Agenda / Section slide (CORE-02)."""
 
-    items: list[AgendaItem] = Field(min_length=1, max_length=8)
-
-    @model_validator(mode="after")
-    def validate_agenda_density(self) -> Core02Payload:
-        """Validate character density across items to guarantee legibility and physical containment."""
-        if len(self.items) >= 7:
-            for idx, item in enumerate(self.items):
-                if item.description and len(item.description) > 100:
-                    raise ValueError(
-                        f"Agenda item {idx + 1} description exceeds 100 characters ({len(item.description)}) "
-                        f"for dense {len(self.items)}-item agenda."
-                    )
-        return self
+    items: list[AgendaItem] = Field(
+        min_length=1,
+        max_length=8,
+        description="アジェンダ項目リスト (1〜8項目)",
+    )
 
 
 _SAMPLE_CORE02: dict[str, Any] = {
+    "items": [
+        {
+            "number": f"0{i}",
+            "title": f"戦略フェーズ {i}: 全社データ基盤の統合とガバナンス強化",
+            "description": "レガシーシステムの段階的廃止とクラウドネイティブ基盤への完全移行",
+            "is_active": i == 1,
+        }
+        for i in range(1, 5)
+    ]
+}
+
+_SAMPLE_CORE02_SPLIT: dict[str, Any] = {
     "items": [
         {
             "number": f"0{i}",
@@ -71,9 +81,8 @@ _INVALID_SAMPLES_CORE02: list[dict[str, Any]] = [
             {
                 "number": f"0{i}",
                 "title": f"フェーズ {i}",
-                "description": "長文" * 60,  # 120 chars > 100 chars limit for 7+ items
             }
-            for i in range(1, 8)
+            for i in range(1, 10)  # Violates max_length=8
         ]
     },
 ]
@@ -83,16 +92,16 @@ SPEC = TemplateSpec(
     supports_split=False,
     description="Agenda / Section",
     sample_payload=_SAMPLE_CORE02,
+    split_sample_payload=_SAMPLE_CORE02_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE02,
     renders_header=True,
     layout_type="agenda",
+    secondary_mode_label="高密度 (8項目)",
 )
 
 
 # Agenda Geometry Constants
 BADGE_WIDTH = Inches(0.850)
-GAP_BETWEEN_ROWS = Inches(0.180)
-PADDING_CONTENT = Inches(0.220)
 
 
 def _render_agenda_row(
@@ -107,8 +116,8 @@ def _render_agenda_row(
         slide, row_box, bg_color=bg_col, border_color=border_col, border_width_pt=1.0
     )
 
-    pad_x = clamp_length(PADDING_CONTENT, max_val=row_box.width * 0.05)
-    pad_y = clamp_length(Inches(0.020), max_val=row_box.height * 0.035)
+    pad_x = clamp_length(SlideMaster.CARD_PADDING_X, max_val=row_box.width * 0.05)
+    pad_y = clamp_length(SlideMaster.CARD_PADDING_Y, max_val=row_box.height * 0.15)
     badge_h = clamp_length(Inches(0.420), max_val=row_box.height - pad_y * 2)
     badge_w = clamp_length(BADGE_WIDTH, max_val=row_box.width * 0.15)
 
@@ -124,15 +133,14 @@ def _render_agenda_row(
         slide,
         badge_box,
         str(item.number),
-        max_pt=18.0,
-        min_pt=10.0,
+        font_pt=SlideMaster.FONT_PT_CARD_TITLE,
         color_key=badge_col_key,
         bold=True,
         alignment=PP_ALIGN.CENTER,
     )
 
     # 2. Title & Description Box
-    content_left = Length(row_box.left + pad_x + badge_w + Inches(0.180))
+    content_left = Length(row_box.left + pad_x + badge_w + SlideMaster.GRID_GAP)
     content_width = Length(max(int(Inches(0.500)), int(row_box.right - content_left - pad_x)))
     content_height = Length(max(int(Inches(0.200)), int(row_box.height - (pad_y * 2))))
     content_box = BoundingBox(
@@ -150,17 +158,13 @@ def _render_agenda_row(
         [
             ParagraphSpec(
                 text=item.title,
-                weight=0.55,
-                max_pt=14.0,
-                min_pt=8.0,
+                font_pt=SlideMaster.FONT_PT_CARD_TITLE,
                 color_key=title_col_key,
                 bold=True,
             ),
             ParagraphSpec(
                 text=item.description,
-                weight=0.42,
-                max_pt=10.0,
-                min_pt=8.0,
+                font_pt=SlideMaster.FONT_PT_BODY,
                 color_key=desc_col_key,
             ),
         ],
@@ -177,7 +181,7 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
     """
     num_items = len(payload.items)
     max_gap_ratio = 0.008 if num_items >= 7 else (0.015 if num_items >= 5 else 0.03)
-    gap = Length(min(int(GAP_BETWEEN_ROWS), int(box.height * max_gap_ratio)))
+    gap = Length(min(int(SlideMaster.GRID_GAP), int(box.height * max_gap_ratio)))
     total_gaps = gap * (num_items - 1)
     available_height = box.height - total_gaps
     row_height = Length(int(available_height / num_items))

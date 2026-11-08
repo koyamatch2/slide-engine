@@ -6,46 +6,57 @@ bypassing the limitations of native OpenXML waterfall support.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Any
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, StringConstraints
+from pydantic import Field
 
 from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster, clamp_length
-from slide_engine.models import BasePayload, TemplateSpec
+from slide_engine.models import BasePayload, ShortText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
-
-StepLabel = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)]
-StepUnit = Annotated[str, StringConstraints(strip_whitespace=True, max_length=10)]
 
 
 class WaterfallStep(BasePayload):
     """Single step in a Waterfall Chart."""
 
-    label: StepLabel
-    value: float
-    is_total: bool = False
+    label: ShortText = Field(description="ステップ名・項目ラベル")
+    value: float = Field(description="増減数値または合計値")
+    is_total: bool = Field(
+        default=False,
+        description="合計バーフラグ（Trueの場合はゼロ起点の合計バー）",
+    )
 
 
 class Core80Payload(BasePayload):
     """Payload for Waterfall Chart slide (CORE-80)."""
 
-    unit: StepUnit | None = None
-    steps: list[WaterfallStep] = Field(min_length=2, max_length=8)
-
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Enforce step count limits for split layout."""
-        if len(self.steps) > 5:
-            raise ValueError(
-                f"{pane_name} waterfall chart '{template_id}' in split layout exceeds legibility limit: "
-                f"{len(self.steps)} steps > 5 steps maximum."
-            )
+    unit: ShortText | None = Field(
+        default=None,
+        description="チャート共通単位表記",
+        json_schema_extra=dict[str, Any](quota=(6, 4)),
+    )
+    steps: list[WaterfallStep] = Field(
+        min_length=2,
+        max_length=8,
+        description="ウォーターフォールステップリスト (2〜8ステップ)",
+    )
 
 
 _SAMPLE_CORE80: dict[str, Any] = {
+    "unit": "億円",
+    "steps": [
+        {"label": "前期売上高", "value": 500.0, "is_total": True},
+        {"label": "国内既存事業伸長", "value": 120.0, "is_total": False},
+        {"label": "新規クラウド事業", "value": 85.0, "is_total": False},
+        {"label": "為替変動影響", "value": -25.0, "is_total": False},
+        {"label": "当期売上高着地予測", "value": 680.0, "is_total": True},
+    ],
+}
+
+_SAMPLE_CORE80_SPLIT: dict[str, Any] = {
     "unit": "億円",
     "steps": [
         {"label": "前期売上高", "value": 500.0, "is_total": True},
@@ -59,20 +70,14 @@ _SAMPLE_CORE80: dict[str, Any] = {
     ],
 }
 
-_SAMPLE_CORE80_SPLIT: dict[str, Any] = {
-    "unit": "億円",
-    "steps": [
-        {"label": "前期売上", "value": 500.0, "is_total": True},
-        {"label": "既存成長", "value": 120.0, "is_total": False},
-        {"label": "新規参入", "value": 85.0, "is_total": False},
-        {"label": "為替影響", "value": -25.0, "is_total": False},
-        {"label": "当期実績", "value": 680.0, "is_total": True},
-    ],
-}
-
 _INVALID_SAMPLES_CORE80: list[dict[str, Any]] = [
     {"steps": [{"label": "S", "value": 10.0}]},  # Violates min_length=2
-    {"steps": [{"label": "長大ラベル" * 10, "value": 10.0}, {"label": "S2", "value": 20.0}]},  # Label exceeds 20 chars
+    {
+        "steps": [
+            {"label": f"Step {i}", "value": 10.0}
+            for i in range(1, 10)  # Violates max_length=8
+        ]
+    },
 ]
 
 SPEC = TemplateSpec(
@@ -85,7 +90,7 @@ SPEC = TemplateSpec(
 )
 
 # Local Geometry Constants (No Magic Numbers)
-GAP_X = Inches(0.180)
+GAP_X = SlideMaster.GRID_GAP
 VAL_H = Inches(0.350)
 LABEL_H = Inches(0.450)
 MIN_BAR_H = Inches(0.040)
@@ -172,8 +177,7 @@ def _render_step(
         slide,
         val_box,
         _format_step_value(step, unit),
-        max_pt=11.5,
-        min_pt=8.0,
+        font_pt=SlideMaster.FONT_PT_CAPTION,
         color_key="primary",
         bold=True,
         alignment=PP_ALIGN.CENTER,
@@ -185,8 +189,7 @@ def _render_step(
         slide,
         lbl_box,
         step.label,
-        max_pt=10.5,
-        min_pt=8.0,
+        font_pt=SlideMaster.FONT_PT_CAPTION,
         color_key="text_dark",
         bold=True,
         alignment=PP_ALIGN.CENTER,

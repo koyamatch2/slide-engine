@@ -2,9 +2,9 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
 
 jobs:
   lint-and-test:
@@ -36,6 +36,11 @@ jobs:
         run: |
           pytest tests/ -v
 
+      - name: Verify AI rules synchronization with Devtools
+        run: |
+          python -m slide_engine.devtools
+          git diff --exit-code artifacts/AI_SLIDE_RULES.md
+
       - name: Test Docker Build
         run: |
           docker build -t slide-engine:test .
@@ -47,6 +52,5 @@ jobs:
             -v ${{ github.workspace }}/output:/app/output \
             slide-engine:test \
             --input /app/examples/sample_deck.json \
-            --output /app/output/generated.pptx \
-            --fail-on-fallback
+            --output /app/output/generated.pptx
           test -s output/generated.pptx

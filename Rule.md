@@ -1,97 +1,164 @@
 # Slide Engine アーキテクチャ憲法 (System Governance & Principles)
 
-本ドキュメントは、スライド自動生成エンジン「Slide Engine」の設計思想、モジュール依存関係、非機能要件、および品質統制原則を定義する最上位のアーキテクチャ規約である。
-コア基盤（`core_base.py`, `models.py`, `controller.py`）の改修および設計監査は、本規約に厳密に準拠しなければならない。
+本ドキュメントは、スライド自動生成エンジン（`slide_engine`）の設計思想、責務分界、モジュール依存関係、および品質統制原則を定義する最上位のアーキテクチャ規約である。すべての人間の開発者およびAIコーディングエージェントは、いかなる機能追加・修正においても本規約に絶対服従しなければならない。
 
 > **関連ドキュメントとの役割分担（SSOT）:**
-> - 環境構築・CLI/Docker実行・マスター配置・運用監視手順 ➔ **`README.md`** を参照。
-> - 新規テンプレート（`CORE-XX`）の追加手順・内部API仕様 ➔ **`TEMPLATE_DEV_GUIDE.md`** を参照。
+>
+> - 環境構築・CLI/Docker実行・マスター配置・本番運用・デザイン変更手順 ➔ **`README.md`** を参照。
+> - 新規テンプレート（`CORE-XX`）の追加・レイアウト改修手順・内部API仕様 ➔ **`TEMPLATE_DEV_GUIDE.md`** を参照。
 
 ---
 
-## 1. コアアーキテクチャ原則
+## 1. コアアーキテクチャ原則（4層分離・SSOT・DAG・OCP）
 
-### 1.1 単方向依存グラフ (DAG 原則)
+本システムは「実行時の複雑な組版推論」を完全に排除し、設計時（Build-time）の事前計算と実行時（Run-time）の単純描画を厳格に分離した4層アーキテクチャで構成される。
+
+### 1.1 第1層：単一情報源（SSOT: Single Source of Truth）
+
+- **`SlideMaster` (`src/slide_engine/core_base.py`):**
+  スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。
+- **個別テンプレート群 (`src/slide_engine/render_core_*.py`):**
+  各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.split_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。
+
+### 1.2 第2層：オフライン開発ツール（Build-time: `src/slide_engine/devtools.py`）
+
+- テンプレートの新規作成・レイアウト修正・`SlideMaster` 定数変更時に実行される逆算ジェネレーター（`python -m slide_engine.devtools`）である。
+- `TEMPLATE_REGISTRY` の全テンプレートに対し、各テンプレートの `sample_payload` / `split_sample_payload` をもとにフィールドマーカー（`__FIELD:...__`）を再帰注入したダミーペイロードを動的生成し、単体配置（`CONTENT_BOX`）および左右分割配置（`CONTENT_BOX_LEFT_HALF`）の2パターンで実際の `render_core_xx` を実行する。
+- 描画中に `ShapeBuilder`（段落スタック・テーブル・チャート）の単一フック窓口（`notify_paragraph_stack`）へ渡される実効 `BoundingBox` と `ParagraphSpec`（固定 `font_pt`、`max_lines`、`is_heading`）を傍受し、枠の実寸、固定フォントサイズ、および Pydantic フィールドメタデータから「物理限界文字数（100%）」および「生成AI向け推奨文字数（見出し安全率90%・本文/セル安全率80%）」を汎用逆算する。
+- 逆算結果に基づき、生成AI用システムプロンプト／ルール定義書（`artifacts/AI_SLIDE_RULES.md`）および人間による目視確認用スライド（`artifacts/visual_check_deck.pptx`）を自動出力する。特定テンプレートID（`CORE-XX`）やフィールド名に対するハードコード分岐は一切持たない。
+
+### 1.3 第3層：上流工程：生成AI（LLM）
+
+- 開発ツールが出力した `artifacts/AI_SLIDE_RULES.md` をシステムプロンプト（知識ベース）として読み込み、スライド構成の立案、テンプレート選択、および指定された推奨文字数以内に収まるテキストの要約・執筆を行い、構造化されたJSONを出力する。
+- 「枠に収まるように文字数や要素数を調整する」責務はすべてこの上流工程（LLM）が負う。
+
+### 1.4 第4層：オンライン本番レンダラー（Run-time: `src/slide_engine/`）
+
+- 上流が出力したJSONを受け取り、OpenXML（`.pptx`）へ変換する「超高速・単純な土管（Dumb Renderer）」である。
+- 実行時に文字列の幅計算、禁則処理や行数のシミュレーション、フォントサイズの動的縮小ループは一切行わない。SSOTで定義された相対座標に、固定フォントサイズと固定行高倍率で愚直に図形とテキストを刻印して出力する。
+- 万一、生成AIが推奨文字数を超過してテキストを出力した場合でも、エラー停止や退避スライドへの置換は行わずそのまま描画し、最終的な微調整は出力後の人間のPowerPoint操作（Post-Process）に委ねる。
+
+### 1.5 単方向依存グラフ（DAG原則）と開放閉鎖原則（OCP）
+
 モジュール間の依存関係は以下の有向非巡回グラフ（DAG）を厳格に維持し、循環参照およびレイヤー違反を物理的に遮断する。
 
 ```text
-[ core_base.py ] (基盤層: デザイン定数・座標計算・フォント・図形ビルダー) ── 依存ゼロ
+[ core_base.py ] (基盤層: SlideMaster定数・BoundingBox・FontEngine.pt・ShapeBuilder) ── 依存ゼロ
        ▲
-[   models.py  ] (基底契約層: BasePayload, TemplateSpec, Deckモデル) ── core_base のみ参照
+[   models.py  ] (基底契約層: BasePayload, TemplateSpec, Deckモデル, 動的レジストリ) ── core_base のみ参照
        ▲
        │ (型継承・SPEC宣言・プラグイン間の横参照は厳禁)
 [ render_core_*.py ] (プラグイン層: 1テンプレート＝1ファイル自己完結。Payload・描画・サンプルを集約)
        ▲
-       │ (動的ディスカバリ / 動的ディスパッチ)
-[ controller.py ] (統合制御層: オーケストレーション・退避制御・テレメトリ集計)
-       ▲
+       ├── [ controller.py ] (統合制御層: オーケストレーション・レイアウト解決・テレメトリ集計)
+       │          ▲
+       │   [  __main__.py  ] (CLI層: STDIN/STDOUT・テレメトリ出力・OS終了コード制御)
        │
-[  __main__.py  ] (最上層: CLI I/O ストリーミング・テレメトリ出力・OS終了コード制御)
+       └── [  devtools.py  ] (オフライン開発ツール: マーカー注入・描画フック逆算・AIルール/確認用PPTX出力)
 ```
-※ `models.py` の `TEMPLATE_REGISTRY` は末尾の `discover_template_specs()` により `render_core_*.py` の `SPEC` を動的収集して構築される。基底契約の定義をプラグイン読み込みより前に完了させることで、循環インポートおよび順序依存を物理的に排除している。
 
-### 1.2 開放閉鎖原則 (OCP) と完全プラグイン分離
-- **完全自己完結 (Zero-Touch Modification):**
-  テンプレートの追加・変更・削除は、対象の `src/slide_engine/render_core_XX.py` 1ファイルの追加・変更・削除のみで完結させる。
-  新規テンプレート追加や既存テンプレート削除に際し、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py` などの既存ファイルを改修することは一切禁止する（他ファイル無修正での拡張・縮退を完全保証）。
-- **自己完結契約 (Self-Contained Specification):**
-  各プラグイン（`render_core_XX.py`）は、自身の Pydantic ペイロード定義、左右分割密度ガード（`validate_split_density`）、描画関数、最大容量ストレステスト用サンプル（単体・分割）、および境界防御用異常サンプル（`invalid_sample_payloads`）を1ファイルに集約し、`SPEC = TemplateSpec(...)` としてトップレベルで公開しなければならない。
-- **破損プラグインの即時遮断 (Fail-Fast Collection):**
-  契約仕様を満たさない不正なプラグイン（シグネチャ不一致、`SPEC` 欠落、`invalid_sample_payloads` 未定義など）が混入した場合、動的ディスカバリまたはテストコレクション段階で例外を握りつぶさず即座にエラーとして起動を遮断する。
-
-### 1.3 ハイブリッド描画と初期枠パージ原則
-- **静的デザインの継承:** 背景装飾、企業ロゴ、フッターは外部アセット（`assets/{theme_name}.pptx`）のスライドマスターから継承する。ファイル不在時は16:9白紙マスターへ安全にフォールバックする。
-- **動的座標の完全統制:** タイトル、リード文（`lead_text`）、本文領域（左右分割含む）の配置はすべて `BoundingBox` による相対座標計算で統制する。
-- **キャンバスのクリーンアップ:** スライド生成直後、マスター由来の空プレースホルダー枠（`sp` 要素）を `clean_slide_canvas()` で即時削除し、プログラム描画との視覚的干渉を根絶する。
-- **タイポグラフィ物理モデル (`FontEngine`):** 単純な文字数均等割りを排し、文字種別Advance Width（全角 1.00em、ラテン大文字 0.81em、ラテン小文字 0.64em、数字 0.63em、空白 0.34em、算術記号 0.84em）、太字グリフ膨張係数（`bold=True` 時 ×1.08）、JIS X 4051 禁則処理、および単語境界（Word wrap）貪欲シミュレーションを適用する。さらに、枠の物理限界に対するギチギチの詰め込みを排し、実機フォントレンダラの丸め誤差や禁則追い出しを吸収する **「デザイン安全マージン（`SAFETY_MARGIN_RATIO = 0.88`、12%バッファ）」** を構造的に確保することで、実機における物理テキスト枠外溢れを根絶する。また、実機メイリオ自然行高との倍率膨張を防ぐため、OpenXML への明示的 `line_spacing`（`<a:spcPts>`）の刻印を強制する。
-- **幾何トポロジー保存 (`Chained Placement`):** ウォーターフォールチャート（`CORE-80`）など図形同士が連続接続するコンポーネントでは、直前要素の物理終端 Y 座標を次要素の始端 Y 座標へ確実に引き継ぎ、コネクタ線・前バー終端・次バー始端を 1 EMU の狂いもなく完全接続させる。
-
-### 1.4 フェイルソフト原則 (Fail-Soft & Rollback)
-- 個別スライドの描画中に未捕捉の例外が発生した場合、プロセス全体をクラッシュさせてはならない。
-- 当該スライドの描画途中の図形を `clean_slide_canvas()` でロールバック（全消去）し、スピーカーノートにスタックトレースを記録した上で、`CORE-00`（システム退避スライド）へ自動置換してプレゼンテーション生成を完走させる。
+- **完全自己完結プラグイン（Zero-Touch Modification）:**
+  テンプレートの追加・変更・削除は、対象の `src/slide_engine/render_core_XX.py` 1ファイルの追加・変更・削除（および `python -m slide_engine.devtools` によるルール再生成）のみで完結させる。新規テンプレート追加に際し、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py` の改修を不要とする。
 
 ---
 
-## 2. セキュリティ・境界防御・リソース統制
+## 2. バリデーションの二元原則（検証境界の厳格化）
 
-### 2.1 入力検証の純粋性 (Pure Validation Layer)
-- `models.py` は完全な副作用フリー（ファイルI/O禁止、標準出力・ロギング出力禁止）とする。
-- すべてのモデルに `ConfigDict(extra="forbid", frozen=True)` を適用し、未定義フィールドの混入と実行時の状態変異を遮断する。
+Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`）における入力検証は、「OpenXMLの物理的破壊や実行時クラッシュを防ぐ構造検証」と「視覚的な組版・文字数制約」を明確に分離して扱う。
 
-### 2.2 リソース上限とデータ整合性ガードレール
-- **デッキ枚数上限:** メモリ枯渇およびDoS攻撃を防ぐため、1デッキあたりの最大スライド数を `100枚`（`MAX_SLIDES_PER_DECK = 100`）に制限する。
-- **文字列長制限:** `ShortText`（最大80文字）および `SafeText`（最大150文字）により、カード・セル・リード文の物理領域超過（フォント8pt下限割れ・レイアウト崩壊）を入り口で遮断する。
-- **データ整合性強制:**
-  - テーブル（`CORE-10`）におけるヘッダーと全行の列数一致、および狭小分割時における行数連動のセル文字数制限（8行テーブル時は最大22文字）による物理縦溢れ根絶。
-  - チャート（`CORE-30`）におけるカテゴリ数と全系列要素数の一致、および円グラフ（`pie`）における単一系列（`len(series) == 1`）の強制（複数系列のサイレント破棄根絶）。
-  - ウォーターフォール（`CORE-80`）におけるゼロレンジ時の垂直中央化とエッジケース耐性。
-- **外部画像 I/O の完全排除:** 画像ファイルの読み込みに起因するパストラバーサルや画像展開爆弾（Decompression Bomb）のリスクを根絶するため、エンジンは外部画像ファイルを一切読み込まない。図解やスクリーンショットの配置は `CORE-50` による「手動貼付用ガイド枠」の描画で代替する。
+### 2.1 厳格に遮断すべき「構造的エラー（Structural Errors）」
+
+以下の不整合はOpenXMLの破損や描画時の致命的な例外（`IndexError` / `ValueError` / リソース枯渇）を引き起こすため、Pydanticのバリデータで厳格に検知し、即座にエラー停止（CLI Exit Code `1`）させなければならない。
+
+- 必須フィールドの欠落、未定義フィールドの混入（`extra="forbid"`）、データ型の不一致。
+- デッキ全体の最大スライド数超過（`MAX_SLIDES_PER_DECK = 100`）。
+- リスト要素数の構造的上限・下限違反（例：`CORE-02` アジェンダの1〜8項目、`CORE-10` テーブルの1〜8列×1〜15行、`CORE-20` プロセスフローの2〜6ステップ、`CORE-60` KPIの2〜4枚、`CORE-70` 比較の1〜6ポイント、`CORE-80` ウォーターフォールの2〜8ステップ）。
+- 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`）に対する分割指定、または `right_template_id` と `right_payload` の片方のみの指定。
+- テーブル（`CORE-10`）における `headers` の列数と各 `rows` の要素数の不一致、`highlight_row_index` の範囲外指定。
+- チャート（`CORE-30`）における `categories` の要素数と各 `series.values` の要素数の不一致、円グラフ（`pie`）における複数系列の指定（`len(series) != 1`）。
+- DoS攻撃やプロンプト暴走を防ぐための絶対的な異常長文字列（1フィールドあたり `1,000文字` 超：`MAX_SHORT_TEXT_LEN = 1000`, `MAX_SAFE_TEXT_LEN = 1000`）。
+- 外部画像ファイルの読み込み（パストラバーサルや画像展開爆弾のリスクを根絶するため、外部画像I/Oは一切行わず、`CORE-50` の手動貼付用ガイド枠で代替する）。
+
+### 2.2 一切遮断してはならない「レイアウト・文字数超過（Layout / Length Overflow）」
+
+以下の事象は本番レンダラー側でエラーにしてはならない（バリデータによる例外送出を全面禁止する）。
+
+- 見出しや本文、バッジ、軸ラベル、テーブルセルのテキストが「AI向け推奨文字数（例：30文字、60文字）」や「物理限界文字数」を超過していること（1,000文字以内であれば長文でもすべて素通しさせる）。
+- 左右分割時（`split_horizontal`）における文字数密度や要素密度の超過（旧 `validate_split_density` による例外送出の禁止）。
+- ※本番レンダラーには推奨文字数の判定ロジックや事後警告すら持たせず、無条件でそのまま `.pptx` に描画して完走させること。
 
 ---
 
-## 3. 品質統制と静的解析 (Governance as Code)
+## 3. 廃止されたアンチパターン（再実装の絶対禁止）
 
-人間の注意力に依存せず、`pyproject.toml` に定義された以下の静的解析ルールを CI パイプラインで機械的に強制する。
+過去のアーキテクチャで技術的負債となった以下の仕組みは完全に廃止された。理由の如何を問わず、これらをコードベースに再実装することを固く禁じる。
+
+1. **❌ 実行時の動的フォント縮小・組版推論（旧 `FontEngine` 縮小ループ）の禁止:**
+   文字種ごとの幅係数（em）の推測、JIS X 4051 禁則処理シミュレーション、0.5pt刻みのフォント縮小ループ（旧 `calculate_font_size`）、および段落ごとの重み付け高さ予算配分（旧 `_allocate_stack_budgets` / `ParagraphSpec.weight`）は、スライド間の視覚的統一感を破壊しコードを肥大化させるため全面禁止する。`FontEngine` は `TID251`（`Pt` 直インポート禁止）を満たすための `FontEngine.pt(size)` ラッパーのみを提供する。
+2. **❌ エラー退避スライド（旧 `CORE-00`）およびフォールバック置換の禁止:**
+   描画エラーやバリデーションエラー発生時に、スライドを強制的に「エラー退避スライド（`CORE-00`）」へ差し替える処理（旧 `_handle_slide_fallback`）、`TemplateSpec.is_fallback`、および CLI の `--fail-on-fallback` オプション（旧 Exit Code 4）は廃止された。構造エラーは即座に失敗させ、文字数超過はそのまま指定テンプレートで描画せよ。
+3. **❌ テンプレート内でのデザイントークン（フォントサイズ・標準余白）のハードコード禁止:**
+   各 `render_core_*.py` の内部で、独自のフォントサイズ数値（例：`12.5`, `11.5`, `9.5` 等）や独自のカード余白を直接ハードコードしてはならない。必ず `SlideMaster` に定義された共通定数（`FONT_PT_*`, `GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y` 等）を参照すること。
+4. **❌ 入力文字数に応じた動的スタイル分岐の禁止（※幾何・要素密度による2つの特例を除く）:**
+   入力されたテキストの文字列長に応じて、描画関数内でフォントサイズや余白を動的に切り替える `if` 文の実装を禁止する。
+   ただし、与えられた `box` の幾何寸法（単体か分割か）や行列数によって枠面積が劇的に変動する以下の **2箇所の固定定数切替のみ** を明示的な特例として許可する：
+   - **【特例1：`CORE-10`（データテーブル）のセルフォント切替】**
+     `len(payload.rows) > 8` または `len(payload.headers) > 4`、あるいは左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）のいずれかに該当する場合は `SlideMaster.FONT_PT_TABLE_COMPACT`（`8.5pt`）、それ以外の標準時は `SlideMaster.FONT_PT_TABLE_CELL`（`9.5pt`）を適用する。
+   - **【特例2：`CORE-60`（KPIサマリー）の数値フォント切替】**
+     左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）の場合は `SlideMaster.FONT_PT_KPI_SPLIT`（`24.0pt`）、単体配置時は `SlideMaster.FONT_PT_KPI_VALUE`（`32.0pt`）を適用する。
+5. **❌ テストコードにおける独自組版オラクル（物理オーバーフロー検査）の禁止:**
+   `tests/test_engine.py` において、生成された `.pptx` のテキスト枠から文字幅や折り返し行数を推定して「文字が物理的にはみ出していないか」を検査するテスト（旧 `_estimate_physical_text_lines`, `_assert_text_frame_fits_physically` 等）を実装してはならない。テストは「動的ディスパッチとシグネチャの整合性」「構造バリデーションの動作と長文（300文字等）の素通し」「サンプルデッキの完走と固定フォント・固定行高の刻印」のみをクリーンに検証せよ。
+
+---
+
+## 4. テンプレート描画と逆算フックの統一規約
+
+すべての個別テンプレート（`render_core_XX.py`）は、本番レンダラーのシンプルさと開発ツール（`devtools.py`）による自動逆算の正確性を両立するため、以下の統一規約に従わなければならない。
+
+1. **単一エントリーポイント構造の維持:**
+   各テンプレートは `render_core_xx(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None` の3引数関数をエントリーポイントとし、与えられた `box` 内の相対座標計算と図形描画を行う。
+2. **段落スタック（`ParagraphSpec`）と組版メタデータ（`max_lines`, `is_heading`）:**
+   カード内の見出しと本文は、別々のテキストボックス図形に分割して重なり事故を招くのではなく、**1つのテキストボックス内の段落スタック（`ShapeBuilder.add_styled_paragraph_stack`）**として描画する。
+   `ParagraphSpec` は組版メタデータとして `max_lines: int | None = None` および `is_heading: bool | None = None` を保持する。
+   - `effective_is_heading`: `self.bold if self.is_heading is None else self.is_heading`（見出し判定。安全率90%を適用）。
+   - `effective_max_lines`: `self.max_lines if self.max_lines is not None else (1 if self.effective_is_heading else None)`（固定行数制約）。
+   - これにより、「非太字だが1行制限の段落（例：`CORE-60` の `trend`）」は `ParagraphSpec(..., max_lines=1, is_heading=False)`、「太字だが複数行折り返し可能な段落（例：`CORE-10` ハイライト行セル）」は `ParagraphSpec(..., bold=True, max_lines=None, is_heading=False)` と宣言的に記述でき、開発ツール側の文字列推測ハックを完全に排除する。
+3. **描画プリミティブの高水準API集約（テーブル・チャートの統一）:**
+   すべてのテキスト・テーブル・チャート描画は `ShapeBuilder` の共通APIへ集約され、内部フック窓口（`ShapeBuilder.notify_paragraph_stack`）を通じて一元通知される。
+   - **データテーブル（`CORE-10`）:** テンプレート側で独自にセル枠やテキストボックスを描画してはならない。必ず `ShapeBuilder.add_styled_table` を使用する。セルマージン（左右3pt・上下1.5pt）を控除した実効セル `BoundingBox` と `ParagraphSpec`（ヘッダー: `max_lines=1, is_heading=True`、データセル: `is_heading=False`）が自動的に内部フックへ通知される。
+   - **ネイティブチャート（`CORE-30`）:** `ShapeBuilder.add_styled_chart` を経由し、カテゴリ軸ラベルおよび系列凡例ラベルの仮想 `ParagraphSpec` スタックが自動的に内部フックへ通知される。
+4. **Pydantic モデル自己記述メタデータ規約:**
+   各テンプレートの Pydantic モデルは、開発ツールが外部辞書なしで完全自己完結的にルールを生成できるよう、以下の標準メタデータを記述しなければならない。
+   - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）の自動置換をサポートする。
+   - `Field(json_schema_extra={"rule_group": "..."})`: 同一のサブモデルを持つ複数フィールド（例：`CORE-40` の `top_left`〜`bottom_right` ➔ `"quadrants"`、`CORE-70` の `left_column` / `right_column` ➔ `"column"`）のマーカーパス統合用グループ名。
+   - `Field(json_schema_extra={"quota": (max_chars, rec_chars)})`: 枠幅にかかわらず意味論的な文字数上限を持つ短尺補助フィールド（例：`date_str`: `(20, 14)`、`badge` / `number` / `unit`: `(6, 4)`）の固定上限。
+   - `Field(json_schema_extra={"ratio_quota": float})`: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`CORE-60` の `unit`: 30%配分かつ上限 `(6, 4)`）。
+5. **固定フォントサイズと明示的行高の刻印:**
+   `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size = FontEngine.pt(font_pt)` および `p.line_spacing = FontEngine.pt(font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)` を OpenXML に直接刻印する。
+6. **`devtools.py` による実寸傍受と汎用逆算アルゴリズム:**
+   `devtools.py` はレンダラー実行中に `ShapeBuilder.notify_paragraph_stack` をフックして実効 `BoundingBox` と `specs: Sequence[ParagraphSpec]` を傍受し、以下の統一式で推奨文字数を算出する：
+   1. **行数・高さ予算の配分:**
+      `effective_max_lines` が設定されている段落（見出しや固定行ラベル等）の所要高さを `fixed_h = sum(s.font_pt * 1.3 * s.effective_max_lines + (s.space_after_pt or 0) for s in specs if s.effective_max_lines)` として差し引き、残余高さを可変行段落（本文等）で均等配分して各段落の許容最大行数 `allowed_lines` を決定する。
+   2. **文字数・安全率の計算:**
+      1行あたり文字数を `chars_per_line = floor(box.width.pt / spec.font_pt)` とし、`allowed_chars = chars_per_line * allowed_lines` を算出する。
+      - 見出し（`spec.effective_is_heading=True`）: **安全率90%**（`floor(allowed_chars * 0.90)`）
+      - 本文・セル・非見出し（`spec.effective_is_heading=False`）: **安全率80%**（`floor(allowed_chars * 0.80)`）
+   3. **短尺クォータ・比率の適用:**
+      フィールドに `quota` や `ratio_quota` が定義されている場合は、上記の実寸逆算値とクォータ値のより安全な側（小さい側）を最終上限として採用する。
+
+---
+
+## 5. 品質統制（Governance as Code）と CI によるルール同期
+
+人間の注意力に依存せず、`pyproject.toml` および CI パイプライン（`.github/workflows/ci.yml`）によって以下の統制を機械的に強制する。
 
 1. **デザインの単一情報源化 (`Ruff TID251`):**
-   - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。
-   - すべての色指定は `SlideMaster.COLORS`、すべてのポイントサイズ指定は `FontEngine.pt()` を経由させることで、デザインのハードコードを物理的に不可能にする。
+   - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。すべての色指定は `SlideMaster.COLORS`、すべてのポイントサイズ指定は `FontEngine.pt()` を経由させる。
 2. **認知的・循環的複雑度の制限 (`Ruff C901`):**
    - すべての関数の McCabe 循環的複雑度を **10以下（`max-complexity = 10`）** に制限する。
-   - 条件分岐の深いネストを禁止し、ガード節（Early Return）と単一責任のプライベートヘルパー関数への分割を強制する。
 3. **カプセル化の保護 (`Ruff SLF001`) と厳格型検査 (`Mypy --strict`):**
    - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスを禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
-4. **実用的物理不変量検証 (`Pytest` ガードレールアサーション):**
-   - テストコード内に不完全な自作組版シミュレータを重複実装する過剰設計を排し、生成された OpenXML の実構造（Paragraph, Run, Table, Chart）を直接検査して実用的な物理不変量を機械的に保証する：
-     - **可読性フォント下限保証:** すべてのテキストのフォントサイズが `size >= 8.0pt` を維持し、文字潰れ（マイクロフォント）が生じていないことを保証する（表紙タイトルやKPI数値等の大フォントは許容）。
-     - **幾何トポロジー非衝突保証:** 意味のあるコンテンツ（テキスト、表、チャート）を持つシェイプ同士が物理的に衝突・重なり合っていないことを全スライド・全ペアで検証する（`_assert_no_peer_text_overlap`）。
-     - **領域逸脱・縮退防止:** スプリットスライドにおいて、左ペイン・右ペインの図形が割り当て領域からはみ出さず、正の健全な寸法（`width >= 24pt, height >= 12pt`）を保っていることを検証する。
-     - **OpenXML 物理仕様の型厳格性:** 段落行高が `<a:spcPts>`（絶対Pt刻印）として型定義されており、実機メイリオ自然行高との二重掛け算（1.95em膨張）を引き起こす float 比率（`<a:spcPct>`）が混入していないことを検証する。
-     - **枠内・セル内垂直オーバーフロー検証:** テーブルセルやテキストボックスの実効内寸（外寸から上下左右余白を控除）に対し、テキストの必要高さ（最小行数 × 絶対行高 + 段落余白）が実効高さを突破して枠外へ溢れ出していないことを機械的に検証する。
-
----
-
-## 4. 可観測性原則 (Observability)
-
-- フェイルソフト設計による「サイレントな品質劣化（退避スライドの混入）」を運用系が確実に検知できるよう、CLIエントリーポイント（`__main__.py`）は生成完了時に必ず `STDERR` へ単一行の JSON 構造化テレメトリ（`total_slides`, `rendered_slides`, `fallback_slides`, `duration_ms`）を出力する。オーケストレーション層（`controller.py`）は副作用を持たず純粋に関数結果を返却する。
-- 標準出力（`STDOUT`）は `.pptx` バイナリストリーム専用とし、ログや警告メッセージが `STDOUT` に混入することを厳禁とする。
+4. **開発ツールによる `AI_SLIDE_RULES.md` の同期統制:**
+   - エンジニアまたはAIエージェントが `SlideMaster` の定数や各テンプレートのレイアウト計算を変更した場合、必ず `python -m slide_engine.devtools` を実行し、最新の `artifacts/AI_SLIDE_RULES.md` と `artifacts/visual_check_deck.pptx` を生成して検証しなければならない。
+5. **可観測性原則 (Observability):**
+   - CLIエントリーポイント（`__main__.py`）は生成完了時に `STDERR` へ単一行の JSON 構造化テレメトリ（`event`, `total_slides`, `rendered_slides`, `duration_ms`）を出力する。標準出力（`STDOUT`）は `.pptx` バイナリストリーム専用とし、ログや警告の混入を厳禁とする。

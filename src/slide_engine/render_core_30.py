@@ -21,16 +21,30 @@ if TYPE_CHECKING:
 class ChartSeries(BasePayload):
     """Data series for native charts."""
 
-    name: ShortText
-    values: list[float] = Field(min_length=1, max_length=20)
+    name: ShortText = Field(description="凡例・系列名 ({num_series}系列)")
+    values: list[float] = Field(
+        min_length=1,
+        max_length=20,
+        description="系列データ数値リスト",
+    )
 
 
 class Core30Payload(BasePayload):
     """Payload for Native OpenXML Chart slide (CORE-30)."""
 
-    chart_type: Literal["column", "bar", "line", "pie"]
-    categories: list[ShortText] = Field(min_length=1, max_length=20)
-    series: list[ChartSeries] = Field(min_length=1, max_length=6)
+    chart_type: Literal["column", "bar", "line", "pie"] = Field(
+        description="チャート種別 (column, bar, line, pie)",
+    )
+    categories: list[ShortText] = Field(
+        min_length=1,
+        max_length=20,
+        description="X軸カテゴリラベル ({num_cats}項目)",
+    )
+    series: list[ChartSeries] = Field(
+        min_length=1,
+        max_length=6,
+        description="データ系列リスト",
+    )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Core30Payload:
@@ -48,26 +62,13 @@ class Core30Payload(BasePayload):
             raise ValueError(msg)
         return self
 
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Enforce category and series limits for split layout."""
-        if len(self.categories) > 8:
-            raise ValueError(
-                f"{pane_name} chart '{template_id}' in split layout exceeds legibility limit: "
-                f"{len(self.categories)} categories > 8 categories maximum."
-            )
-        if len(self.series) > 3:
-            raise ValueError(
-                f"{pane_name} chart '{template_id}' in split layout exceeds legibility limit: "
-                f"{len(self.series)} series > 3 series maximum."
-            )
-
 
 _SAMPLE_CORE30: dict[str, Any] = {
     "chart_type": "column",
-    "categories": [f"M{q}" for q in range(1, 21)],
+    "categories": [f"Q{q}" for q in range(1, 5)],
     "series": [
-        {"name": f"事業部 {s}", "values": [float(s * 10 + q) for q in range(1, 21)]}
-        for s in range(1, 7)
+        {"name": f"事業部 {s}", "values": [float(s * 10 + q) for q in range(1, 5)]}
+        for s in range(1, 3)
     ],
 }
 

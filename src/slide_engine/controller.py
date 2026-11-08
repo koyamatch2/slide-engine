@@ -1,14 +1,12 @@
 """Integration and orchestration layer.
 
-Manages dynamic template dispatching, per-slide transactional rendering,
-and fail-soft fallback handling.
+Manages dynamic template dispatching and per-slide rendering.
 """
 
 from __future__ import annotations
 
 import os
 import time
-import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -142,54 +140,17 @@ def _execute_slide_render(
     right_fn(slide, slide_def.right_payload, right_box)
 
 
-def _handle_slide_fallback(
-    slide: Slide,
-    slide_def: SlideDefinition,
-    exc: Exception,
-    dispatch_table: dict[str, RenderFunction],
-) -> None:
-    """Record exception in speaker notes and render system fallback slide."""
-    # 1. Record trace in speaker notes for troubleshooting
-    try:
-        notes_slide = slide.notes_slide
-        notes_tf = notes_slide.notes_text_frame
-        if notes_tf is not None:
-            notes_tf.text = f"Slide Rendering Error:\n{traceback.format_exc()}"
-    except Exception:
-        pass
-
-    # 2. Reset canvas
-    ShapeBuilder.clean_slide_canvas(slide)
-
-    # 3. Resolve fallback template and render
-    fallback_tid, fallback_spec = next(
-        ((tid, spec) for tid, spec in TEMPLATE_REGISTRY.items() if spec.is_fallback),
-        (None, None),
-    )
-    if not (fallback_tid and fallback_spec):
-        return
-
-    fallback_fn = dispatch_table.get(fallback_tid)
-    if not fallback_fn:
-        return
-
-    fallback_payload = fallback_spec.create_fallback_payload(
-        error_title=f"Error in {slide_def.template_id}",
-        error_message=str(exc),
-        raw_dump=str(slide_def.model_dump_json()),
-    )
-    fallback_fn(slide, fallback_payload, SlideMaster.CONTENT_BOX)
-
-
 def _render_slide_with_failsoft(
     prs: PresentationType,
     slide_def: SlideDefinition,
     dispatch_table: dict[str, RenderFunction],
-) -> bool:
-    """Render a slide inside a safe transactional boundary.
+) -> None:
+    """Render a slide within the presentation.
 
-    Returns:
-        True if rendered normally, False if fallback was triggered.
+    Args:
+        prs: Target Presentation object.
+        slide_def: Slide configuration and payload.
+        dispatch_table: Mapping of template_id to rendering callable.
     """
     spec = TEMPLATE_REGISTRY.get(slide_def.template_id)
     slide_type = spec.layout_type if spec else "body"
@@ -199,12 +160,7 @@ def _render_slide_with_failsoft(
     # Purge master default placeholder shapes immediately
     ShapeBuilder.clean_slide_canvas(slide)
 
-    try:
-        _execute_slide_render(slide, slide_def, dispatch_table)
-        return True
-    except Exception as exc:
-        _handle_slide_fallback(slide, slide_def, exc, dispatch_table)
-        return False
+    _execute_slide_render(slide, slide_def, dispatch_table)
 
 
 def generate_presentation(
@@ -225,21 +181,16 @@ def generate_presentation(
     prs = _initialize_presentation(deck.theme_name)
 
     rendered_count = 0
-    fallback_count = 0
 
     for slide_def in deck.slides:
-        is_success = _render_slide_with_failsoft(prs, slide_def, table)
-        if is_success:
-            rendered_count += 1
-        else:
-            fallback_count += 1
+        _render_slide_with_failsoft(prs, slide_def, table)
+        rendered_count += 1
 
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
     summary = {
         "event": "deck_generation_summary",
         "total_slides": len(deck.slides),
         "rendered_slides": rendered_count,
-        "fallback_slides": fallback_count,
         "duration_ms": round(elapsed_ms, 2),
     }
 

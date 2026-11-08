@@ -6,11 +6,11 @@ distinct card backgrounds, and category badges.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Any
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import StringConstraints
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -24,37 +24,40 @@ from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
-AxisLabel = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
-BadgeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)]
-
 
 class MatrixQuadrant(BasePayload):
     """Quadrant definition for 2x2 Matrix."""
 
-    title: ShortText
-    description: SafeText
-    badge: BadgeText | None = None
+    title: ShortText = Field(description="象限タイトル見出し")
+    description: SafeText = Field(description="象限詳細説明文")
+    badge: ShortText | None = Field(
+        default=None,
+        description="象限識別バッジ (P0等)",
+        json_schema_extra=dict[str, Any](quota=(6, 4)),
+    )
 
 
 class Core40Payload(BasePayload):
     """Payload for 2x2 Matrix slide (CORE-40)."""
 
-    x_axis_label: AxisLabel
-    y_axis_label: AxisLabel
-    top_left: MatrixQuadrant
-    top_right: MatrixQuadrant
-    bottom_left: MatrixQuadrant
-    bottom_right: MatrixQuadrant
-
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Enforce character limits for split layout."""
-        quadrants = [self.top_left, self.top_right, self.bottom_left, self.bottom_right]
-        for q_name, quad in zip(["TL", "TR", "BL", "BR"], quadrants, strict=True):
-            if len(quad.description) > 100:
-                raise ValueError(
-                    f"{pane_name} matrix '{template_id}' quadrant {q_name} in split layout exceeds "
-                    f"density limit: {len(quad.description)} chars > 100 chars maximum."
-                )
+    x_axis_label: ShortText = Field(description="横軸（X軸）評価軸ラベル")
+    y_axis_label: ShortText = Field(description="縦軸（Y軸）評価軸ラベル")
+    top_left: MatrixQuadrant = Field(
+        description="左上象限データ",
+        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+    )
+    top_right: MatrixQuadrant = Field(
+        description="右上象限データ",
+        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+    )
+    bottom_left: MatrixQuadrant = Field(
+        description="左下象限データ",
+        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+    )
+    bottom_right: MatrixQuadrant = Field(
+        description="右下象限データ",
+        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+    )
 
 
 _SAMPLE_CORE40: dict[str, Any] = {
@@ -84,7 +87,6 @@ _SAMPLE_CORE40: dict[str, Any] = {
 
 _INVALID_SAMPLES_CORE40: list[dict[str, Any]] = [
     {"x_axis_label": "X"},  # Missing required quadrant fields
-    {"x_axis_label": "A" * 60, "y_axis_label": "B"},  # Axis label exceeds limit
 ]
 
 SPEC = TemplateSpec(
@@ -95,11 +97,10 @@ SPEC = TemplateSpec(
     invalid_sample_payloads=_INVALID_SAMPLES_CORE40,
 )
 
-
 # Matrix Geometry Constants
 AXIS_LABEL_SIZE = Inches(0.350)
-GRID_GAP = Inches(0.180)
-QUADRANT_PADDING = Inches(0.180)
+AXIS_TOP_OFFSET = Inches(0.080)
+QUAD_HEADER_SPACE_PT = 4.0
 
 
 def _render_quadrant_card(
@@ -116,7 +117,12 @@ def _render_quadrant_card(
         border_width_pt=1.0,
     )
 
-    inner_box = box.inset(QUADRANT_PADDING, QUADRANT_PADDING, max_ratio_x=0.08, max_ratio_y=0.08)
+    inner_box = box.inset(
+        SlideMaster.CARD_PADDING_X,
+        SlideMaster.CARD_PADDING_Y,
+        max_ratio_x=0.08,
+        max_ratio_y=0.08,
+    )
     header_text = f"[{quadrant.badge}] {quadrant.title}" if quadrant.badge else quadrant.title
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
@@ -124,18 +130,14 @@ def _render_quadrant_card(
         [
             ParagraphSpec(
                 text=header_text,
-                weight=0.35,
-                max_pt=12.5,
-                min_pt=8.0,
+                font_pt=SlideMaster.FONT_PT_CARD_TITLE,
                 color_key="primary",
                 bold=True,
-                space_after_pt=4.0,
+                space_after_pt=QUAD_HEADER_SPACE_PT,
             ),
             ParagraphSpec(
                 text=quadrant.description,
-                weight=0.60,
-                max_pt=10.0,
-                min_pt=8.0,
+                font_pt=SlideMaster.FONT_PT_BODY,
                 color_key="text_dark",
             ),
         ],
@@ -150,24 +152,21 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         payload: Core40Payload instance.
         box: Content BoundingBox.
     """
-    # 1. Axis Label Zones
     axis_h = clamp_length(AXIS_LABEL_SIZE, max_val=box.height * 0.10)
     axis_box = BoundingBox(box.left, box.top, box.width, axis_h)
     ShapeBuilder.add_styled_textbox(
         slide,
         axis_box,
         f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
-        max_pt=11.0,
-        min_pt=8.0,
+        font_pt=SlideMaster.FONT_PT_SUBTITLE,
         color_key="secondary",
         bold=True,
         alignment=PP_ALIGN.CENTER,
     )
 
-    # 2. Quadrants Layout Calculation via sub_grid
-    gap_x = clamp_length(GRID_GAP, max_val=box.width * 0.04)
-    gap_y = clamp_length(GRID_GAP, max_val=box.height * 0.04)
-    top_offset = clamp_length(Inches(0.080), max_val=box.height * 0.02)
+    gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=box.width * 0.04)
+    gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * 0.04)
+    top_offset = clamp_length(AXIS_TOP_OFFSET, max_val=box.height * 0.02)
 
     quad_top = Length(box.top + axis_h + top_offset)
     quad_area_h = Length(box.height - axis_h - top_offset)

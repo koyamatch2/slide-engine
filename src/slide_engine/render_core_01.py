@@ -8,8 +8,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from pptx.util import Inches
+from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder
+from slide_engine.core_base import (
+    BoundingBox,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+)
 from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -19,10 +25,14 @@ if TYPE_CHECKING:
 class Core01Payload(BasePayload):
     """Payload for Cover slide (CORE-01)."""
 
-    title: ShortText
-    subtitle: SafeText | None = None
-    presenter: ShortText | None = None
-    date_str: ShortText | None = None
+    title: ShortText = Field(description="表紙メインタイトル")
+    subtitle: SafeText | None = Field(default=None, description="表紙サブタイトル")
+    presenter: ShortText | None = Field(default=None, description="発表者・所属部署名")
+    date_str: ShortText | None = Field(
+        default=None,
+        description="発表日付・版数表記",
+        json_schema_extra=dict[str, Any](quota=(20, 14)),
+    )
 
 
 _SAMPLE_CORE01: dict[str, Any] = {
@@ -33,7 +43,7 @@ _SAMPLE_CORE01: dict[str, Any] = {
 }
 
 _INVALID_SAMPLES_CORE01: list[dict[str, Any]] = [
-    {"title": "A" * 150},  # Exceeds MAX_SHORT_TEXT_LEN
+    {},  # Missing required 'title' field
 ]
 
 SPEC = TemplateSpec(
@@ -44,7 +54,6 @@ SPEC = TemplateSpec(
     invalid_sample_payloads=_INVALID_SAMPLES_CORE01,
     renders_header=False,
     layout_type="cover",
-    is_fallback=False,
 )
 
 # Cover Layout Constants
@@ -78,18 +87,14 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
         [
             ParagraphSpec(
                 text=payload.title,
-                weight=0.55,
-                max_pt=32.0,
-                min_pt=16.0,
+                font_pt=SlideMaster.FONT_PT_COVER_TITLE,
                 color_key="primary",
                 bold=True,
                 space_after_pt=14.0,
             ),
             ParagraphSpec(
                 text=payload.subtitle,
-                weight=0.35,
-                max_pt=16.0,
-                min_pt=9.5,
+                font_pt=SlideMaster.FONT_PT_COVER_SUB,
                 color_key="secondary",
             ),
         ],
@@ -113,8 +118,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
             slide,
             meta_box,
             "  |  ".join(meta_parts),
-            max_pt=11.0,
-            min_pt=9.0,
+            font_pt=SlideMaster.FONT_PT_SUBTITLE,
             color_key="text_muted",
             bold=True,
         )

@@ -1,7 +1,7 @@
 """Command Line Interface entry point for Slide Engine.
 
 Handles standard input/output streaming, arguments parsing,
-and proper operating system exit codes.
+and proper operating system exit codes (0: Success, 1: Validation Error, 2: Engine Failure, 3: I/O Error).
 """
 
 from __future__ import annotations
@@ -64,11 +64,6 @@ def main() -> None:
         dest="output_file",
         help="Path to output .pptx file (defaults to STDOUT)",
     )
-    parser.add_argument(
-        "--fail-on-fallback",
-        action="store_true",
-        help="Exit with non-zero exit code if any slide triggers fallback (CORE-00)",
-    )
 
     args = parser.parse_args()
 
@@ -85,14 +80,6 @@ def main() -> None:
     # Emit telemetry to STDERR conforming to Observability rules
     sys.stderr.write(json.dumps(summary) + "\n")
     sys.stderr.flush()
-
-    # Validate strict generation constraint
-    if args.fail_on_fallback and summary.get("fallback_slides", 0) > 0:
-        fallback_count = summary["fallback_slides"]
-        sys.stderr.write(
-            f"Strict Generation Failure: {fallback_count} slide(s) fell back to error placeholder.\n"
-        )
-        sys.exit(4)
 
     # 3. Output PowerPoint binary
     _save_presentation(prs, args.output_file)
