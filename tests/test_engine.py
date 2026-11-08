@@ -40,6 +40,10 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableCellPlan,
+    TablePlan,
+    plan_chart_labels,
+    plan_table,
 )
 from slide_engine.devtools import (
     build_visual_audit_deck,
@@ -954,6 +958,116 @@ class TestGeometryAndRendering:
 
         expected_series_w = Length(int((box.width * 0.80) / 2))
         assert all(b.width == expected_series_w for b in series_boxes)
+
+    def test_plan_table_pure_logic(self) -> None:
+        """plan_table pure planning logic without PPTX dependencies."""
+        box = SlideMaster.CONTENT_BOX
+
+        # Empty headers check
+        with pytest.raises(ValueError, match="Table headers cannot be empty."):
+            plan_table(box, headers=[], rows=[])
+
+        # Standard non-compact table (2 cols x 2 rows)
+        standard_plan = plan_table(
+            box,
+            headers=["H1", "H2"],
+            rows=[["A1", "A2"], ["B1", "B2"]],
+            highlight_row_index=1,
+        )
+        assert isinstance(standard_plan, TablePlan)
+        assert all(isinstance(c, TableCellPlan) for c in standard_plan.cells)
+        assert len(standard_plan.cells) == 6
+        assert standard_plan.col_width == Length(int(box.width / 2))
+        assert standard_plan.row_height == Length(int(box.height / 3))
+
+        # Check headers (row 0)
+        h_cells = [c for c in standard_plan.cells if c.row == 0]
+        assert len(h_cells) == 2
+        assert all(c.bg_color == SlideMaster.COLORS["primary"] for c in h_cells)
+        assert all(c.spec.color_key == "text_light" for c in h_cells)
+        assert all(c.spec.bold is True for c in h_cells)
+        assert all(c.spec.is_heading is True for c in h_cells)
+        assert all(c.spec.max_lines == 1 for c in h_cells)
+        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_HEADER for c in h_cells)
+
+        # Check standard data cell font (not compact)
+        d_cells = [c for c in standard_plan.cells if c.row > 0]
+        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL for c in d_cells)
+        assert all(c.spec.is_heading is False for c in d_cells)
+        assert all(c.spec.max_lines is None for c in d_cells)
+
+        # Alternating background colors & highlight
+        row1_cells = [c for c in standard_plan.cells if c.row == 1]
+        assert all(c.bg_color == SlideMaster.COLORS["bg_white"] for c in row1_cells)
+        assert all(c.spec.bold is False for c in row1_cells)
+        assert all(c.spec.color_key == "text_dark" for c in row1_cells)
+
+        row2_cells = [c for c in standard_plan.cells if c.row == 2]
+        assert all(c.bg_color == SlideMaster.COLORS["fallback_bg"] for c in row2_cells)
+        assert all(c.spec.bold is True for c in row2_cells)
+        assert all(c.spec.color_key == "primary" for c in row2_cells)
+
+        # Non-highlighted odd row has bg_light
+        plan_no_hl = plan_table(box, headers=["H1"], rows=[["R0"], ["R1"]])
+        row2_no_hl = [c for c in plan_no_hl.cells if c.row == 2]
+        assert all(c.bg_color == SlideMaster.COLORS["bg_light"] for c in row2_no_hl)
+
+        # Short row padding with empty string
+        plan_short = plan_table(box, headers=["H1", "H2", "H3"], rows=[["X"]])
+        short_row_cells = [c for c in plan_short.cells if c.row == 1]
+        assert [c.spec.text for c in short_row_cells] == ["X", "", ""]
+
+        # Compact condition: rows > 8
+        plan_many_rows = plan_table(box, headers=["H1", "H2"], rows=[["1", "2"] for _ in range(9)])
+        data_cells_rows = [c for c in plan_many_rows.cells if c.row > 0]
+        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for c in data_cells_rows)
+
+        # Compact condition: headers > 4
+        plan_many_cols = plan_table(box, headers=[f"H{i}" for i in range(5)], rows=[["1"] * 5])
+        data_cells_cols = [c for c in plan_many_cols.cells if c.row > 0]
+        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for c in data_cells_cols)
+
+        # Compact condition: split pane width
+        plan_split = plan_table(SlideMaster.CONTENT_BOX_LEFT_HALF, headers=["H1", "H2"], rows=[["1", "2"]])
+        data_cells_split = [c for c in plan_split.cells if c.row > 0]
+        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for c in data_cells_split)
+
+    def test_plan_chart_labels_pure_logic(self) -> None:
+        """plan_chart_labels pure planning logic without PPTX dependencies."""
+        box = SlideMaster.CONTENT_BOX
+        chart_data = ShapeBuilder.build_chart_data(
+            categories=["Q1", "Q2", "Q3", "Q4"],
+            series_items=[("売上高", [10.0, 20.0, 30.0, 40.0]), ("営業利益", [1.0, 2.0, 3.0, 4.0])],
+        )
+
+        labels = plan_chart_labels(box, chart_data)
+        assert len(labels) == 6  # 4 categories + 2 series
+
+        # Category labels (first 4)
+        cat_labels = labels[:4]
+        assert [s.text for b, s in cat_labels] == ["Q1", "Q2", "Q3", "Q4"]
+        assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for b, s in cat_labels)
+        assert all(s.bold is True for b, s in cat_labels)
+        assert all(s.max_lines == 1 for b, s in cat_labels)
+        assert all(s.is_heading is True for b, s in cat_labels)
+        expected_cat_w = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / 4))
+        assert all(b.width == expected_cat_w for b, s in cat_labels)
+        assert all(b.left == box.left for b, s in cat_labels)
+        assert all(b.top == box.top for b, s in cat_labels)
+
+        # Series labels (last 2)
+        series_labels = labels[4:]
+        assert [s.text for b, s in series_labels] == ["売上高", "営業利益"]
+        assert all(s.font_pt == SlideMaster.FONT_PT_CAPTION for b, s in series_labels)
+        assert all(s.bold is True for b, s in series_labels)
+        assert all(s.max_lines == 1 for b, s in series_labels)
+        assert all(s.is_heading is True for b, s in series_labels)
+        expected_series_w = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / 2))
+        assert all(b.width == expected_series_w for b, s in series_labels)
+
+        # Empty chart data returns empty tuple
+        empty_data = ShapeBuilder.build_chart_data(categories=[], series_items=[])
+        assert plan_chart_labels(box, empty_data) == ()
 
     def test_shape_builder_add_styled_textbox_metadata_passthrough(self) -> None:
         """add_styled_textbox must properly pass max_lines and is_heading to ParagraphSpec."""
