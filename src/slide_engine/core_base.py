@@ -822,10 +822,10 @@ class ShapeBuilder:
 
     @staticmethod
     def clean_slide_canvas(slide: Slide) -> None:
-        """Purge empty shapes and master placeholders while preserving backgrounds.
+        """Purge all shapes from the slide canvas while preserving backgrounds.
 
-        Safely iterates over shapes in reverse to delete raw `sp` elements without
-        affecting the master presentation background or static master graphics.
+        Deletes all slide-level shape elements without affecting master layout
+        backgrounds, theme graphics, or static master placeholders.
 
         Args:
             slide: Target slide.
