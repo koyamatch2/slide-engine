@@ -811,7 +811,7 @@ class ShapeBuilder:
         box: BoundingBox,
         specs: Sequence[ParagraphSpec],
     ) -> None:
-        """Hook point for paragraph stack layouts (intercepted by devtools and tests)."""
+        """Notify registered layout observers of a paragraph stack and its bounding box."""
         for observer in _LAYOUT_OBSERVERS.get():
             observer(box, specs)
 
