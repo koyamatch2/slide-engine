@@ -993,7 +993,7 @@ def render_standard_header(
     header_box = BoundingBox(
         left=SlideMaster.MARGIN_LEFT,
         top=SlideMaster.MARGIN_TOP,
-        width=Length(SlideMaster.SLIDE_WIDTH - (SlideMaster.MARGIN_LEFT * 2)),
+        width=Length(SlideMaster.SLIDE_WIDTH - SlideMaster.MARGIN_LEFT - SlideMaster.MARGIN_RIGHT),
         height=SlideMaster.HEADER_HEIGHT,
     )
     ShapeBuilder.add_styled_paragraph_stack(
