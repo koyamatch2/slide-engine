@@ -53,6 +53,7 @@ from slide_engine.core_base import (
 )
 from slide_engine.devtools import (
     FieldLimit,
+    _find_field_info,
     _is_literal_field,
     build_visual_audit_deck,
     collect_all_rules,
@@ -89,7 +90,9 @@ MIN_DENSE_APPEARANCES: Final[int] = (
     2  # Minimum appearances for non-split templates with secondary layout
 )
 ODD_SUBSET_SIZE: Final[int] = 3  # Odd subset size for subset resilience tests
-MIN_LIMIT_ROW_PARTS: Final[int] = 3  # Minimum split parts for markdown limit table row (| CORE | field | ...)
+MIN_LIMIT_ROW_PARTS: Final[int] = (
+    3  # Minimum split parts for markdown limit table row (| CORE | field | ...)
+)
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
 CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
 
@@ -132,18 +135,6 @@ def _extract_numeric_bounds(model_cls: type[BaseModel], field_name: str) -> tupl
 # ======================================================================
 
 
-def _find_model_field_info(model_cls: type[BasePayload], seg: str) -> Any:
-    """Find FieldInfo in model_cls by field name or rule_group."""
-    for fname, finfo in model_cls.model_fields.items():
-        if fname == seg:
-            return finfo
-        raw_extra = finfo.json_schema_extra
-        rule_group = raw_extra.get("rule_group") if isinstance(raw_extra, dict) else None
-        if rule_group == seg:
-            return finfo
-    return None
-
-
 def _resolve_field_info(model_cls: type[BasePayload], path: str) -> Any:
     """Traverse path segments to locate target FieldInfo in model hierarchy."""
     if not path:
@@ -153,10 +144,8 @@ def _resolve_field_info(model_cls: type[BasePayload], path: str) -> Any:
     for idx, seg in enumerate(segments):
         if current_cls is None or not issubclass(current_cls, BasePayload):
             return None
-        finfo = _find_model_field_info(current_cls, seg)
-        if finfo is None:
-            return None
-        if idx == len(segments) - 1:
+        finfo = _find_field_info(current_cls, seg)
+        if finfo is None or idx == len(segments) - 1:
             return finfo
         current_cls = unwrap_model_type(finfo.annotation)
     return None
@@ -361,7 +350,7 @@ def strip_optional_fields(
     res: dict[str, Any] = {}
     for k, v in data.items():
         child_path = f"{path}.{k}" if path else k
-        finfo = _find_model_field_info(model_cls, k)
+        finfo = _find_field_info(model_cls, k)
         if finfo is not None and _is_optional_field(finfo):
             res[k] = None
             continue
@@ -1607,9 +1596,7 @@ def _assert_visual_audit_deck_coverage(
     )
 
 
-COMMON_ALLOWED_FIELD_NAMES: Final[frozenset[str]] = frozenset(
-    SlideDefinition.model_fields.keys()
-)
+COMMON_ALLOWED_FIELD_NAMES: Final[frozenset[str]] = frozenset(SlideDefinition.model_fields.keys())
 
 
 def _derive_forbidden_field_literals(registry: dict[str, TemplateSpec]) -> set[str]:
