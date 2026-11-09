@@ -84,6 +84,7 @@ LINE_SPACING_EMU_TOLERANCE: Final[int] = 10  # 10 EMU OpenXML line spacing conve
 
 # Structural test invariants
 MIN_SPLIT_TEMPLATES: Final[int] = 2  # Minimum split-capable templates required for pairwise split
+MIN_DENSE_APPEARANCES: Final[int] = 2  # Minimum appearances for non-split templates with secondary layout
 ODD_SUBSET_SIZE: Final[int] = 3  # Odd subset size for subset resilience tests
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
 CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
@@ -496,7 +497,9 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
     table = shape.table
     assert len(table.columns) == num_cols
     assert len(table.rows) == num_rows
-    assert all(table.columns[col_idx].width == expected_plan.col_width for col_idx in range(num_cols))
+    assert all(
+        table.columns[col_idx].width == expected_plan.col_width for col_idx in range(num_cols)
+    )
     assert all(table.rows[r_idx].height == expected_plan.row_height for r_idx in range(num_rows))
 
     # 1. LayoutObserver notifications must match plan cells exactly
@@ -1525,15 +1528,79 @@ def _check_ast_purity(
     return violations
 
 
-def _calculate_expected_visual_audit_slide_count(registry: dict[str, TemplateSpec]) -> int:
-    """Dynamically calculate expected slide count for visual audit deck from registry composition."""
-    single_count = len(registry)
-    dense_non_split_count = sum(
-        1 for spec in registry.values() if spec.has_secondary_layout and not spec.supports_split
+def _collect_audit_deck_appearances(
+    deck: PresentationDeck,
+    registry_keys: set[str],
+) -> tuple[dict[str, int], set[str]]:
+    """Scan deck slides to verify strict registry membership and collect appearance metrics."""
+    single_counts: dict[str, int] = {}
+    split_covered: set[str] = set()
+
+    for slide in deck.slides:
+        assert slide.template_id in registry_keys, (
+            f"Unknown template_id '{slide.template_id}' in audit deck"
+        )
+        if slide.right_template_id is None:
+            single_counts[slide.template_id] = single_counts.get(slide.template_id, 0) + 1
+        else:
+            assert slide.right_template_id in registry_keys, (
+                f"Unknown right_template_id '{slide.right_template_id}' in audit deck"
+            )
+            split_covered.add(slide.template_id)
+            split_covered.add(slide.right_template_id)
+
+    return single_counts, split_covered
+
+
+def _verify_audit_deck_template_contracts(
+    registry: dict[str, TemplateSpec],
+    single_counts: dict[str, int],
+    split_covered: set[str],
+) -> None:
+    """Verify single, split, and dense mode coverage invariants for all registry templates."""
+    for tid, spec in registry.items():
+        assert single_counts.get(tid, 0) >= 1, (
+            f"Template '{tid}' missing single full-width verification slide in audit deck"
+        )
+        if spec.supports_split:
+            assert tid in split_covered, (
+                f"Split-capable template '{tid}' missing split verification slide in audit deck"
+            )
+        else:
+            assert tid not in split_covered, (
+                f"Non-split template '{tid}' unexpectedly present in split slide in audit deck"
+            )
+        if spec.has_secondary_layout and not spec.supports_split:
+            assert single_counts.get(tid, 0) >= MIN_DENSE_APPEARANCES, (
+                f"Non-split template '{tid}' with secondary layout expected at least "
+                f"{MIN_DENSE_APPEARANCES} single slides (standard + high-density), "
+                f"found {single_counts.get(tid, 0)}"
+            )
+
+
+def _assert_visual_audit_deck_coverage(
+    deck: PresentationDeck,
+    registry: dict[str, TemplateSpec],
+) -> None:
+    """Verify visual audit deck satisfies complete coverage invariants without mirroring slide count arithmetic.
+
+    Invariants verified:
+    1. Scope invariant: all slide template IDs (left and right) belong strictly to the registry.
+    2. Single mode coverage: every template in registry appears as a single full-width slide.
+    3. Split mode coverage: every split-capable template appears in a split slide (and non-split never do).
+    4. Dense non-split coverage: templates with secondary layout and no split support appear at least twice in single mode.
+    5. Render integrity: presentation generates valid slides matching slide count exactly.
+    """
+    assert isinstance(deck, PresentationDeck)
+    assert len(deck.slides) > 0, "Audit deck must contain at least one slide"
+
+    single_counts, split_covered = _collect_audit_deck_appearances(deck, set(registry.keys()))
+    _verify_audit_deck_template_contracts(registry, single_counts, split_covered)
+
+    prs, _ = generate_presentation(deck)
+    assert len(prs.slides) == len(deck.slides), (
+        f"Generated presentation slide count mismatch: {len(prs.slides)} != {len(deck.slides)}"
     )
-    split_count = sum(1 for spec in registry.values() if spec.supports_split)
-    paired_split_count = math.ceil(split_count / 2)
-    return single_count + dense_non_split_count + paired_split_count
 
 
 class TestDevtoolsZeroDriftInvariants:
@@ -1599,31 +1666,14 @@ class TestDevtoolsZeroDriftInvariants:
         assert {lim.template_id for lim in limits_split} == set(subset_split.keys())
 
         deck_split = build_visual_audit_deck(limits_split, registry=subset_split)
-        assert isinstance(deck_split, PresentationDeck)
-        expected_split_slides = _calculate_expected_visual_audit_slide_count(subset_split)
-        assert len(deck_split.slides) == expected_split_slides
-        for slide in deck_split.slides:
-            assert slide.template_id in subset_split
-            if slide.right_template_id:
-                assert slide.right_template_id in subset_split
-        prs_split, _ = generate_presentation(deck_split)
-        assert len(prs_split.slides) == expected_split_slides
+        _assert_visual_audit_deck_coverage(deck_split, subset_split)
 
         non_split_keys = [k for k, v in sorted(TEMPLATE_REGISTRY.items()) if not v.supports_split]
         if non_split_keys:
             subset_non_split = {k: TEMPLATE_REGISTRY[k] for k in non_split_keys}
             limits_non_split = collect_all_rules(subset_non_split)
             deck_non_split = build_visual_audit_deck(limits_non_split, registry=subset_non_split)
-            assert isinstance(deck_non_split, PresentationDeck)
-            expected_non_split_slides = _calculate_expected_visual_audit_slide_count(
-                subset_non_split
-            )
-            assert len(deck_non_split.slides) == expected_non_split_slides
-            for slide in deck_non_split.slides:
-                assert slide.template_id in subset_non_split
-                assert slide.right_template_id is None
-            prs_non_split, _ = generate_presentation(deck_non_split)
-            assert len(prs_non_split.slides) == expected_non_split_slides
+            _assert_visual_audit_deck_coverage(deck_non_split, subset_non_split)
 
     def test_rules_markdown_zero_drift_and_visual_deck(self) -> None:
         """generate_rules_markdown must match artifacts/AI_SLIDE_RULES.md exactly, and visual deck must render validly."""
@@ -1647,9 +1697,4 @@ class TestDevtoolsZeroDriftInvariants:
         )
 
         deck = build_visual_audit_deck(limits)
-        assert isinstance(deck, PresentationDeck)
-        expected_slides = _calculate_expected_visual_audit_slide_count(TEMPLATE_REGISTRY)
-        assert len(deck.slides) == expected_slides
-
-        prs, _ = generate_presentation(deck)
-        assert len(prs.slides) == expected_slides
+        _assert_visual_audit_deck_coverage(deck, TEMPLATE_REGISTRY)
