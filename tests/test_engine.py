@@ -1,14 +1,12 @@
 """Comprehensive test suite for Slide Engine.
 
 Verifies:
-1. TestDynamicDispatch: Bijective 1-to-1 template registry resolution, zero fallback / CORE-00 absence,
-   and strict (slide, payload, box) 3-argument function signatures.
-2. TestSchemaAndStructuralDefenses: Pydantic V2 structural integrity constraints, boundary limits,
-   denial-of-service protection (>1000 chars), and 300-character long text pass-through.
-3. TestGeometryAndRendering: Error-free sample deck generation, clean template rendering across
-   single and split layouts, absolute font.size and line_spacing OpenXML stamping, and CLI telemetry.
-4. TestDevtoolsAndRuleSync: Offline rule calculation, deterministic Markdown generation,
-   synchronization with artifacts/AI_SLIDE_RULES.md, and visual audit deck structural validity.
+1. TestCoreEngineInvariants: Core engine pipeline, geometric calculations, pure planning functions,
+   ShapeBuilder contracts, deck structural defenses, LayoutObserver safety, and CLI telemetry.
+2. TestPluginContractInvariants: Bijective template discovery, DAG import purity, schema validation,
+   extreme numerical defenses, mutation rendering resilience, 1 EMU containment, and absolute typography.
+3. TestDevtoolsZeroDriftInvariants: Reverse calculation marker capture completeness, AST purity,
+   registry subset resilience, and bit-level zero drift synchronization with AI_SLIDE_RULES.md.
 """
 
 from __future__ import annotations
@@ -1528,7 +1526,7 @@ class TestSchemaAndStructuralDefenses:
 
 
 # ======================================================================
-# 4. Devtools and Rule Synchronization Verification
+# Class 3: Devtools Offline Calculation and Zero-Drift Invariants
 # ======================================================================
 
 
