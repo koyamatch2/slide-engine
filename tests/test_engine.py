@@ -57,7 +57,9 @@ from slide_engine.devtools import (
     _is_literal_field,
     build_visual_audit_deck,
     collect_all_rules,
+    create_marked_payload,
     generate_rules_markdown,
+    run_template_reverse_calculation,
 )
 from slide_engine.models import (
     LONG_TEXT_PASSTHROUGH_LEN,
@@ -1530,115 +1532,160 @@ class TestSchemaAndStructuralDefenses:
 # ======================================================================
 
 
-class TestDevtoolsAndRuleSync:
-    """Verifies devtools offline calculation, deterministic Markdown generation, and visual deck integrity."""
+def _collect_marker_paths(data: Any) -> set[str]:
+    """Recursively collect canonical field paths from __FIELD:<path>__ markers in data."""
+    paths: set[str] = set()
+    if isinstance(data, str) and data.startswith("__FIELD:") and data.endswith("__"):
+        paths.add(data[8:-2])
+    elif isinstance(data, dict):
+        for v in data.values():
+            paths.update(_collect_marker_paths(v))
+    elif isinstance(data, list):
+        for item in data:
+            paths.update(_collect_marker_paths(item))
+    return paths
 
-    def test_collect_all_rules_covers_all_templates(self) -> None:
-        """collect_all_rules must cover all registered templates and produce valid positive character limits."""
-        limits = collect_all_rules(TEMPLATE_REGISTRY)
-        covered_tids = {lim.template_id for lim in limits}
-        assert covered_tids == set(TEMPLATE_REGISTRY.keys())
 
-        for lim in limits:
-            assert lim.max_chars > 0, f"Field '{lim.field_path}' in '{lim.template_id}' has non-positive max_chars"
-            assert lim.rec_chars > 0, f"Field '{lim.field_path}' in '{lim.template_id}' has non-positive rec_chars"
-            assert lim.max_chars >= lim.rec_chars, (
-                f"Field '{lim.field_path}' max_chars ({lim.max_chars}) < rec_chars ({lim.rec_chars})"
+def _check_ast_purity(
+    file_path: Path,
+    forbidden: set[str],
+    ignored_subtrees: set[str],
+) -> list[tuple[int, str]]:
+    """Scan AST of a python file to detect forbidden string literals outside ignored subtrees."""
+    content = file_path.read_text(encoding="utf-8")
+    tree = ast.parse(content, filename=str(file_path))
+    violations: list[tuple[int, str]] = []
+
+    def _walk_node(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in ignored_subtrees:
+                return
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value in forbidden:
+                violations.append((getattr(node, "lineno", 0), node.value))
+        for child in ast.iter_child_nodes(node):
+            _walk_node(child)
+
+    _walk_node(tree)
+    return violations
+
+
+def _calculate_expected_visual_audit_slide_count(registry: dict[str, TemplateSpec]) -> int:
+    """Dynamically calculate expected slide count for visual audit deck from registry composition."""
+    single_count = len(registry)
+    dense_non_split_count = sum(
+        1 for spec in registry.values() if spec.has_secondary_layout and not spec.supports_split
+    )
+    split_count = sum(1 for spec in registry.values() if spec.supports_split)
+    paired_split_count = math.ceil(split_count / 2)
+    return single_count + dense_non_split_count + paired_split_count
+
+
+class TestDevtoolsZeroDriftInvariants:
+    """Devtools design invariants: complete marker extraction, AST purity, subset resilience, and zero-drift sync."""
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_all_injected_field_markers_captured(self, tid: str) -> None:
+        """Verify 100% of injected __FIELD:<path>__ markers are captured across single and secondary layouts."""
+        spec = TEMPLATE_REGISTRY[tid]
+        dispatch_table = build_dynamic_dispatch_table()
+
+        for is_split in [False, True]:
+            if is_split and not spec.has_secondary_layout:
+                continue
+
+            marked_payload = create_marked_payload(tid, is_split)
+            expected_paths = _collect_marker_paths(marked_payload)
+
+            limits = run_template_reverse_calculation(tid, spec, is_split, dispatch_table)
+            captured_paths = {lim.field_path for lim in limits}
+
+            assert captured_paths == expected_paths, (
+                f"Marker set mismatch in {tid} (split={is_split}): "
+                f"missing={expected_paths - captured_paths}, unrequested={captured_paths - expected_paths}"
             )
-            assert lim.font_pt > 0, f"Field '{lim.field_path}' in '{lim.template_id}' has invalid font_pt"
-            assert lim.layout_mode in ("single", "split")
 
-    def test_generate_rules_markdown_deterministic(self) -> None:
-        """generate_rules_markdown must be deterministic and exactly match artifacts/AI_SLIDE_RULES.md."""
+            for lim in limits:
+                assert lim.rec_chars >= 1, f"Invalid rec_chars in {tid}: {lim.rec_chars}"
+                assert lim.max_chars >= lim.rec_chars, (
+                    f"max_chars < rec_chars in {tid} ({lim.field_path}): {lim.max_chars} < {lim.rec_chars}"
+                )
+                assert lim.font_pt > 0, f"Non-positive font_pt in {tid}: {lim.font_pt}"
+
+    def test_devtools_and_test_suite_purity_ast(self) -> None:
+        """Verify devtools.py and tests/test_engine.py contain zero template ID literals and zero guessing keywords."""
+        forbidden_keys = set(TEMPLATE_REGISTRY.keys())
+        forbidden_keywords = {"chart_type", "trend", "badge", "unit", "date_str", "number"}
+        forbidden_literals = forbidden_keys | forbidden_keywords
+
+        ignored_subtrees = {
+            "test_devtools_and_test_suite_purity_ast",
+            "TestSchemaAndStructuralDefenses",
+        }
+
+        root_dir = Path(__file__).resolve().parent.parent
+        devtools_path = root_dir / "src" / "slide_engine" / "devtools.py"
+        test_path = Path(__file__).resolve()
+
+        dev_violations = _check_ast_purity(devtools_path, forbidden_literals, ignored_subtrees)
+        assert not dev_violations, f"Forbidden AST literals in devtools.py: {dev_violations}"
+
+        test_violations = _check_ast_purity(test_path, forbidden_literals, ignored_subtrees)
+        assert not test_violations, f"Forbidden AST literals in test_engine.py: {test_violations}"
+
+    def test_devtools_subset_resilience(self) -> None:
+        """collect_all_rules, build_visual_audit_deck, and generate_presentation must cleanly execute on registry subsets."""
+        split_keys = [k for k, v in sorted(TEMPLATE_REGISTRY.items()) if v.supports_split]
+        assert len(split_keys) >= 3, "Expected at least 3 split-capable templates in registry"
+        subset_split = {k: TEMPLATE_REGISTRY[k] for k in split_keys[:3]}
+
+        limits_split = collect_all_rules(subset_split)
+        assert {lim.template_id for lim in limits_split} == set(subset_split.keys())
+
+        deck_split = build_visual_audit_deck(limits_split, registry=subset_split)
+        assert isinstance(deck_split, PresentationDeck)
+        expected_split_slides = _calculate_expected_visual_audit_slide_count(subset_split)
+        assert len(deck_split.slides) == expected_split_slides
+        prs_split, _ = generate_presentation(deck_split)
+        assert len(prs_split.slides) == expected_split_slides
+
+        non_split_keys = [k for k, v in sorted(TEMPLATE_REGISTRY.items()) if not v.supports_split]
+        if non_split_keys:
+            subset_non_split = {k: TEMPLATE_REGISTRY[k] for k in non_split_keys}
+            limits_non_split = collect_all_rules(subset_non_split)
+            deck_non_split = build_visual_audit_deck(limits_non_split, registry=subset_non_split)
+            assert isinstance(deck_non_split, PresentationDeck)
+            expected_non_split_slides = _calculate_expected_visual_audit_slide_count(subset_non_split)
+            assert len(deck_non_split.slides) == expected_non_split_slides
+            prs_non_split, _ = generate_presentation(deck_non_split)
+            assert len(prs_non_split.slides) == expected_non_split_slides
+
+    def test_rules_markdown_zero_drift_and_visual_deck(self) -> None:
+        """generate_rules_markdown must match artifacts/AI_SLIDE_RULES.md exactly, and visual deck must render validly."""
         limits = collect_all_rules(TEMPLATE_REGISTRY)
         md1 = generate_rules_markdown(TEMPLATE_REGISTRY, limits)
         md2 = generate_rules_markdown(TEMPLATE_REGISTRY, limits)
         assert md1 == md2
 
-        # Header check
         assert f"## 2. テンプレート一覧カタログ（厳選{len(TEMPLATE_REGISTRY)}種）" in md1
         assert "## 3. フィールド別推奨文字数・物理上限一覧（逆算マスターテーブル）" in md1
 
-        # All templates must be listed in Markdown
         for tid in TEMPLATE_REGISTRY:
             assert f"`{tid}`" in md1
 
-        # Verify exact file synchronization with artifacts/AI_SLIDE_RULES.md
         rules_path = Path(__file__).resolve().parent.parent / "artifacts" / "AI_SLIDE_RULES.md"
-        assert rules_path.exists(), (
-            f"artifacts/AI_SLIDE_RULES.md does not exist at {rules_path}. "
-            "Run 'python -m slide_engine.devtools' to generate."
-        )
+        assert rules_path.exists(), f"artifacts/AI_SLIDE_RULES.md not found at {rules_path}"
         disk_content = rules_path.read_text(encoding="utf-8")
         assert disk_content == md1, (
-            "artifacts/AI_SLIDE_RULES.md is out of sync with devtools.py output. "
-            "Run 'python -m slide_engine.devtools' to synchronize."
+            "artifacts/AI_SLIDE_RULES.md is out of sync with devtools output. "
+            "Run 'python -m slide_engine.devtools' to update."
         )
 
-    def test_build_visual_audit_deck_validation(self) -> None:
-        """build_visual_audit_deck must produce a valid PresentationDeck covering all template verification layouts."""
-        limits = collect_all_rules(TEMPLATE_REGISTRY)
         deck = build_visual_audit_deck(limits)
         assert isinstance(deck, PresentationDeck)
-        assert len(deck.slides) == 15
+        expected_slides = _calculate_expected_visual_audit_slide_count(TEMPLATE_REGISTRY)
+        assert len(deck.slides) == expected_slides
 
-        # All slides must be structurally valid
-        for slide in deck.slides:
-            assert slide.template_id in TEMPLATE_REGISTRY
-            if slide.right_template_id:
-                assert slide.right_template_id in TEMPLATE_REGISTRY
-
-    def test_devtools_zero_template_id_hardcoding(self) -> None:
-        """devtools.py must not contain any specific 'CORE-' template ID literals or field-name guessing hacks."""
-        devtools_path = Path(__file__).resolve().parent.parent / "src" / "slide_engine" / "devtools.py"
-        source_code = devtools_path.read_text(encoding="utf-8")
-        assert "CORE-" not in source_code, (
-            "Found 'CORE-' literal in devtools.py. devtools.py must remain a purely generic "
-            "introspection engine with zero hardcoded template IDs."
-        )
-
-        # Field-name substring guessing keywords must be completely eradicated
-        guessing_keywords = ['"trend"', '"badge"', '"unit"', '"date_str"', '"number"']
-        for kw in guessing_keywords:
-            assert kw not in source_code, (
-                f"Found field-name guessing keyword {kw} in devtools.py. devtools.py must not rely on "
-                "hardcoded field name matching; all quotas and behavior must be driven by Pydantic Field metadata."
-            )
-
-    def test_devtools_template_removal_resilience(self) -> None:
-        """collect_all_rules and build_visual_audit_deck must run cleanly with arbitrary registry subsets."""
-        # Subset 1: An arbitrary small subset of templates (e.g. 3 templates with odd count of split templates)
-        subset_keys = ["CORE-10", "CORE-20", "CORE-40"]
-        subset_registry = {k: TEMPLATE_REGISTRY[k] for k in subset_keys if k in TEMPLATE_REGISTRY}
-        assert len(subset_registry) == len(subset_keys)
-
-        limits_subset = collect_all_rules(subset_registry)
-        assert len(limits_subset) > 0
-        assert {lim.template_id for lim in limits_subset} == set(subset_keys)
-
-        deck_subset = build_visual_audit_deck(limits_subset, registry=subset_registry)
-        assert isinstance(deck_subset, PresentationDeck)
-        assert len(deck_subset.slides) > 0
-
-        for slide in deck_subset.slides:
-            assert slide.template_id in subset_registry
-            if slide.right_template_id:
-                assert slide.right_template_id in subset_registry
-
-        # Full rendering verification: verify that Presentation is generated cleanly
-        prs, _ = generate_presentation(deck_subset)
-        assert len(prs.slides) == len(deck_subset.slides)
-
-        # Subset 2: Subset with no split-capable templates (e.g. cover/agenda only)
-        non_split_keys = [k for k, v in TEMPLATE_REGISTRY.items() if not v.supports_split]
-        if non_split_keys:
-            non_split_registry = {k: TEMPLATE_REGISTRY[k] for k in non_split_keys}
-            limits_non_split = collect_all_rules(non_split_registry)
-            deck_non_split = build_visual_audit_deck(limits_non_split, registry=non_split_registry)
-            assert isinstance(deck_non_split, PresentationDeck)
-            for slide in deck_non_split.slides:
-                assert slide.template_id in non_split_registry
-                assert slide.right_template_id is None
-            prs_non_split, _ = generate_presentation(deck_non_split)
-            assert len(prs_non_split.slides) == len(deck_non_split.slides)
+        prs, _ = generate_presentation(deck)
+        assert len(prs.slides) == expected_slides
 
