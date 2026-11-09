@@ -210,14 +210,13 @@ def _mutate_string_value(
     model_cls: type[BasePayload],
     target_len: int,
     path: str,
-    respect_constraints: bool,
 ) -> str:
     """Mutate a single string value according to schema constraints."""
     if _is_literal_field(model_cls, path):
         return val
     finfo = _resolve_field_info(model_cls, path)
     effective_len = target_len
-    if respect_constraints and finfo is not None:
+    if finfo is not None:
         for meta in finfo.metadata:
             if getattr(meta, "pattern", None) is not None:
                 return val
@@ -232,21 +231,20 @@ def mutate_payload_strings(
     model_cls: type[BasePayload],
     target_len: int,
     path: str = "",
-    respect_constraints: bool = True,
 ) -> Any:
     """Recursively mutate string fields to target_len Japanese characters."""
     if isinstance(data, str):
-        return _mutate_string_value(data, model_cls, target_len, path, respect_constraints)
+        return _mutate_string_value(data, model_cls, target_len, path)
     if isinstance(data, dict):
         return {
             k: mutate_payload_strings(
-                v, model_cls, target_len, f"{path}.{k}" if path else k, respect_constraints
+                v, model_cls, target_len, f"{path}.{k}" if path else k
             )
             for k, v in data.items()
         }
     if isinstance(data, list):
         return [
-            mutate_payload_strings(item, model_cls, target_len, path, respect_constraints)
+            mutate_payload_strings(item, model_cls, target_len, path)
             for item in data
         ]
     return data
@@ -341,7 +339,6 @@ def _mutate_single_string_field(
 def strip_optional_fields(
     data: Any,
     model_cls: type[BasePayload],
-    path: str = "",
 ) -> Any:
     """Generate minimal payload by replacing optional fields with None."""
     if not isinstance(data, dict):
@@ -349,7 +346,6 @@ def strip_optional_fields(
 
     res: dict[str, Any] = {}
     for k, v in data.items():
-        child_path = f"{path}.{k}" if path else k
         finfo = _find_field_info(model_cls, k)
         if finfo is not None and _is_optional_field(finfo):
             res[k] = None
@@ -357,10 +353,10 @@ def strip_optional_fields(
 
         sub_cls = unwrap_model_type(finfo.annotation) if finfo else None
         if isinstance(v, dict) and sub_cls and issubclass(sub_cls, BasePayload):
-            res[k] = strip_optional_fields(v, sub_cls, child_path)
+            res[k] = strip_optional_fields(v, sub_cls)
         elif isinstance(v, list) and sub_cls and issubclass(sub_cls, BasePayload):
             res[k] = [
-                strip_optional_fields(item, sub_cls, child_path)
+                strip_optional_fields(item, sub_cls)
                 if isinstance(item, dict)
                 else copy.deepcopy(item)
                 for item in v
@@ -1700,10 +1696,7 @@ class TestDevtoolsZeroDriftInvariants:
         forbidden_literals = forbidden_keys | forbidden_fields
 
         dev_ignored_subtrees = {"_extract_description_kwargs"}
-        test_ignored_subtrees = {
-            "test_devtools_and_test_suite_purity_ast",
-            "_derive_forbidden_field_literals",
-        }
+        test_ignored_subtrees: set[str] = set()
 
         root_dir = Path(__file__).resolve().parent.parent
         devtools_path = root_dir / "src" / "slide_engine" / "devtools.py"
