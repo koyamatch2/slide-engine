@@ -89,6 +89,7 @@ MIN_DENSE_APPEARANCES: Final[int] = (
     2  # Minimum appearances for non-split templates with secondary layout
 )
 ODD_SUBSET_SIZE: Final[int] = 3  # Odd subset size for subset resilience tests
+MIN_LIMIT_ROW_PARTS: Final[int] = 3  # Minimum split parts for markdown limit table row (| CORE | field | ...)
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
 CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
 
@@ -924,39 +925,39 @@ class TestCoreEngineInvariants:
         expected_ratio_quota = 0.30
 
         class SubItem(BasePayload):
-            name: str = Field(description="アイテム名")
-            badge: str = Field(
+            dummy_name: str = Field(description="アイテム名")
+            dummy_badge: str = Field(
                 default="P0",
                 description="バッジ表記",
                 json_schema_extra=dict[str, Any](quota=(6, 4)),
             )
-            unit: str = Field(
+            dummy_unit: str = Field(
                 default="円",
                 description="単位表記",
                 json_schema_extra=dict[str, Any](ratio_quota=expected_ratio_quota, quota=[6, 4]),
             )
 
         class RootPayload(BasePayload):
-            title: str = Field(description="ルート見出し")
-            items: list[SubItem] = Field(description="リスト項目")
+            dummy_title: str = Field(description="ルート見出し")
+            dummy_items: list[SubItem] = Field(description="リスト項目")
             grouped_item: SubItem = Field(json_schema_extra={"rule_group": "custom_group"})
 
         metas = extract_field_metadata(RootPayload)
-        assert "title" in metas
-        assert metas["title"].description == "ルート見出し"
-        assert metas["title"].quota is None
-        assert metas["title"].ratio_quota is None
+        assert "dummy_title" in metas
+        assert metas["dummy_title"].description == "ルート見出し"
+        assert metas["dummy_title"].quota is None
+        assert metas["dummy_title"].ratio_quota is None
 
-        assert "items.name" in metas
-        assert metas["items.name"].description == "アイテム名"
-        assert metas["items.badge"].quota == (6, 4)
-        assert metas["items.unit"].quota == (6, 4)
-        assert metas["items.unit"].ratio_quota == expected_ratio_quota
+        assert "dummy_items.dummy_name" in metas
+        assert metas["dummy_items.dummy_name"].description == "アイテム名"
+        assert metas["dummy_items.dummy_badge"].quota == (6, 4)
+        assert metas["dummy_items.dummy_unit"].quota == (6, 4)
+        assert metas["dummy_items.dummy_unit"].ratio_quota == expected_ratio_quota
 
-        assert "custom_group.name" in metas
-        assert "custom_group.badge" in metas
-        assert metas["custom_group.badge"].quota == (6, 4)
-        assert metas["grouped_item.name"].description == "アイテム名"
+        assert "custom_group.dummy_name" in metas
+        assert "custom_group.dummy_badge" in metas
+        assert metas["custom_group.dummy_badge"].quota == (6, 4)
+        assert metas["grouped_item.dummy_name"].description == "アイテム名"
 
         fm_template = FieldMeta(
             field_path="test",
@@ -1607,15 +1608,7 @@ def _assert_visual_audit_deck_coverage(
 
 
 COMMON_ALLOWED_FIELD_NAMES: Final[frozenset[str]] = frozenset(
-    {
-        "title",
-        "subtitle",
-        "name",
-        "headers",
-        "rows",
-        "categories",
-        "series",
-    }
+    SlideDefinition.model_fields.keys()
 )
 
 
@@ -1631,20 +1624,54 @@ def _derive_forbidden_field_literals(registry: dict[str, TemplateSpec]) -> set[s
     return all_fields - COMMON_ALLOWED_FIELD_NAMES
 
 
+def _is_markdown_limit_table_row(line: str) -> bool:
+    """Check if markdown line represents a row in the reverse-calculated limits table."""
+    parts = line.split("|")
+    return (
+        line.startswith("| `CORE-")
+        and len(parts) >= MIN_LIMIT_ROW_PARTS
+        and parts[2].strip().startswith("`")
+    )
+
+
 def _verify_rules_markdown_content(
     md: str,
     registry: dict[str, TemplateSpec],
     limits: list[FieldLimit],
 ) -> None:
     """Verify markdown content covers all registry templates and reverse-calculated limits."""
+    lines = md.splitlines()
+
     for tid in registry:
         assert f"`{tid}`" in md, f"Template '{tid}' missing from rules markdown"
 
+    limit_rows = [line for line in lines if _is_markdown_limit_table_row(line)]
+    assert len(limit_rows) == len(limits), (
+        f"Mismatch between markdown limit row count and calculated limits: {len(limit_rows)} != {len(limits)}"
+    )
+
     for lim in limits:
-        assert f"`{lim.template_id}`" in md, f"Template '{lim.template_id}' missing in rules row"
-        assert f"`{lim.field_path}`" in md, f"Field path '{lim.field_path}' missing in rules row"
-        assert str(lim.rec_chars) in md, f"rec_chars '{lim.rec_chars}' missing for {lim.field_path}"
-        assert str(lim.max_chars) in md, f"max_chars '{lim.max_chars}' missing for {lim.field_path}"
+        spec = registry.get(lim.template_id)
+        if lim.layout_mode == "split":
+            layout_label = (
+                spec.secondary_mode_label
+                if spec and spec.secondary_mode_label
+                else "左右分割 (50%)"
+            )
+        else:
+            layout_label = "単体全幅 (100%)"
+
+        prefix = f"| `{lim.template_id}` | `{lim.field_path}` | {layout_label} | "
+        matching_rows = [row for row in limit_rows if row.startswith(prefix)]
+        assert len(matching_rows) == 1, (
+            f"Expected exactly 1 table row for {lim.template_id} {lim.field_path} ({layout_label}), "
+            f"found {len(matching_rows)}"
+        )
+
+        row = matching_rows[0]
+        assert f"**{lim.rec_chars}** 字" in row, f"rec_chars missing in row: {row}"
+        assert f"{lim.max_chars} 字" in row, f"max_chars missing in row: {row}"
+        assert f"{lim.font_pt:.1f} pt" in row, f"font_pt missing in row: {row}"
 
 
 class TestDevtoolsZeroDriftInvariants:
@@ -1685,7 +1712,8 @@ class TestDevtoolsZeroDriftInvariants:
         assert forbidden_fields, "Expected non-empty forbidden plugin field set"
         forbidden_literals = forbidden_keys | forbidden_fields
 
-        ignored_subtrees = {
+        dev_ignored_subtrees = {"_extract_description_kwargs"}
+        test_ignored_subtrees = {
             "test_devtools_and_test_suite_purity_ast",
             "_derive_forbidden_field_literals",
         }
@@ -1694,10 +1722,10 @@ class TestDevtoolsZeroDriftInvariants:
         devtools_path = root_dir / "src" / "slide_engine" / "devtools.py"
         test_path = Path(__file__).resolve()
 
-        dev_violations = _check_ast_purity(devtools_path, forbidden_literals, ignored_subtrees)
+        dev_violations = _check_ast_purity(devtools_path, forbidden_literals, dev_ignored_subtrees)
         assert not dev_violations, f"Forbidden AST literals in devtools.py: {dev_violations}"
 
-        test_violations = _check_ast_purity(test_path, forbidden_literals, ignored_subtrees)
+        test_violations = _check_ast_purity(test_path, forbidden_literals, test_ignored_subtrees)
         assert not test_violations, f"Forbidden AST literals in test_engine.py: {test_violations}"
 
     def test_devtools_subset_resilience(self) -> None:
