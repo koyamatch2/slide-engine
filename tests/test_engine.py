@@ -227,8 +227,9 @@ class TestSchemaAndStructuralDefenses:
                 f"Template '{tid}' must define invalid_sample_payloads"
             )
             for invalid_payload in spec.invalid_sample_payloads:
-                with pytest.raises(ValidationError):
+                with pytest.raises(ValidationError) as exc_info:
                     spec.payload_type.model_validate(invalid_payload)
+                assert len(exc_info.value.errors()) == 1
 
     def test_deck_slide_count_limit(self) -> None:
         """Deck must allow up to MAX_SLIDES_PER_DECK (100) and reject 101 slides."""
