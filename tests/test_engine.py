@@ -13,6 +13,7 @@ Verifies:
 
 from __future__ import annotations
 
+import ast
 import copy
 import inspect
 import io
@@ -60,6 +61,7 @@ from slide_engine.devtools import (
 )
 from slide_engine.models import (
     LONG_TEXT_PASSTHROUGH_LEN,
+    MAX_SAFE_TEXT_LEN,
     MAX_SHORT_TEXT_LEN,
     MAX_SLIDES_PER_DECK,
     TEMPLATE_REGISTRY,
@@ -1083,15 +1085,95 @@ class TestCoreEngineInvariants:
 
 
 # ======================================================================
-# 1. Dynamic Dispatch Verification
+# Class 2: Plugin Contract and Design Governance Invariants
 # ======================================================================
 
 
-class TestDynamicDispatch:
-    """Verifies template registry, filesystem synchronization, and renderer function signatures."""
+def _verify_dag_no_cross_plugin_imports(pkg_dir: Path) -> None:
+    """Verify that no render_core_* module imports from another render_core_* module (DAG governance)."""
+    for py_file in pkg_dir.glob("render_core_*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not ("render_core_" in alias.name and alias.name != py_file.stem), (
+                        f"Cross-plugin import violation in {py_file.name}: {alias.name}"
+                    )
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                assert not ("render_core_" in mod and mod != py_file.stem), (
+                    f"Cross-plugin import violation in {py_file.name}: {mod}"
+                )
 
-    def test_all_registered_templates_have_renderers(self) -> None:
-        """Bijective 1-to-1 matching across filesystem, TEMPLATE_REGISTRY, and dispatch_table."""
+
+def _verify_invalid_samples_single_violation(tid: str, spec: TemplateSpec) -> None:
+    """Every template must define invalid_sample_payloads and all must violate exactly 1 constraint."""
+    assert len(spec.invalid_sample_payloads) >= 1, f"{tid} must define invalid_sample_payloads"
+    for invalid_payload in spec.invalid_sample_payloads:
+        with pytest.raises(ValidationError) as exc_info:
+            spec.payload_type.model_validate(invalid_payload)
+        assert len(exc_info.value.errors()) == 1, (
+            f"{tid} invalid sample violated multiple constraints: {exc_info.value.errors()}"
+        )
+
+
+def _verify_extra_and_split_constraints(tid: str, spec: TemplateSpec) -> None:
+    """Verify that extra fields are forbidden and unsupported split templates are rejected."""
+    sample_with_extra = dict(spec.sample_payload)
+    sample_with_extra["__forbidden_injected_extra__"] = "invalid"
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        spec.payload_type.model_validate(sample_with_extra)
+
+    if not spec.supports_split:
+        split_candidates = [k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split]
+        assert len(split_candidates) > 0
+        other_tid = split_candidates[0]
+        other_p = TEMPLATE_REGISTRY[other_tid].effective_split_payload
+        with pytest.raises(ValidationError, match="does not support horizontal split"):
+            SlideDefinition.model_validate(
+                {
+                    "template_id": tid,
+                    "title": f"Invalid Left Split for {tid}",
+                    "payload": spec.sample_payload,
+                    "right_template_id": other_tid,
+                    "right_payload": other_p,
+                }
+            )
+        with pytest.raises(ValidationError, match="does not support horizontal split"):
+            SlideDefinition.model_validate(
+                {
+                    "template_id": other_tid,
+                    "title": f"Invalid Right Split for {tid}",
+                    "payload": other_p,
+                    "right_template_id": tid,
+                    "right_payload": spec.sample_payload,
+                }
+            )
+
+
+def _verify_dos_and_optional_stripping(spec: TemplateSpec) -> None:
+    """Verify DoS string length defenses and minimal optional-stripped payload acceptance."""
+    dos_target_len = max(MAX_SHORT_TEXT_LEN, MAX_SAFE_TEXT_LEN) + 1
+    dos_payload = mutate_payload_strings(
+        spec.sample_payload,
+        spec.payload_type,
+        dos_target_len,
+        respect_constraints=False,
+    )
+    if dos_payload != spec.sample_payload:
+        with pytest.raises(ValidationError):
+            spec.payload_type.model_validate(dos_payload)
+
+    minimal_payload = strip_optional_fields(spec.sample_payload, spec.payload_type)
+    validated_min = spec.payload_type.model_validate(minimal_payload)
+    assert validated_min is not None
+
+
+class TestPluginContractInvariants:
+    """Plugin design governance invariants: discovery, signatures, schema defenses, and immutability."""
+
+    def test_plugin_discovery_and_signature_contract(self) -> None:
+        """Verify bijective template resolution, zero CORE-00/fallback, signature adherence, and DAG imports."""
         dispatch_table = build_dynamic_dispatch_table()
         pkg_dir = Path(__file__).resolve().parent.parent / "src" / "slide_engine"
         expected_tids = {
@@ -1102,21 +1184,13 @@ class TestDynamicDispatch:
         assert set(dispatch_table.keys()) == expected_tids
         assert len(expected_tids) >= 1
 
-    def test_no_core00_or_fallback_registered(self) -> None:
-        """CORE-00 and fallback mechanisms must be completely eradicated."""
-        dispatch_table = build_dynamic_dispatch_table()
         assert "CORE-00" not in TEMPLATE_REGISTRY
         assert "CORE-00" not in dispatch_table
-
-        pkg_dir = Path(__file__).resolve().parent.parent / "src" / "slide_engine"
         assert not (pkg_dir / "render_core_00.py").exists()
 
         for tid, spec in TEMPLATE_REGISTRY.items():
             assert not getattr(spec, "is_fallback", False), f"{tid} must not be marked as fallback"
 
-    def test_renderer_function_signatures(self) -> None:
-        """All renderers must strictly accept (slide, payload, box) -> None."""
-        dispatch_table = build_dynamic_dispatch_table()
         for template_id, render_fn in dispatch_table.items():
             sig = inspect.signature(render_fn)
             params = list(sig.parameters.keys())
@@ -1124,6 +1198,32 @@ class TestDynamicDispatch:
                 f"Renderer '{template_id}' parameter signature mismatch: {params} != ['slide', 'payload', 'box']"
             )
             assert sig.return_annotation in (None, "None", type(None))
+
+        _verify_dag_no_cross_plugin_imports(pkg_dir)
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_plugin_schema_validation_defenses(self, tid: str) -> None:
+        """Verify single-violation invalid samples, forbid extra fields, DoS string defense, and optional stripping."""
+        spec = TEMPLATE_REGISTRY[tid]
+        _verify_invalid_samples_single_violation(tid, spec)
+        _verify_extra_and_split_constraints(tid, spec)
+        _verify_dos_and_optional_stripping(spec)
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_plugin_extreme_numerical_defenses(self, tid: str) -> None:
+        """Verify that floating point fields reject nan and inf (allow_inf_nan=False)."""
+        spec = TEMPLATE_REGISTRY[tid]
+        model_cls = spec.payload_type
+
+        p_nan, has_nan = mutate_payload_extremes(spec.sample_payload, model_cls, float("nan"))
+        if has_nan:
+            with pytest.raises(ValidationError):
+                model_cls.model_validate(p_nan)
+
+        p_inf, has_inf = mutate_payload_extremes(spec.sample_payload, model_cls, float("inf"))
+        if has_inf:
+            with pytest.raises(ValidationError):
+                model_cls.model_validate(p_inf)
 
 
 # ======================================================================
@@ -1133,25 +1233,6 @@ class TestDynamicDispatch:
 
 class TestSchemaAndStructuralDefenses:
     """Verifies Pydantic V2 structural validation, error defenses, and long text pass-through."""
-
-    def test_template_custom_invalid_payloads_rejected(self) -> None:
-        """Every template must define at least one invalid sample and reject it via ValidationError."""
-        for tid, spec in TEMPLATE_REGISTRY.items():
-            assert len(spec.invalid_sample_payloads) >= 1, (
-                f"Template '{tid}' must define invalid_sample_payloads"
-            )
-            for invalid_payload in spec.invalid_sample_payloads:
-                with pytest.raises(ValidationError) as exc_info:
-                    spec.payload_type.model_validate(invalid_payload)
-                assert len(exc_info.value.errors()) == 1
-
-    def test_payload_purity_rejects_extra_fields(self) -> None:
-        """All registered template payloads must reject forbidden extra attributes."""
-        for _tid, spec in TEMPLATE_REGISTRY.items():
-            sample_with_extra = dict(spec.sample_payload)
-            sample_with_extra["__forbidden_injected_extra__"] = "malicious"
-            with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-                spec.payload_type.model_validate(sample_with_extra)
 
     def test_table_structural_invariants(self) -> None:
         """CORE-10 Table must strictly enforce column matching, highlight row range, and dimensions."""
@@ -1269,14 +1350,6 @@ class TestSchemaAndStructuralDefenses:
                         for i in range(1, 10)
                     ]
                 }
-            )
-
-    def test_dos_protection_over_1000_chars_rejected(self) -> None:
-        """Strings exceeding 1000 characters must be rejected by Pydantic to prevent DoS attacks."""
-        spec = TEMPLATE_REGISTRY["CORE-50"]
-        with pytest.raises(ValidationError):
-            spec.payload_type.model_validate(
-                {"placeholder_label": "A" * 1001}
             )
 
     def test_long_text_pass_through_300_chars(self) -> None:
