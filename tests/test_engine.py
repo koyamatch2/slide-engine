@@ -95,9 +95,7 @@ def _build_allowed_font_sizes() -> frozenset[Length]:
 ALLOWED_FONT_SIZES: Final[frozenset[Length]] = _build_allowed_font_sizes()
 
 
-def _extract_numeric_bounds(
-    model_cls: type[BaseModel], field_name: str
-) -> tuple[float, float]:
+def _extract_numeric_bounds(model_cls: type[BaseModel], field_name: str) -> tuple[float, float]:
     """Dynamically extract (ge, le) bounds from a Pydantic model field's metadata."""
     finfo = model_cls.model_fields.get(field_name)
     if finfo is None:
@@ -238,9 +236,7 @@ def mutate_payload_strings(
 ) -> Any:
     """Recursively mutate string fields to target_len Japanese characters."""
     if isinstance(data, str):
-        return _mutate_string_value(
-            data, model_cls, target_len, path, respect_constraints
-        )
+        return _mutate_string_value(data, model_cls, target_len, path, respect_constraints)
     if isinstance(data, dict):
         return {
             k: mutate_payload_strings(
@@ -250,9 +246,7 @@ def mutate_payload_strings(
         }
     if isinstance(data, list):
         return [
-            mutate_payload_strings(
-                item, model_cls, target_len, path, respect_constraints
-            )
+            mutate_payload_strings(item, model_cls, target_len, path, respect_constraints)
             for item in data
         ]
     return data
@@ -261,28 +255,85 @@ def mutate_payload_strings(
 def mutate_payload_numbers(
     data: Any,
     model_cls: type[BasePayload],
-    target_val: float,
+    target_val: float | Sequence[float],
     path: str = "",
+    _counter: list[int] | None = None,
 ) -> Any:
     """Recursively replace float fields with target_val, respecting constraints."""
+    if _counter is None:
+        _counter = [0]
     finfo = _resolve_field_info(model_cls, path)
     if isinstance(data, (int, float)) and not isinstance(data, bool):
         if finfo is not None and _is_float_annotation(finfo.annotation):
-            if _check_numeric_bounds_violation(finfo, target_val):
+            candidate = (
+                target_val[_counter[0] % len(target_val)]
+                if isinstance(target_val, Sequence)
+                else target_val
+            )
+            _counter[0] += 1
+            if _check_numeric_bounds_violation(finfo, candidate):
                 return data
-            return target_val
+            return candidate
         return data
 
     if isinstance(data, dict):
         return {
             k: mutate_payload_numbers(
-                v, model_cls, target_val, f"{path}.{k}" if path else k
+                v, model_cls, target_val, f"{path}.{k}" if path else k, _counter
             )
             for k, v in data.items()
         }
     if isinstance(data, list):
         return [
-            mutate_payload_numbers(item, model_cls, target_val, path)
+            mutate_payload_numbers(item, model_cls, target_val, path, _counter)
+            for item in data
+        ]
+    return data
+
+
+def _collect_string_field_paths(
+    data: Any,
+    model_cls: type[BasePayload],
+    path: str = "",
+) -> list[str]:
+    """Collect all non-Literal string field paths in the payload."""
+    if isinstance(data, str):
+        if not _is_literal_field(model_cls, path):
+            return [path]
+        return []
+    paths: list[str] = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            child_path = f"{path}.{k}" if path else k
+            paths.extend(_collect_string_field_paths(v, model_cls, child_path))
+    elif isinstance(data, list):
+        for item in data:
+            paths.extend(_collect_string_field_paths(item, model_cls, path))
+    return list(dict.fromkeys(paths))
+
+
+def _mutate_single_string_field(
+    data: Any,
+    model_cls: type[BasePayload],
+    target_path: str,
+    target_len: int,
+    curr_path: str = "",
+) -> Any:
+    """Mutate only the string fields matching target_path to target_len."""
+    if isinstance(data, str):
+        if curr_path == target_path and not _is_literal_field(model_cls, curr_path):
+            return "あ" * target_len
+        return data
+    if isinstance(data, dict):
+        return {
+            k: _mutate_single_string_field(
+                v, model_cls, target_path, target_len, f"{curr_path}.{k}" if curr_path else k
+            )
+            for k, v in data.items()
+        }
+    if isinstance(data, list):
+        return [
+            _mutate_single_string_field(item, model_cls, target_path, target_len, curr_path)
             for item in data
         ]
     return data
@@ -339,8 +390,7 @@ def mutate_payload_extremes(
             return curr_data
         if isinstance(curr_data, dict):
             return {
-                k: _inject(v, f"{curr_path}.{k}" if curr_path else k)
-                for k, v in curr_data.items()
+                k: _inject(v, f"{curr_path}.{k}" if curr_path else k) for k, v in curr_data.items()
             }
         if isinstance(curr_data, list):
             return [_inject(item, curr_path) for item in curr_data]
@@ -456,7 +506,9 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
         ShapeBuilder.add_styled_table(
             slide, SlideMaster.CONTENT_BOX_LEFT_HALF, headers=["H1", "H2"], rows=[["1", "2"]]
         )
-    assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c1[2:]])
+    assert all(
+        s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c1[2:]]
+    )
 
     cap_c2: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
     with observe_layout(lambda b, s: cap_c2.append((b, list(s)))):
@@ -466,7 +518,9 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
             headers=["H1", "H2"],
             rows=[["1", "2"] for _ in range(SlideMaster.TABLE_COMPACT_ROW_THRESHOLD + 1)],
         )
-    assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c2[2:]])
+    assert all(
+        s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c2[2:]]
+    )
 
     cap_c3: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
     with observe_layout(lambda b, s: cap_c3.append((b, list(s)))):
@@ -477,7 +531,9 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
             rows=[["1"] * (SlideMaster.TABLE_COMPACT_COL_THRESHOLD + 1)],
         )
     offset = SlideMaster.TABLE_COMPACT_COL_THRESHOLD + 1
-    assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c3[offset:]])
+    assert all(
+        s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c3[offset:]]
+    )
 
     with pytest.raises(ValueError, match="Table headers cannot be empty."):
         ShapeBuilder.add_styled_table(slide, box, headers=[], rows=[])
@@ -563,6 +619,18 @@ class TestCoreEngineInvariants:
 
     def test_bounding_box_and_slide_master_geometry(self) -> None:
         """Verify CONTENT_BOX regression guard, inset clamping, split geometry conservation, and adaptive grid."""
+        # 0. Basic BoundingBox coordinate math and Length type preservation
+        box_raw = BoundingBox(
+            left=Length(1000),
+            top=Length(2000),
+            width=Length(3000),
+            height=Length(4000),
+        )
+        assert box_raw.right == Length(4000)
+        assert box_raw.bottom == Length(6000)
+        assert isinstance(box_raw.right, Length)
+        assert isinstance(box_raw.bottom, Length)
+
         # 1. CONTENT_BOX legacy regression guard (Principle 2 R4 exception)
         legacy_box = BoundingBox(
             left=Inches(0.800),
@@ -574,6 +642,10 @@ class TestCoreEngineInvariants:
         assert SlideMaster.CONTENT_BOX.top == legacy_box.top
         assert SlideMaster.CONTENT_BOX.width == legacy_box.width
         assert SlideMaster.CONTENT_BOX.height == legacy_box.height
+        assert isinstance(SlideMaster.CONTENT_BOX.left, Length)
+        assert isinstance(SlideMaster.CONTENT_BOX.top, Length)
+        assert isinstance(SlideMaster.CONTENT_BOX.width, Length)
+        assert isinstance(SlideMaster.CONTENT_BOX.height, Length)
 
         # 2. Inset math and clamping to SSOT constants
         box_inches = BoundingBox(Inches(1.0), Inches(1.0), Inches(2.0), Inches(1.5))
@@ -591,7 +663,19 @@ class TestCoreEngineInvariants:
         content_box = SlideMaster.CONTENT_BOX
         left_box, right_box = SlideMaster.split_horizontal(content_box, split_ratio=0.5)
         gap = SlideMaster.SPLIT_GAP
-        assert abs(int(left_box.width + right_box.width + gap) - int(content_box.width)) <= EMU_ROUNDING_TOLERANCE
+        assert isinstance(left_box.left, Length)
+        assert isinstance(left_box.width, Length)
+        assert isinstance(right_box.left, Length)
+        assert isinstance(right_box.width, Length)
+        assert left_box.left == content_box.left
+        assert left_box.top == content_box.top
+        assert right_box.top == content_box.top
+        assert left_box.height == content_box.height
+        assert right_box.height == content_box.height
+        assert (
+            abs(int(left_box.width + right_box.width + gap) - int(content_box.width))
+            <= EMU_ROUNDING_TOLERANCE
+        )
         assert right_box.left == Length(left_box.left + left_box.width + gap)
         assert right_box.right <= SlideMaster.SLIDE_WIDTH
         assert right_box.bottom <= SlideMaster.SLIDE_HEIGHT
@@ -605,9 +689,7 @@ class TestCoreEngineInvariants:
         assert lead_box is not None
         assert lead_box.top == content_box.top
         expected_top = Length(
-            content_box.top
-            + SlideMaster.LEAD_TEXT_HEIGHT
-            + SlideMaster.LEAD_TEXT_GAP
+            content_box.top + SlideMaster.LEAD_TEXT_HEIGHT + SlideMaster.LEAD_TEXT_GAP
         )
         assert body_box.top == expected_top
         assert body_box.height < content_box.height
@@ -690,18 +772,44 @@ class TestCoreEngineInvariants:
 
         r_thresh = SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
         plan_r_exact = plan_table(box, headers=["H1"], rows=[["V"] for _ in range(r_thresh)])
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL for c in plan_r_exact.cells if c.row > 0)
+        assert all(
+            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL
+            for c in plan_r_exact.cells
+            if c.row > 0
+        )
         plan_r_over = plan_table(box, headers=["H1"], rows=[["V"] for _ in range(r_thresh + 1)])
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for c in plan_r_over.cells if c.row > 0)
+        assert all(
+            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT
+            for c in plan_r_over.cells
+            if c.row > 0
+        )
 
         c_thresh = SlideMaster.TABLE_COMPACT_COL_THRESHOLD
-        plan_c_exact = plan_table(box, headers=[f"H{i}" for i in range(c_thresh)], rows=[["V"] * c_thresh])
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL for c in plan_c_exact.cells if c.row > 0)
-        plan_c_over = plan_table(box, headers=[f"H{i}" for i in range(c_thresh + 1)], rows=[["V"] * (c_thresh + 1)])
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for c in plan_c_over.cells if c.row > 0)
+        plan_c_exact = plan_table(
+            box, headers=[f"H{i}" for i in range(c_thresh)], rows=[["V"] * c_thresh]
+        )
+        assert all(
+            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL
+            for c in plan_c_exact.cells
+            if c.row > 0
+        )
+        plan_c_over = plan_table(
+            box, headers=[f"H{i}" for i in range(c_thresh + 1)], rows=[["V"] * (c_thresh + 1)]
+        )
+        assert all(
+            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT
+            for c in plan_c_over.cells
+            if c.row > 0
+        )
 
-        plan_split = plan_table(SlideMaster.CONTENT_BOX_LEFT_HALF, headers=["H1", "H2"], rows=[["1", "2"]])
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for c in plan_split.cells if c.row > 0)
+        plan_split = plan_table(
+            SlideMaster.CONTENT_BOX_LEFT_HALF, headers=["H1", "H2"], rows=[["1", "2"]]
+        )
+        assert all(
+            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT
+            for c in plan_split.cells
+            if c.row > 0
+        )
 
     def test_pure_chart_label_planner(self) -> None:
         """plan_chart_labels must derive virtual bounding boxes based on width ratio constants."""
@@ -717,7 +825,9 @@ class TestCoreEngineInvariants:
         cat_labels = labels[:4]
         assert [s.text for b, s in cat_labels] == ["Q1", "Q2", "Q3", "Q4"]
         assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for b, s in cat_labels)
-        assert all(s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in cat_labels)
+        assert all(
+            s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in cat_labels
+        )
         expected_cat_w = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / 4))
         assert all(b.width == expected_cat_w for b, _ in cat_labels)
         assert all(b.left == box.left and b.top == box.top for b, _ in cat_labels)
@@ -725,8 +835,12 @@ class TestCoreEngineInvariants:
         series_labels = labels[4:]
         assert [s.text for b, s in series_labels] == ["売上高", "営業利益"]
         assert all(s.font_pt == SlideMaster.FONT_PT_CAPTION for b, s in series_labels)
-        assert all(s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in series_labels)
-        expected_series_w = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / 2))
+        assert all(
+            s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in series_labels
+        )
+        expected_series_w = Length(
+            int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / 2)
+        )
         assert all(b.width == expected_series_w for b, _ in series_labels)
 
         empty_data = ShapeBuilder.build_chart_data(categories=[], series_items=[])
@@ -843,9 +957,17 @@ class TestCoreEngineInvariants:
             field_path="test",
             description="テーブル列ヘッダー ({num_cols}列 × {num_rows}行)",
         )
-        assert fm_template.format_description(num_cols=4, num_rows=6) == "テーブル列ヘッダー (4列 × 6行)"
-        assert fm_template.format_description(num_cols=4) == "テーブル列ヘッダー (4列 × {num_rows}行)"
-        assert fm_template.format_description(num_cols=4, num_rows=6, extra="foo") == "テーブル列ヘッダー (4列 × 6行)"
+        assert (
+            fm_template.format_description(num_cols=4, num_rows=6)
+            == "テーブル列ヘッダー (4列 × 6行)"
+        )
+        assert (
+            fm_template.format_description(num_cols=4) == "テーブル列ヘッダー (4列 × {num_rows}行)"
+        )
+        assert (
+            fm_template.format_description(num_cols=4, num_rows=6, extra="foo")
+            == "テーブル列ヘッダー (4列 × 6行)"
+        )
 
         for tid, spec in TEMPLATE_REGISTRY.items():
             mod_metas = extract_field_metadata(spec.payload_type)
@@ -1019,8 +1141,10 @@ class TestCoreEngineInvariants:
         stderr_lines = [line for line in captured.err.strip().splitlines() if line]
         assert len(stderr_lines) >= 1
         telemetry = json.loads(stderr_lines[-1])
+        assert telemetry["event"] == "deck_generation_summary"
         assert telemetry["total_slides"] == len(deck.slides)
         assert telemetry["rendered_slides"] == len(deck.slides)
+        assert telemetry["duration_ms"] > 0
 
         bad_json = tmp_path / "corrupt.json"
         bad_json.write_text("{ invalid json payload }", encoding="utf-8")
@@ -1030,7 +1154,9 @@ class TestCoreEngineInvariants:
         assert exc_err.value.code == 1
 
         invalid_out = tmp_path / "nonexistent_dir" / "nested" / "out.pptx"
-        monkeypatch.setattr(sys, "argv", ["slide-engine", "-i", str(sample_path), "-o", str(invalid_out)])
+        monkeypatch.setattr(
+            sys, "argv", ["slide-engine", "-i", str(sample_path), "-o", str(invalid_out)]
+        )
         with pytest.raises(SystemExit) as exc_io:
             main()
         assert exc_io.value.code == 3
@@ -1152,28 +1278,27 @@ def _verify_extra_and_split_constraints(tid: str, spec: TemplateSpec) -> None:
 
 
 def _verify_dos_and_optional_stripping(spec: TemplateSpec) -> None:
-    """Verify DoS string length defenses and minimal optional-stripped payload acceptance."""
+    """Verify DoS string length defenses for each text field and minimal optional-stripped payload acceptance."""
     dos_target_len = max(MAX_SHORT_TEXT_LEN, MAX_SAFE_TEXT_LEN) + 1
-    dos_payload = mutate_payload_strings(
-        spec.sample_payload,
-        spec.payload_type,
-        dos_target_len,
-        respect_constraints=False,
-    )
-    if dos_payload != spec.sample_payload:
-        with pytest.raises(ValidationError):
+    paths = _collect_string_field_paths(spec.sample_payload, spec.payload_type)
+    for p in paths:
+        dos_payload = _mutate_single_string_field(
+            spec.sample_payload, spec.payload_type, p, dos_target_len
+        )
+        with pytest.raises(ValidationError) as exc_info:
             spec.payload_type.model_validate(dos_payload)
+        assert any(
+            err["type"] in ("string_too_long", "value_error") for err in exc_info.value.errors()
+        )
 
     minimal_payload = strip_optional_fields(spec.sample_payload, spec.payload_type)
     validated_min = spec.payload_type.model_validate(minimal_payload)
     assert validated_min is not None
 
 
-def _build_mutation_payload_suite(
-    spec: TemplateSpec, is_split: bool
-) -> dict[str, BasePayload]:
+def _build_mutation_payload_suite(spec: TemplateSpec, is_secondary: bool) -> dict[str, BasePayload]:
     """Build comprehensive suite of mutated payloads for rendering resilience probing."""
-    base_dict = copy.deepcopy(spec.effective_split_payload if is_split else spec.sample_payload)
+    base_dict = copy.deepcopy(spec.effective_split_payload if is_secondary else spec.sample_payload)
     model_cls = spec.payload_type
     mutations: dict[str, BasePayload] = {
         "standard": model_cls.model_validate(base_dict),
@@ -1184,7 +1309,12 @@ def _build_mutation_payload_suite(
         "opt_stripped": model_cls.model_validate(strip_optional_fields(base_dict, model_cls)),
     }
 
-    for name, num_val in [("num_zero", 0.0), ("num_neg", -100.0), ("num_mixed", -0.01)]:
+    num_variations: list[tuple[str, float | Sequence[float]]] = [
+        ("num_zero", 0.0),
+        ("num_neg", -100.0),
+        ("num_mixed", [100.0, -50.0, -0.01, 10.0]),
+    ]
+    for name, num_val in num_variations:
         mutated_dict = mutate_payload_numbers(base_dict, model_cls, num_val)
         try:
             mutations[name] = model_cls.model_validate(mutated_dict)
@@ -1194,24 +1324,31 @@ def _build_mutation_payload_suite(
     return mutations
 
 
-def _get_template_probe_boxes(spec: TemplateSpec) -> list[tuple[str, BoundingBox]]:
-    """Determine all valid bounding boxes for single, lead-text, and split configurations."""
+def _get_template_probe_configurations(
+    spec: TemplateSpec,
+) -> list[tuple[str, BoundingBox, bool]]:
+    """Determine (config_name, box, is_secondary) combinations to thoroughly test all layouts.
+
+    Includes single, lead-text, split panes (if supported), and dense non-split secondary modes.
+    """
     _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
     box_right_half = SlideMaster.split_horizontal(SlideMaster.CONTENT_BOX)[1]
 
-    boxes: list[tuple[str, BoundingBox]] = [
-        ("CONTENT_BOX", SlideMaster.CONTENT_BOX),
-        ("CONTENT_BOX_WITH_LEAD", body_box_lead),
+    configs: list[tuple[str, BoundingBox, bool]] = [
+        ("CONTENT_BOX:standard", SlideMaster.CONTENT_BOX, False),
+        ("CONTENT_BOX_WITH_LEAD:standard", body_box_lead, False),
     ]
     if spec.supports_split:
-        boxes.append(("CONTENT_BOX_LEFT_HALF", SlideMaster.CONTENT_BOX_LEFT_HALF))
-        boxes.append(("CONTENT_BOX_RIGHT_HALF", box_right_half))
-    return boxes
+        configs.append(("CONTENT_BOX_LEFT_HALF:split", SlideMaster.CONTENT_BOX_LEFT_HALF, True))
+        configs.append(("CONTENT_BOX_RIGHT_HALF:split", box_right_half, True))
+    elif spec.has_secondary_layout:
+        configs.append(("CONTENT_BOX:secondary", SlideMaster.CONTENT_BOX, True))
+        configs.append(("CONTENT_BOX_WITH_LEAD:secondary", body_box_lead, True))
+
+    return configs
 
 
-def _render_and_collect_shapes(
-    render_fn: Any, payload: BasePayload, box: BoundingBox
-) -> list[Any]:
+def _render_and_collect_shapes(render_fn: Any, payload: BasePayload, box: BoundingBox) -> list[Any]:
     """Execute template renderer on a clean canvas and return generated shapes."""
     prs = Presentation()
     prs.slide_width = SlideMaster.SLIDE_WIDTH
@@ -1265,9 +1402,7 @@ def _collect_paragraph_typography_stamps(
     return results
 
 
-def _extract_slide_typography(
-    shapes: Sequence[Any], tid: str, ctx: str
-) -> list[Length]:
+def _extract_slide_typography(shapes: Sequence[Any], tid: str, ctx: str) -> list[Length]:
     """Extract validated font.size sequence across all text frames and table cells on a slide."""
     font_sizes: list[Length] = []
     for shape in shapes:
@@ -1342,11 +1477,10 @@ class TestPluginContractInvariants:
         """Render all mutation payloads across single, lead, and split boxes without crash."""
         spec = TEMPLATE_REGISTRY[tid]
         render_fn = build_dynamic_dispatch_table()[tid]
-        boxes = _get_template_probe_boxes(spec)
+        configs = _get_template_probe_configurations(spec)
 
-        for box_name, box in boxes:
-            is_split = "HALF" in box_name
-            mutations = _build_mutation_payload_suite(spec, is_split)
+        for _cfg_name, box, is_secondary in configs:
+            mutations = _build_mutation_payload_suite(spec, is_secondary)
             for _mut_name, payload in mutations.items():
                 shapes = _render_and_collect_shapes(render_fn, payload, box)
                 assert isinstance(shapes, list)
@@ -1356,44 +1490,42 @@ class TestPluginContractInvariants:
         """All shapes must strictly fit within layout container (or full slide for cover) within 1 EMU."""
         spec = TEMPLATE_REGISTRY[tid]
         render_fn = build_dynamic_dispatch_table()[tid]
-        boxes = _get_template_probe_boxes(spec)
+        configs = _get_template_probe_configurations(spec)
 
         slide_boundary = BoundingBox(
             Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT
         )
 
-        for box_name, box in boxes:
-            is_split = "HALF" in box_name
-            mutations = _build_mutation_payload_suite(spec, is_split)
+        for cfg_name, box, is_secondary in configs:
+            mutations = _build_mutation_payload_suite(spec, is_secondary)
             container = box if spec.renders_header else slide_boundary
 
             for _mut_name, payload in mutations.items():
                 shapes = _render_and_collect_shapes(render_fn, payload, box)
-                _assert_shapes_contained(shapes, container, tid, box_name)
+                _assert_shapes_contained(shapes, container, tid, cfg_name)
 
     @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
     def test_plugin_typography_immutability_invariant(self, tid: str) -> None:
         """Verify explicit font sizes in allowed set, line spacing tolerance, and 1-char vs 300-char stability."""
         spec = TEMPLATE_REGISTRY[tid]
         render_fn = build_dynamic_dispatch_table()[tid]
-        boxes = _get_template_probe_boxes(spec)
+        configs = _get_template_probe_configurations(spec)
 
-        for box_name, box in boxes:
-            is_split = "HALF" in box_name
-            mutations = _build_mutation_payload_suite(spec, is_split)
+        for cfg_name, box, is_secondary in configs:
+            mutations = _build_mutation_payload_suite(spec, is_secondary)
 
             shapes_1 = _render_and_collect_shapes(render_fn, mutations["1_char"], box)
-            sizes_1 = _extract_slide_typography(shapes_1, tid, f"{box_name}:1_char")
+            sizes_1 = _extract_slide_typography(shapes_1, tid, f"{cfg_name}:1_char")
 
             shapes_300 = _render_and_collect_shapes(render_fn, mutations["300_chars"], box)
-            sizes_300 = _extract_slide_typography(shapes_300, tid, f"{box_name}:300_chars")
+            sizes_300 = _extract_slide_typography(shapes_300, tid, f"{cfg_name}:300_chars")
 
             has_chart = any(shape.has_chart for shape in shapes_1)
             if not has_chart:
-                assert len(sizes_1) > 0, f"Expected non-empty typography in {tid} ({box_name})"
+                assert len(sizes_1) > 0, f"Expected non-empty typography in {tid} ({cfg_name})"
 
             assert sizes_1 == sizes_300, (
-                f"Typography drifted between 1-char and 300-char mutations in {tid} ({box_name}): "
+                f"Typography drifted between 1-char and 300-char mutations in {tid} ({cfg_name}): "
                 f"{[s.pt for s in sizes_1]} != {[s.pt for s in sizes_300]}"
             )
 
@@ -1644,6 +1776,10 @@ class TestDevtoolsZeroDriftInvariants:
         assert isinstance(deck_split, PresentationDeck)
         expected_split_slides = _calculate_expected_visual_audit_slide_count(subset_split)
         assert len(deck_split.slides) == expected_split_slides
+        for slide in deck_split.slides:
+            assert slide.template_id in subset_split
+            if slide.right_template_id:
+                assert slide.right_template_id in subset_split
         prs_split, _ = generate_presentation(deck_split)
         assert len(prs_split.slides) == expected_split_slides
 
@@ -1653,8 +1789,13 @@ class TestDevtoolsZeroDriftInvariants:
             limits_non_split = collect_all_rules(subset_non_split)
             deck_non_split = build_visual_audit_deck(limits_non_split, registry=subset_non_split)
             assert isinstance(deck_non_split, PresentationDeck)
-            expected_non_split_slides = _calculate_expected_visual_audit_slide_count(subset_non_split)
+            expected_non_split_slides = _calculate_expected_visual_audit_slide_count(
+                subset_non_split
+            )
             assert len(deck_non_split.slides) == expected_non_split_slides
+            for slide in deck_non_split.slides:
+                assert slide.template_id in subset_non_split
+                assert slide.right_template_id is None
             prs_non_split, _ = generate_presentation(deck_non_split)
             assert len(prs_non_split.slides) == expected_non_split_slides
 
@@ -1686,4 +1827,3 @@ class TestDevtoolsZeroDriftInvariants:
 
         prs, _ = generate_presentation(deck)
         assert len(prs.slides) == expected_slides
-
