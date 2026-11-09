@@ -19,14 +19,14 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from slide_engine.__main__ import main
 from slide_engine.controller import (
@@ -62,6 +62,49 @@ from slide_engine.models import (
     TemplateSpec,
     extract_field_metadata,
 )
+
+# ======================================================================
+# Test-wide Tolerances and SSOT Extraction Invariants
+# ======================================================================
+
+# Absolute physical tolerances (IMMUTABLE: do not loosen under any circumstances)
+EMU_ROUNDING_TOLERANCE: Final[int] = 1  # 1 EMU integer rounding tolerance
+LINE_SPACING_EMU_TOLERANCE: Final[int] = 10  # 10 EMU OpenXML line spacing conversion tolerance
+
+
+def _build_allowed_font_sizes() -> frozenset[Length]:
+    """Dynamically derive the set of strictly allowed font sizes from SlideMaster tokens."""
+    return frozenset(
+        FontEngine.pt(val)
+        for name, val in SlideMaster.__dict__.items()
+        if name.startswith("FONT_PT_") and isinstance(val, (int, float))
+    )
+
+
+ALLOWED_FONT_SIZES: Final[frozenset[Length]] = _build_allowed_font_sizes()
+
+
+def _extract_numeric_bounds(
+    model_cls: type[BaseModel], field_name: str
+) -> tuple[float, float]:
+    """Dynamically extract (ge, le) bounds from a Pydantic model field's metadata."""
+    finfo = model_cls.model_fields.get(field_name)
+    if finfo is None:
+        raise KeyError(f"Field '{field_name}' not found in {model_cls.__name__}")
+    ge_val: float | None = None
+    le_val: float | None = None
+    for meta in finfo.metadata:
+        ge_cand = getattr(meta, "ge", None)
+        if ge_cand is not None:
+            ge_val = float(ge_cand)
+        le_cand = getattr(meta, "le", None)
+        if le_cand is not None:
+            le_val = float(le_cand)
+    if ge_val is None or le_val is None:
+        raise ValueError(
+            f"Numeric bounds (ge, le) missing for field '{field_name}' in {model_cls.__name__}"
+        )
+    return ge_val, le_val
 
 
 def _inject_300_chars(data: Any, key: str = "") -> Any:
