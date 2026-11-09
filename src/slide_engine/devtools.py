@@ -34,6 +34,7 @@ from slide_engine.models import (
     SlideDefinition,
     TemplateSpec,
     extract_field_metadata,
+    natural_sort_key,
     unwrap_model_type,
 )
 
@@ -223,7 +224,11 @@ def _compute_spec_limits(
     box: BoundingBox, spec: ParagraphSpec, body_h_pt: float
 ) -> tuple[int, int]:
     """Compute (max_chars, rec_chars) for a single paragraph specification."""
-    char_width_pt = spec.font_pt
+    # Secondary font (Arial) is primarily used for numbers and Latin characters (~0.60 em width)
+    if spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY:
+        char_width_pt = spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY
+    else:
+        char_width_pt = spec.font_pt
     chars_per_line = max(1, math.floor(box.width.pt / char_width_pt))
     if spec.effective_is_heading:
         max_chars = chars_per_line * (spec.effective_max_lines or 1)
@@ -464,6 +469,77 @@ def _aggregate_field_limits(raw_limits: list[FieldLimit]) -> list[FieldLimit]:
     return list(grouped.values())
 
 
+def calculate_header_limits() -> list[FieldLimit]:
+    """Calculate reverse character limits for standard slide header and lead text."""
+    # Header zone geometry (matches SlideMaster margin horizontal span)
+    header_width_pt = SlideMaster.CONTENT_BOX.width.pt
+    header_height_pt = SlideMaster.HEADER_HEIGHT.pt
+
+    # 1. Subtitle (10pt, 1 line)
+    sub_pt = SlideMaster.FONT_PT_SUBTITLE
+    sub_chars_per_line = max(1, math.floor(header_width_pt / sub_pt))
+    sub_max = sub_chars_per_line
+    sub_rec = max(1, math.floor(sub_max * 0.90))
+
+    # 2. Main title (20pt, up to 2 lines within remaining header height)
+    title_pt = SlideMaster.FONT_PT_SLIDE_TITLE
+    title_chars_per_line = max(1, math.floor(header_width_pt / title_pt))
+    sub_occupied_h = sub_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER + 2.0  # space_after_pt=2.0
+    title_avail_h = max(0.0, header_height_pt - sub_occupied_h)
+    title_line_h = title_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
+    title_max_lines = max(1, math.floor(title_avail_h / title_line_h))
+    title_max = title_chars_per_line * title_max_lines
+    title_rec = max(1, math.floor(title_max * 0.90))
+
+    # 3. Lead text (10.5pt, strictly 1 line within inset lead card)
+    lead_box, _ = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+    if lead_box is None:
+        raise RuntimeError("Failed to resolve lead text bounding box.")
+    inner_lead_box = lead_box.inset(
+        SlideMaster.CARD_PADDING_X,
+        SlideMaster.CARD_PADDING_Y,
+    )
+    lead_pt = SlideMaster.FONT_PT_LEAD
+    lead_chars_per_line = max(1, math.floor(inner_lead_box.width.pt / lead_pt))
+    lead_line_h = lead_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
+    lead_max_lines = max(1, math.floor(inner_lead_box.height.pt / lead_line_h))
+    lead_max = lead_chars_per_line * lead_max_lines
+    lead_rec = max(1, math.floor(lead_max * 0.80))
+
+    return [
+        FieldLimit(
+            field_path="lead_text",
+            template_id="CORE-COMMON",
+            layout_mode="single",
+            font_pt=lead_pt,
+            max_chars=lead_max,
+            rec_chars=lead_rec,
+            is_heading=False,
+            notes="要約・示唆リード文 (10.5pt, 1行厳守)",
+        ),
+        FieldLimit(
+            field_path="subtitle",
+            template_id="CORE-COMMON",
+            layout_mode="single",
+            font_pt=sub_pt,
+            max_chars=sub_max,
+            rec_chars=sub_rec,
+            is_heading=True,
+            notes="カテゴリ・トラッカー表示 (10pt, 英大文字推奨)",
+        ),
+        FieldLimit(
+            field_path="title",
+            template_id="CORE-COMMON",
+            layout_mode="single",
+            font_pt=title_pt,
+            max_chars=title_max,
+            rec_chars=title_rec,
+            is_heading=True,
+            notes="スライドメインタイトル (20pt, 1〜2行、端的な結論)",
+        ),
+    ]
+
+
 def run_template_reverse_calculation(
     template_id: str,
     spec: TemplateSpec,
@@ -475,10 +551,16 @@ def run_template_reverse_calculation(
         return []
 
     layout_mode = "split" if is_split else "single"
+    # Base bounding box respects effective body height with lead text for header-rendering slides
+    if spec.renders_header:
+        _, standard_body_box = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+    else:
+        standard_body_box = SlideMaster.CONTENT_BOX
+
     box = (
-        SlideMaster.CONTENT_BOX_LEFT_HALF
+        SlideMaster.split_horizontal(standard_body_box, 0.5)[0]
         if (is_split and spec.supports_split)
-        else SlideMaster.CONTENT_BOX
+        else standard_body_box
     )
 
     raw_payload = create_marked_payload(template_id, is_split)
@@ -513,7 +595,12 @@ def collect_all_rules(
     """Run reverse calculations for all registered templates across single and split layouts."""
     dispatch_table = build_dynamic_dispatch_table()
     all_limits: list[FieldLimit] = []
-    for tid in sorted(registry.keys()):
+
+    # 1. Slide-wide common header limits
+    all_limits.extend(calculate_header_limits())
+
+    # 2. Template-specific field limits
+    for tid in sorted(registry.keys(), key=natural_sort_key):
         spec = registry[tid]
         # Single layout
         single_limits = run_template_reverse_calculation(
@@ -546,7 +633,7 @@ def _format_markdown_row(lim: FieldLimit, registry: dict[str, TemplateSpec]) -> 
             else "左右分割 (50%)"
         )
     else:
-        layout_label = "単体全幅 (100%)"
+        layout_label = "全スライド共通" if lim.template_id == "CORE-COMMON" else "単体全幅 (100%)"
 
     heading_str = "見出し" if lim.is_heading else "本文/セル"
     return (
@@ -561,6 +648,28 @@ def generate_rules_markdown(
     all_limits: list[FieldLimit],
 ) -> str:
     """Generate deterministic, timestamp-independent AI_SLIDE_RULES.md content."""
+    # Resolve dynamic limits for header guidance
+    header_map = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
+    t_lim = header_map.get("title")
+    s_lim = header_map.get("subtitle")
+    l_lim = header_map.get("lead_text")
+
+    t_rec = t_lim.rec_chars if t_lim else 75
+    t_max = t_lim.max_chars if t_lim else 84
+    t_pt = t_lim.font_pt if t_lim else SlideMaster.FONT_PT_SLIDE_TITLE
+    t_cpl = t_max // 2
+
+    s_rec = s_lim.rec_chars if s_lim else 75
+    s_max = s_lim.max_chars if s_lim else 84
+    s_pt = s_lim.font_pt if s_lim else SlideMaster.FONT_PT_SUBTITLE
+
+    l_rec = l_lim.rec_chars if l_lim else 61
+    l_max = l_lim.max_chars if l_lim else 77
+    l_pt = l_lim.font_pt if l_lim else SlideMaster.FONT_PT_LEAD
+
+    _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+    body_h_in = body_box_lead.height.inches
+
     lines: list[str] = [
         "# Slide Engine - AI 執筆プロンプト・文字数ルール定義書 (AI_SLIDE_RULES.md)",
         "",
@@ -571,13 +680,17 @@ def generate_rules_markdown(
         "",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）",
         "",
-        "1. **推奨文字数（Recommended Chars）の遵守:**",
-        "   各フィールドには見出し安全率90%、本文/セル安全率80%を適用した推奨文字数が定義されている。テキストはこの文字数以内に収まるよう簡潔に要約・執筆せよ。",
-        "2. **体言止めと箇条書きの徹底:**",
+        "1. **スライド共通ヘッダー（title, subtitle, lead_text）の厳格遵守:**",
+        f"   - **`title`（スライドメインタイトル / {t_pt:.0f}pt）:** 推奨 **{t_rec}** 字（上限 {t_max} 字 / 最大2行）。1行あたり約{t_cpl}字を目安に、スライドのコアメッセージや結論を端的に提示せよ。",
+        f"   - **`subtitle`（カテゴリ・トラッカー / {s_pt:.0f}pt）:** 推奨 **{s_rec}** 字（上限 {s_max} 字 / 1行）。英大文字や章・アジェンダ名を簡潔に表記せよ。",
+        f"   - **`lead_text`（要約リード文 / {l_pt:.1f}pt）:** 推奨 **{l_rec}** 字（上限 {l_max} 字 / **1行厳守**）。背景カードの縦幅制約から2行以上の折り返しは枠溢れを起こすため、エグゼクティブサマリーとして必ず1行に凝縮せよ。",
+        "2. **推奨文字数（Recommended Chars）の遵守:**",
+        f"   各フィールドには見出し安全率90%、本文/セル安全率80%を適用した推奨文字数が定義されている。テキストはこの文字数以内に収まるよう簡潔に要約・執筆せよ。リード文（`lead_text`）配置時の実効ボディ高（{body_h_in:.3f} in）に基づき安全に逆算されている。",
+        "3. **体言止めと箇条書きの徹底:**",
         "   日本語スライドでは冗長な助詞や語尾（「〜であります」「〜について検討する」等）を省き、端的な体言止めや短い名詞句で執筆せよ。",
-        "3. **固定タイポグラフィとデザイン統一:**",
+        "4. **固定タイポグラフィとデザイン統一:**",
         "   全社標準デザインに基づき、フォントサイズは全カード・全スライドで完全に固定されている。文字数に応じてフォントが縮小することはないため、文字数の調整によって美観を担保せよ。",
-        "4. **文字数超過時のフェイルセーフ運用:**",
+        "5. **文字数超過時のフェイルセーフ運用:**",
         "   1,000文字以内の超過であればエンジン側でエラー停止せず素通し出力されるが、テキスト枠の溢れを防ぐため原則として推奨文字数以内を維持すること。",
         "",
         "---",
@@ -588,10 +701,10 @@ def generate_rules_markdown(
         "| :--- | :--- | :---: | :--- |",
     ]
 
-    for tid in sorted(registry.keys()):
+    for tid in sorted(registry.keys(), key=natural_sort_key):
         spec = registry[tid]
         split_mark = "対応" if spec.supports_split else "不可"
-        raw_doc = spec.payload_type.__doc__ or spec.description
+        raw_doc = spec.summary_ja or spec.payload_type.__doc__ or spec.description
         doc_summary = raw_doc.strip().split("\n")[0].strip()
         lines.append(f"| `{tid}` | {spec.description} | {split_mark} | {doc_summary} |")
 
@@ -607,11 +720,12 @@ def generate_rules_markdown(
         ]
     )
 
-    # Sort deterministically by template_id, layout_mode, field_path
-    sorted_limits = sorted(
-        all_limits,
-        key=lambda lim: (lim.template_id, lim.layout_mode != "single", lim.field_path),
-    )
+    # Sort deterministically: CORE-COMMON first, then natural_sort_key(template_id), layout_mode, field_path
+    def _limit_sort_key(lim: FieldLimit) -> tuple[int, Any, bool, str]:
+        order = 0 if lim.template_id == "CORE-COMMON" else 1
+        return (order, natural_sort_key(lim.template_id), lim.layout_mode != "single", lim.field_path)
+
+    sorted_limits = sorted(all_limits, key=_limit_sort_key)
 
     for lim in sorted_limits:
         lines.append(_format_markdown_row(lim, registry))
@@ -700,7 +814,7 @@ def build_visual_audit_deck(
     slides: list[SlideDefinition] = []
 
     # 1. Single layout slides (and secondary non-split high-density layouts)
-    for tid in sorted(target_registry.keys()):
+    for tid in sorted(target_registry.keys(), key=natural_sort_key):
         spec = target_registry[tid]
         metas = extract_field_metadata(spec.payload_type)
 
@@ -749,7 +863,7 @@ def build_visual_audit_deck(
 
     # 2. Paired split layout slides (pairing split-capable templates)
     split_tids = [
-        tid for tid in sorted(target_registry.keys()) if target_registry[tid].supports_split
+        tid for tid in sorted(target_registry.keys(), key=natural_sort_key) if target_registry[tid].supports_split
     ]
     for i in range(0, len(split_tids), 2):
         left_tid = split_tids[i]

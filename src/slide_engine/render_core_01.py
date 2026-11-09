@@ -17,7 +17,6 @@ from slide_engine.core_base import (
     SlideMaster,
 )
 from slide_engine.models import (
-    MAX_SHORT_TEXT_LEN,
     BasePayload,
     SafeText,
     ShortText,
@@ -50,13 +49,13 @@ _SAMPLE_CORE01: dict[str, Any] = {
 
 _INVALID_SAMPLES_CORE01: list[dict[str, Any]] = [
     {},  # Missing required 'title' field
-    {"title": "あ" * (MAX_SHORT_TEXT_LEN + 1)},  # Title exceeds max length
 ]
 
 SPEC = TemplateSpec(
     payload_type=Core01Payload,
     supports_split=False,
     description="Cover Slide",
+    summary_ja="プレゼンテーション表紙タイトル・サブタイトル・発表者・日付",
     sample_payload=_SAMPLE_CORE01,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE01,
     renders_header=False,

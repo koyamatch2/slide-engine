@@ -90,6 +90,7 @@ SPEC = TemplateSpec(
     payload_type=Core20Payload,
     supports_split=True,
     description="Process Flow",
+    summary_ja="時系列・業務ステップ・フェーズ移行 (2〜6段階)",
     sample_payload=_SAMPLE_CORE20,
     split_sample_payload=_SAMPLE_CORE20_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE20,

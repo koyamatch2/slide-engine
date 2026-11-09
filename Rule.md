@@ -18,7 +18,7 @@
 - **`SlideMaster` (`src/slide_engine/core_base.py`):**
   スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。標準描画領域定数（`CONTENT_BOX`、`CONTENT_BOX_LEFT_HALF`）も、外周マージンやヘッダー高さ・ギャップ定数（`HEADER_BODY_GAP` 等）および `split_horizontal` から計算で導出され、SSOTの整合性を保つ。
 - **個別テンプレート群 (`src/slide_engine/render_core_*.py`):**
-  各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.split_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。
+  各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.split_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。なお番号体系は業務カテゴリ別の飛び番（01, 02, 10, 20...）を採用しており、将来の拡張時（CORE-100等）も含め、エンジン・開発ツール・テストにおけるテンプレートIDのソートはすべて `natural_sort_key` による自然順序（数値順）で統一する。
 
 ### 1.2 第2層：オフライン開発ツール（Build-time: `src/slide_engine/devtools.py`）
 
@@ -161,5 +161,6 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスを禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
 4. **開発ツールによる `AI_SLIDE_RULES.md` の同期統制:**
    - エンジニアまたはAIエージェントが `SlideMaster` の定数や各テンプレートのレイアウト計算を変更した場合、必ず `python -m slide_engine.devtools` を実行し、最新の `artifacts/AI_SLIDE_RULES.md` と `artifacts/visual_check_deck.pptx` を生成して検証しなければならない。
-5. **可観測性原則 (Observability):**
-   - CLIエントリーポイント（`__main__.py`）は生成完了時に `STDERR` へ単一行の JSON 構造化テレメトリ（`event`, `total_slides`, `rendered_slides`, `duration_ms`）を出力する。標準出力（`STDOUT`）は `.pptx` バイナリストリーム専用とし、ログや警告の混入を厳禁とする。
+5. **可観測性原則 (Observability) と終了コード規約:**
+   - CLIエントリーポイント（`__main__.py`）は生成完了時に `STDERR` へ単一行の JSON 構造化テレメトリ（`event`, `total_slides`, `rendered_slides`, `duration_ms`, `theme_name`, `master_loaded`）を出力する。標準出力（`STDOUT`）は `.pptx` バイナリストリーム専用とし、ログや警告の混入を厳禁とする。
+   - OS終了コードは `0: 成功`, `1: バリデーションエラー`, `2: エンジン致命的障害`, `3: 入出力・マスター破損エラー (I/O Error)` として厳格に区別し、配置された企業マスター `.pptx` が破損していた場合はサイレントフォールバックせず Exit Code 3 で即座にエラー停止する。

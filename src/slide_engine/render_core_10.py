@@ -83,6 +83,7 @@ SPEC = TemplateSpec(
     payload_type=Core10Payload,
     supports_split=True,
     description="Data Table",
+    summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト",
     sample_payload=_SAMPLE_CORE10,
     split_sample_payload=_SAMPLE_CORE10_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE10,

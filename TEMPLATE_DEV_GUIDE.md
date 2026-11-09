@@ -43,11 +43,15 @@
    - 外部モジュールのプライベートメンバ（`_` 始まり）にアクセスしてはならない。
 6. **厳格な型アノテーション（Mypy `--strict`）:**
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（ヘルパー関数含む）に完全な型ヒントを付与せよ。
-7. **文字数制限型の独自定義禁止:**
+7. **文字数制限型の独自定義禁止とテスト責務の一元化:**
    - 文字列フィールドには必ず `models.py` の `ShortText` または `SafeText`（ともに `max_length=1000`）を使用せよ。テンプレート内で `StringConstraints(max_length=20)` のような独自の短い文字数制限型を定義すると、長文素通しテストや `devtools.py` のマーカー注入（`__FIELD:...__`）がクラッシュするため厳禁とする。
+   - なお、1,000文字超過（DoS攻撃防御）の境界テストは共通テスト（`test_engine.py` の `_verify_dos_and_optional_stripping`）が一元的に網羅検証するため、各プラグイン側で `MAX_SHORT_TEXT_LEN` をインポートして `invalid_sample_payloads` に重複定義してはならない（プラグインは要素数範囲や必須キー欠落など、固有のスキーマ制約の異常系サンプルに専念せよ）。
 8. **異常系サンプルの単一責任規約（Single Violation Rule）:**
    - 各プラグインの `SPEC.invalid_sample_payloads` に定義するサンプルは、**「正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）」**を義務付ける。
    - 複合的なエラー（複数キーの同時欠落や、別制約との同時違反）を含むサンプルは禁止する。これにより「意図しないエラーで偶発的に通過する」偽陽性を排除し、テスト `test_plugin_schema_validation_defenses` で各境界防御が独立して機能していることを保証する。
+9. **`SPEC.summary_ja` の日本語定義義務付け（AI_SLIDE_RULES.md 同期）:**
+   - `SPEC: TemplateSpec` には必ず `summary_ja="日本語の用途・構造制約"`（例：`summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト"`）を定義せよ。
+   - `devtools.py` が生成する `artifacts/AI_SLIDE_RULES.md` の第2章カタログ一覧表およびプロンプト指示として直接利用されるため、英語ボイラープレートのまま放置してはならない（テスト `test_all_templates_define_valid_summary_ja` で日本語文字列の存在が自動検証される）。
 
 ---
 

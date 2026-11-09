@@ -15,7 +15,6 @@ from pydantic import Field
 
 from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
 from slide_engine.models import (
-    MAX_SHORT_TEXT_LEN,
     BasePayload,
     SafeText,
     ShortText,
@@ -44,13 +43,13 @@ _SAMPLE_CORE50: dict[str, Any] = {
 
 _INVALID_SAMPLES_CORE50: list[dict[str, Any]] = [
     {},  # Missing required 'placeholder_label' field
-    {"placeholder_label": "あ" * (MAX_SHORT_TEXT_LEN + 1)},  # Exceeds max length
 ]
 
 SPEC = TemplateSpec(
     payload_type=Core50Payload,
     supports_split=True,
     description="Visual Guide Frame",
+    summary_ja="手動図解・スクショ貼付用ガイド枠＋下部キャプション",
     sample_payload=_SAMPLE_CORE50,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE50,
 )

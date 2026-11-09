@@ -93,6 +93,7 @@ SPEC = TemplateSpec(
     payload_type=Core40Payload,
     supports_split=True,
     description="2x2 Matrix",
+    summary_ja="縦軸・横軸ラベル付き4象限ポジショニングマップ",
     sample_payload=_SAMPLE_CORE40,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE40,
 )

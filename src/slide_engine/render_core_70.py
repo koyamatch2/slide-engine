@@ -100,6 +100,7 @@ SPEC = TemplateSpec(
     payload_type=Core70Payload,
     supports_split=True,
     description="Comparison Box",
+    summary_ja="Before/After・As-Is/To-Be 比較ボックス (各列1〜6ポイント)",
     sample_payload=_SAMPLE_CORE70,
     split_sample_payload=_SAMPLE_CORE70_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE70,

@@ -347,6 +347,7 @@ class SlideMaster:
     # Typography Font Families
     FONT_FAMILY_PRIMARY = "Meiryo UI"
     FONT_FAMILY_SECONDARY = "Arial"
+    FONT_WIDTH_RATIO_SECONDARY: float = 0.60
 
     # Common Typography Constants (Fixed Points)
     FONT_PT_COVER_TITLE: float = 28.0

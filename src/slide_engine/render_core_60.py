@@ -28,11 +28,14 @@ if TYPE_CHECKING:
 class KpiMetric(BasePayload):
     """Metric item for KPI summary card."""
 
-    value: ShortText = Field(description="KPI実績数値 (ビッグナンバー)")
+    value: ShortText = Field(
+        description="KPI実績数値 (ビッグナンバー)",
+        json_schema_extra=dict[str, Any](is_heading=True),
+    )
     unit: ShortText | None = Field(
         default=None,
         description="数値単位表記 (億円, %等)",
-        json_schema_extra=dict[str, Any](ratio_quota=0.30, quota=(6, 4)),
+        json_schema_extra=dict[str, Any](is_heading=True),
     )
     label: ShortText = Field(description="KPI指標名ラベル")
     trend: ShortText | None = Field(
@@ -95,6 +98,7 @@ SPEC = TemplateSpec(
     payload_type=Core60Payload,
     supports_split=True,
     description="KPI Summary Cards",
+    summary_ja="重要指標ビッグナンバー並列カード (2〜4枚)",
     sample_payload=_SAMPLE_CORE60,
     split_sample_payload=_SAMPLE_CORE60_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE60,
@@ -134,24 +138,36 @@ def _render_kpi_card(
         max_ratio_y=0.10,
     )
 
-    val_text = f"{metric.value} {metric.unit}" if metric.unit else metric.value
     specs: list[ParagraphSpec] = [
         ParagraphSpec(
             text=metric.label,
             font_pt=SlideMaster.FONT_PT_CAPTION,
             color_key="text_muted",
             bold=True,
-            space_after_pt=4.0,
+            space_after_pt=2.0,
         ),
         ParagraphSpec(
-            text=val_text,
+            text=metric.value,
             font_pt=val_font_pt,
             color_key="primary",
             bold=True,
             font_family=SlideMaster.FONT_FAMILY_SECONDARY,
-            space_after_pt=4.0,
+            space_after_pt=2.0,
+            is_heading=True,
         ),
     ]
+
+    if metric.unit:
+        specs.append(
+            ParagraphSpec(
+                text=metric.unit,
+                font_pt=SlideMaster.FONT_PT_BODY,
+                color_key="text_muted",
+                bold=True,
+                space_after_pt=4.0,
+                is_heading=True,
+            )
+        )
 
     if metric.trend:
         specs.append(

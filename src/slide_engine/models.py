@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import importlib
 import os
+import re
 import types
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -229,6 +230,7 @@ class TemplateSpec(BasePayload):
     renders_header: bool = True
     layout_type: Literal["cover", "agenda", "body", "blank"] = "body"
     secondary_mode_label: str | None = None
+    summary_ja: str | None = None
 
     @property
     def has_secondary_layout(self) -> bool:
@@ -275,9 +277,18 @@ class SlideDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     template_id: str
-    title: ShortText = Field(default="")
-    subtitle: ShortText | None = None
-    lead_text: SafeText | None = None
+    title: ShortText = Field(
+        default="",
+        description="スライドメインタイトル (20pt, 1〜2行、端的な結論)",
+    )
+    subtitle: ShortText | None = Field(
+        default=None,
+        description="カテゴリ・トラッカー表示 (10pt, 英大文字推奨)",
+    )
+    lead_text: SafeText | None = Field(
+        default=None,
+        description="要約・示唆リード文 (10.5pt, 1行厳守)",
+    )
     payload: BasePayload
 
     # Horizontal split layout options
@@ -353,6 +364,19 @@ def get_loaded_template_modules() -> dict[str, Any]:
     return _LOADED_TEMPLATE_MODULES
 
 
+def natural_sort_key(s: Any) -> tuple[tuple[int, int, str], ...]:
+    """Return natural sort key handling mixed alphanumeric segments safely (e.g., CORE-2 < CORE-10 < CORE-100)."""
+    chunks: list[tuple[int, int, str]] = []
+    for part in re.split(r"(\d+)", str(s)):
+        if not part:
+            continue
+        if part.isdigit():
+            chunks.append((0, int(part), ""))
+        else:
+            chunks.append((1, 0, part.lower()))
+    return tuple(chunks)
+
+
 def discover_template_specs() -> dict[str, TemplateSpec]:
     """Dynamically discover and register TemplateSpec instances from render_core_*.py modules.
 
@@ -370,7 +394,7 @@ def discover_template_specs() -> dict[str, TemplateSpec]:
     current_dir = os.path.dirname(os.path.abspath(__file__))
     pattern = os.path.join(current_dir, "render_core_*.py")
 
-    for file_path in sorted(glob.glob(pattern)):
+    for file_path in sorted(glob.glob(pattern), key=natural_sort_key):
         module_name = os.path.splitext(os.path.basename(file_path))[0]
         suffix = module_name.replace("render_core_", "")
         template_id = f"CORE-{suffix.upper()}"

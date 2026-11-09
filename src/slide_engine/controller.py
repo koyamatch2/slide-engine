@@ -59,6 +59,10 @@ def _get_asset_search_dirs() -> list[Path]:
     return search_dirs
 
 
+class MasterAssetError(IOError):
+    """Raised when a master presentation asset exists but fails to load or parse."""
+
+
 def _resolve_safe_asset_path(theme_name: str) -> Path | None:
     """Resolve and verify theme asset path ensuring strict containment within asset directories."""
     filename = f"{theme_name}.pptx"
@@ -74,29 +78,34 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
     return None
 
 
-def _initialize_presentation(theme_name: str) -> PresentationType:
+def _initialize_presentation(theme_name: str) -> tuple[PresentationType, bool]:
     """Initialize Presentation using master assets or clean fallback.
 
     Args:
         theme_name: Name of the master template asset.
 
     Returns:
-        Initialized Presentation object.
+        Tuple of (Initialized Presentation object, master_loaded flag).
+
+    Raises:
+        MasterAssetError: If the theme asset file exists but cannot be loaded or purged.
     """
     safe_path = _resolve_safe_asset_path(theme_name)
     if safe_path is not None:
         try:
             prs = Presentation(str(safe_path))
             ShapeBuilder.purge_existing_slides(prs)
-            return prs
-        except Exception:
-            # Fall through to clean blank master on corrupted or invalid asset
-            pass
+            return prs, True
+        except Exception as exc:
+            raise MasterAssetError(
+                f"Master template asset '{safe_path.name}' exists at '{safe_path}' "
+                f"but failed to load or purge: {exc}"
+            ) from exc
 
     prs = Presentation()
     prs.slide_width = SlideMaster.SLIDE_WIDTH
     prs.slide_height = SlideMaster.SLIDE_HEIGHT
-    return prs
+    return prs, False
 
 
 def _execute_slide_render(
@@ -178,7 +187,7 @@ def generate_presentation(
     """
     start_time = time.perf_counter()
     table = dispatch_table or build_dynamic_dispatch_table()
-    prs = _initialize_presentation(deck.theme_name)
+    prs, master_loaded = _initialize_presentation(deck.theme_name)
 
     rendered_count = 0
 
@@ -192,6 +201,8 @@ def generate_presentation(
         "total_slides": len(deck.slides),
         "rendered_slides": rendered_count,
         "duration_ms": round(elapsed_ms, 2),
+        "theme_name": deck.theme_name,
+        "master_loaded": master_loaded,
     }
 
     return prs, summary

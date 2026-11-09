@@ -92,6 +92,7 @@ SPEC = TemplateSpec(
     payload_type=Core02Payload,
     supports_split=False,
     description="Agenda / Section",
+    summary_ja="目次・セクション中扉・現在地ハイライト (1〜8項目)",
     sample_payload=_SAMPLE_CORE02,
     split_sample_payload=_SAMPLE_CORE02_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE02,

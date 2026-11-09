@@ -114,6 +114,7 @@ SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_split=True,
     description="Native Chart",
+    summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ)",
     sample_payload=_SAMPLE_CORE30,
     split_sample_payload=_SAMPLE_CORE30_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE30,

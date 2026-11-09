@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from slide_engine.__main__ import main
 from slide_engine.controller import (
+    MasterAssetError,
     _resolve_safe_asset_path,
     build_dynamic_dispatch_table,
     generate_presentation,
@@ -56,6 +57,7 @@ from slide_engine.devtools import (
     _find_field_info,
     _is_literal_field,
     build_visual_audit_deck,
+    calculate_header_limits,
     collect_all_rules,
     create_marked_payload,
     generate_rules_markdown,
@@ -73,6 +75,7 @@ from slide_engine.models import (
     SlideDefinition,
     TemplateSpec,
     extract_field_metadata,
+    natural_sort_key,
     unwrap_model_type,
 )
 
@@ -95,6 +98,9 @@ MIN_LIMIT_ROW_PARTS: Final[int] = (
 )
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
 CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
+MIN_SUMMARY_JA_LEN: Final[int] = 5  # Minimum character length for Japanese template descriptions
+WATERFALL_STEP_SHAPES_COUNT: Final[int] = 3  # (bar, val_tb, lbl_tb) per waterfall step column
+WATERFALL_STEP_TEXTS_COUNT: Final[int] = 2  # (val_tb, lbl_tb) textboxes per waterfall step column
 
 
 def _build_allowed_font_sizes() -> frozenset[Length]:
@@ -237,16 +243,11 @@ def mutate_payload_strings(
         return _mutate_string_value(data, model_cls, target_len, path)
     if isinstance(data, dict):
         return {
-            k: mutate_payload_strings(
-                v, model_cls, target_len, f"{path}.{k}" if path else k
-            )
+            k: mutate_payload_strings(v, model_cls, target_len, f"{path}.{k}" if path else k)
             for k, v in data.items()
         }
     if isinstance(data, list):
-        return [
-            mutate_payload_strings(item, model_cls, target_len, path)
-            for item in data
-        ]
+        return [mutate_payload_strings(item, model_cls, target_len, path) for item in data]
     return data
 
 
@@ -1139,6 +1140,8 @@ class TestCoreEngineInvariants:
         assert telemetry["total_slides"] == len(deck.slides)
         assert telemetry["rendered_slides"] == len(deck.slides)
         assert telemetry["duration_ms"] > 0
+        assert telemetry["theme_name"] == deck.theme_name
+        assert "master_loaded" in telemetry
 
         bad_json = tmp_path / "corrupt.json"
         bad_json.write_text("{ invalid json payload }", encoding="utf-8")
@@ -1154,6 +1157,74 @@ class TestCoreEngineInvariants:
         with pytest.raises(SystemExit) as exc_io:
             main()
         assert exc_io.value.code == CLI_EXIT_IO_ERROR
+
+        # Corrupted master template asset must abort with Exit Code 3 instead of silent fallback
+        # Safely isolated inside tmp_path without touching root assets/
+        bad_master = tmp_path / "test_corrupt_theme.pptx"
+        bad_master.write_bytes(b"NOT A VALID PPTX ZIP")
+        monkeypatch.setattr("slide_engine.controller._get_asset_search_dirs", lambda: [tmp_path])
+
+        deck_dict = json.loads(sample_path.read_text(encoding="utf-8"))
+        deck_dict["theme_name"] = "test_corrupt_theme"
+        bad_deck_json = tmp_path / "corrupt_theme_deck.json"
+        bad_deck_json.write_text(json.dumps(deck_dict), encoding="utf-8")
+        monkeypatch.setattr(
+            sys, "argv", ["slide-engine", "-i", str(bad_deck_json), "-o", str(out_file)]
+        )
+        with pytest.raises(SystemExit) as exc_corrupt:
+            main()
+        assert exc_corrupt.value.code == CLI_EXIT_IO_ERROR
+
+    def test_master_asset_lifecycle_and_fail_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verify master asset clean fallback on missing, and fail-closed MasterAssetError on corruption."""
+        sample_path = Path(__file__).resolve().parent.parent / "examples" / "sample_deck.json"
+        deck = PresentationDeck.model_validate_json(sample_path.read_text(encoding="utf-8"))
+
+        # 1. Non-existent theme falls back cleanly to blank master with master_loaded=False
+        deck_missing = deck.model_copy(update={"theme_name": "non_existent_theme_xyz_999"})
+        prs_fallback, summary_fallback = generate_presentation(deck_missing)
+        assert summary_fallback["master_loaded"] is False
+        assert summary_fallback["theme_name"] == "non_existent_theme_xyz_999"
+        assert len(prs_fallback.slides) == len(deck.slides)
+
+        # 2. Existing but corrupted theme raises MasterAssetError (Fail-closed) isolated in tmp_path
+        corrupted_file = tmp_path / "temp_broken_master.pptx"
+        corrupted_file.write_bytes(b"CORRUPTED PPTX BINARY")
+        monkeypatch.setattr("slide_engine.controller._get_asset_search_dirs", lambda: [tmp_path])
+
+        deck_corrupted = deck.model_copy(update={"theme_name": "temp_broken_master"})
+        with pytest.raises(MasterAssetError, match="failed to load or purge"):
+            generate_presentation(deck_corrupted)
+
+    def test_natural_sort_key_invariants(self) -> None:
+        """Verify natural_sort_key orders template IDs and file paths numerically (e.g., ITEM-2 < ITEM-10 < ITEM-90 < ITEM-100)."""
+        samples = ["ITEM-100", "ITEM-10", "ITEM-02", "ITEM-01", "ITEM-90", "ITEM-30", "ITEM-COMMON"]
+        sorted_samples = sorted(samples, key=natural_sort_key)
+        assert sorted_samples == [
+            "ITEM-01",
+            "ITEM-02",
+            "ITEM-10",
+            "ITEM-30",
+            "ITEM-90",
+            "ITEM-100",
+            "ITEM-COMMON",
+        ]
+
+        file_samples = [
+            "render_item_100.py",
+            "render_item_10.py",
+            "render_item_02.py",
+            "render_item_90.py",
+        ]
+        sorted_files = sorted(file_samples, key=natural_sort_key)
+        assert sorted_files == [
+            "render_item_02.py",
+            "render_item_10.py",
+            "render_item_90.py",
+            "render_item_100.py",
+        ]
 
 
 # ======================================================================
@@ -1176,6 +1247,12 @@ def _verify_dag_no_cross_plugin_imports(pkg_dir: Path) -> None:
                 assert not ("render_core_" in mod and mod != py_file.stem), (
                     f"Cross-plugin import violation in {py_file.name}: {mod}"
                 )
+                if "models" in mod:
+                    for alias in node.names:
+                        assert alias.name not in ("MAX_SHORT_TEXT_LEN", "MAX_SAFE_TEXT_LEN"), (
+                            f"Governance violation: {py_file.name} directly imports {alias.name}. "
+                            f"Use ShortText or SafeText type annotations instead."
+                        )
 
 
 def _verify_invalid_samples_single_violation(tid: str, spec: TemplateSpec) -> None:
@@ -1360,6 +1437,102 @@ def _extract_slide_typography(shapes: Sequence[Any], tid: str, ctx: str) -> list
     return font_sizes
 
 
+def _is_waterfall_payload(payload_cls: type[BasePayload]) -> bool:
+    """Identify waterfall payload schema by structural introspection (nested model with float and bool)."""
+    for finfo in payload_cls.model_fields.values():
+        sub_cls = unwrap_model_type(finfo.annotation)
+        if sub_cls and issubclass(sub_cls, BasePayload):
+            has_float = any(_is_float_annotation(f.annotation) for f in sub_cls.model_fields.values())
+            has_bool = any(f.annotation is bool for f in sub_cls.model_fields.values())
+            if has_float and has_bool:
+                return True
+    return False
+
+
+def _verify_waterfall_step_columns(step_columns: list[list[Any]]) -> int:
+    """Verify each step column structure (bar and textboxes) and return count of negative labels checked."""
+    checked_negative_count = 0
+    for col in step_columns:
+        bars = [s for s in col if not s.has_text_frame or not s.text_frame.text.strip()]
+        texts = [s for s in col if s.has_text_frame and s.text_frame.text.strip()]
+        assert len(bars) == 1, f"Expected 1 bar in column, found {len(bars)}"
+        assert len(texts) == WATERFALL_STEP_TEXTS_COUNT, (
+            f"Expected {WATERFALL_STEP_TEXTS_COUNT} textboxes (val, lbl), found {len(texts)}"
+        )
+
+        bar_shape = bars[0]
+        texts_sorted = sorted(texts, key=lambda s: s.top)
+        val_shape = texts_sorted[0]
+        lbl_shape = texts_sorted[1]
+
+        val_text = val_shape.text_frame.text.strip()
+        if val_text.startswith("-") or val_text.startswith("▲"):
+            checked_negative_count += 1
+            bar_bottom = bar_shape.top + bar_shape.height
+            assert val_shape.top >= bar_bottom - EMU_ROUNDING_TOLERANCE, (
+                f"Negative label overlaps bar interior: val_top={val_shape.top}, bar_bottom={bar_bottom}"
+            )
+            val_bottom = val_shape.top + val_shape.height
+            assert val_bottom <= lbl_shape.top + EMU_ROUNDING_TOLERANCE, (
+                f"Negative label collides with category label: val_bottom={val_bottom}, lbl_top={lbl_shape.top}"
+            )
+    return checked_negative_count
+
+
+def _populate_kpi_max_payload(
+    data: Any,
+    metas: dict[str, FieldMeta],
+    limits_by_path: dict[str, FieldLimit],
+    p: str = "",
+) -> Any:
+    """Populate KPI card string fields with exact maximum characters for physical boundary testing."""
+    if isinstance(data, str):
+        canon = metas[p].field_path if p in metas else p
+        lim = limits_by_path.get(canon)
+        if lim is not None and lim.max_chars > 0:
+            if lim.font_pt >= SlideMaster.FONT_PT_KPI_SPLIT:
+                return "9" * lim.max_chars
+            return "あ" * lim.max_chars
+        return data
+    if isinstance(data, dict):
+        return {
+            k: _populate_kpi_max_payload(v, metas, limits_by_path, f"{p}.{k}" if p else k)
+            for k, v in data.items()
+        }
+    if isinstance(data, list):
+        return [_populate_kpi_max_payload(item, metas, limits_by_path, p) for item in data]
+    return data
+
+
+def _verify_kpi_card_physical_containment(shapes: list[Any], tid: str, mode: str) -> None:
+    """Verify that KPI card textboxes do not exceed card inner width or inner height at max characters."""
+    for s in shapes:
+        if s.has_text_frame:
+            tf = s.text_frame
+            box_w_pt = s.width.pt
+            total_text_h_pt = 0.0
+            for p in tf.paragraphs:
+                text = p.text.strip()
+                if not text:
+                    continue
+                f_size = p.font.size.pt if p.font.size else SlideMaster.FONT_PT_BODY
+                is_secondary = p.font.name == SlideMaster.FONT_FAMILY_SECONDARY
+                ratio = SlideMaster.FONT_WIDTH_RATIO_SECONDARY if is_secondary else 1.0
+                est_w_pt = len(text) * f_size * ratio
+                assert est_w_pt <= box_w_pt + 1.0, (
+                    f"Horizontal text overflow in {tid} ({mode}): text='{text}', "
+                    f"est_w={est_w_pt:.1f}pt, box_w={box_w_pt:.1f}pt"
+                )
+                line_h = f_size * SlideMaster.LINE_HEIGHT_MULTIPLIER
+                space_after = p.space_after.pt if p.space_after else 0.0
+                total_text_h_pt += line_h + space_after
+
+            assert total_text_h_pt <= s.height.pt + 1.0, (
+                f"Vertical paragraph stack overflow in {tid} ({mode}): "
+                f"total_h={total_text_h_pt:.1f}pt, box_h={s.height.pt:.1f}pt"
+            )
+
+
 class TestPluginContractInvariants:
     """Plugin design governance invariants: discovery, signatures, schema defenses, and immutability."""
 
@@ -1392,7 +1565,22 @@ class TestPluginContractInvariants:
 
         _verify_dag_no_cross_plugin_imports(pkg_dir)
 
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_all_templates_define_valid_summary_ja(self) -> None:
+        """Verify 100% of discovered templates define a non-empty summary_ja in Japanese."""
+        for tid, spec in TEMPLATE_REGISTRY.items():
+            assert spec.summary_ja is not None, f"Template '{tid}' missing summary_ja"
+            assert isinstance(spec.summary_ja, str)
+            assert len(spec.summary_ja.strip()) >= MIN_SUMMARY_JA_LEN, (
+                f"Template '{tid}' summary_ja is too short: '{spec.summary_ja}'"
+            )
+            has_japanese = any(
+                "\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff" for ch in spec.summary_ja
+            )
+            assert has_japanese, (
+                f"Template '{tid}' summary_ja does not contain Japanese: '{spec.summary_ja}'"
+            )
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_schema_validation_defenses(self, tid: str) -> None:
         """Verify single-violation invalid samples, forbid extra fields, DoS string defense, and optional stripping."""
         spec = TEMPLATE_REGISTRY[tid]
@@ -1400,7 +1588,7 @@ class TestPluginContractInvariants:
         _verify_extra_and_split_constraints(tid, spec)
         _verify_dos_and_optional_stripping(spec)
 
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_extreme_numerical_defenses(self, tid: str) -> None:
         """Verify that floating point fields reject nan and inf (allow_inf_nan=False)."""
         spec = TEMPLATE_REGISTRY[tid]
@@ -1416,7 +1604,7 @@ class TestPluginContractInvariants:
             with pytest.raises(ValidationError):
                 model_cls.model_validate(p_inf)
 
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_mutation_rendering_resilience(self, tid: str) -> None:
         """Render all mutation payloads across single, lead, and split boxes without crash."""
         spec = TEMPLATE_REGISTRY[tid]
@@ -1429,7 +1617,7 @@ class TestPluginContractInvariants:
                 shapes = _render_and_collect_shapes(render_fn, payload, box)
                 assert isinstance(shapes, list)
 
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_geometry_containment_invariant(self, tid: str) -> None:
         """All shapes must strictly fit within layout container (or full slide for cover) within 1 EMU."""
         spec = TEMPLATE_REGISTRY[tid]
@@ -1448,7 +1636,7 @@ class TestPluginContractInvariants:
                 shapes = _render_and_collect_shapes(render_fn, payload, box)
                 _assert_shapes_contained(shapes, container, tid, cfg_name)
 
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_typography_immutability_invariant(self, tid: str) -> None:
         """Verify explicit font sizes in allowed set, line spacing tolerance, and 1-char vs 300-char stability."""
         spec = TEMPLATE_REGISTRY[tid]
@@ -1472,6 +1660,99 @@ class TestPluginContractInvariants:
                 f"Typography drifted between 1-char and 300-char mutations in {tid} ({cfg_name}): "
                 f"{[s.pt for s in sizes_1]} != {[s.pt for s in sizes_300]}"
             )
+
+    def test_waterfall_negative_label_geometry_invariants(self) -> None:
+        """Verify waterfall negative step value labels never overlap bar interior or category labels."""
+        candidates = [
+            (tid, spec)
+            for tid, spec in TEMPLATE_REGISTRY.items()
+            if _is_waterfall_payload(spec.payload_type)
+        ]
+        assert len(candidates) == 1, "Expected exactly 1 waterfall template in registry"
+        tid, spec = candidates[0]
+        render_fn = build_dynamic_dispatch_table()[tid]
+
+        box = SlideMaster.CONTENT_BOX
+        test_numeric_variations = [
+            [-100.0, -50.0, -80.0, -120.0],
+            [200.0, -500.0, -100.0, 300.0],
+            [-0.01, -0.02, -0.03, -0.04],
+        ]
+
+        for num_seq in test_numeric_variations:
+            mutated_dict = mutate_payload_numbers(spec.sample_payload, spec.payload_type, num_seq)
+            payload = spec.payload_type.model_validate(mutated_dict)
+            shapes = _render_and_collect_shapes(render_fn, payload, box)
+
+            _assert_shapes_contained(shapes, box, tid, "waterfall_negative_scale")
+
+            shapes_by_x: dict[int, list[Any]] = {}
+            for s in shapes:
+                shapes_by_x.setdefault(int(s.left), []).append(s)
+
+            expected_steps = 0
+            for f_name in type(payload).model_fields:
+                val = getattr(payload, f_name)
+                if isinstance(val, list):
+                    expected_steps = len(val)
+                    break
+            assert expected_steps > 0
+            step_columns = [
+                grp for grp in shapes_by_x.values() if len(grp) == WATERFALL_STEP_SHAPES_COUNT
+            ]
+            connector_columns = [grp for grp in shapes_by_x.values() if len(grp) == 1]
+
+            assert len(step_columns) == expected_steps, (
+                f"Expected {expected_steps} step columns with {WATERFALL_STEP_SHAPES_COUNT} shapes each, "
+                f"found {len(step_columns)}. Group lengths: {[len(g) for g in shapes_by_x.values()]}"
+            )
+            assert len(connector_columns) == expected_steps - 1, (
+                f"Expected {expected_steps - 1} connectors with 1 shape each, found {len(connector_columns)}"
+            )
+            assert len(shapes_by_x) == expected_steps + (expected_steps - 1), (
+                f"Unexpected extraneous column groupings in {tid}: {len(shapes_by_x)} != {2 * expected_steps - 1}"
+            )
+
+            checked_negatives = _verify_waterfall_step_columns(step_columns)
+            assert checked_negatives >= 1, (
+                f"Vacuous test execution: zero negative labels checked for num_seq={num_seq}"
+            )
+
+    def test_kpi_card_text_fit_invariants(self) -> None:
+        """Verify KPI card fields at physical maximum character limits fit within card inner dimensions without overflow."""
+        candidates = [
+            (tid, spec)
+            for tid, spec in TEMPLATE_REGISTRY.items()
+            if "KPI" in (spec.description or "")
+        ]
+        assert len(candidates) == 1, "Expected exactly 1 KPI template in registry"
+        tid, spec = candidates[0]
+        dispatch_table = build_dynamic_dispatch_table()
+        render_fn = dispatch_table[tid]
+
+        # Respect effective body height with lead text (4.250 in) for single and split configurations
+        _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+        split_box_lead = SlideMaster.split_horizontal(body_box_lead, 0.5)[0]
+
+        test_configs = [
+            ("single", body_box_lead, spec.sample_payload),
+            ("split", split_box_lead, spec.effective_split_payload),
+        ]
+
+        for mode, box, sample in test_configs:
+            is_split = mode == "split"
+            limits = run_template_reverse_calculation(
+                tid, spec, is_split=is_split, dispatch_table=dispatch_table
+            )
+            limits_by_path = {lim.field_path: lim for lim in limits}
+            metas = extract_field_metadata(spec.payload_type)
+
+            max_payload_dict = _populate_kpi_max_payload(sample, metas, limits_by_path)
+            payload = spec.payload_type.model_validate(max_payload_dict)
+
+            shapes = _render_and_collect_shapes(render_fn, payload, box)
+            _assert_shapes_contained(shapes, box, tid, f"kpi_max_chars_{mode}")
+            _verify_kpi_card_physical_containment(shapes, tid, mode)
 
 
 # ======================================================================
@@ -1642,7 +1923,7 @@ def _verify_rules_markdown_content(
                 else "左右分割 (50%)"
             )
         else:
-            layout_label = "単体全幅 (100%)"
+            layout_label = "全スライド共通" if lim.template_id == "CORE-COMMON" else "単体全幅 (100%)"
 
         prefix = f"| `{lim.template_id}` | `{lim.field_path}` | {layout_label} | "
         matching_rows = [row for row in limit_rows if row.startswith(prefix)]
@@ -1660,7 +1941,7 @@ def _verify_rules_markdown_content(
 class TestDevtoolsZeroDriftInvariants:
     """Devtools design invariants: complete marker extraction, AST purity, subset resilience, and zero-drift sync."""
 
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_all_injected_field_markers_captured(self, tid: str) -> None:
         """Verify 100% of injected __FIELD:<path>__ markers are captured across single and secondary layouts."""
         spec = TEMPLATE_REGISTRY[tid]
@@ -1710,22 +1991,29 @@ class TestDevtoolsZeroDriftInvariants:
 
     def test_devtools_subset_resilience(self) -> None:
         """collect_all_rules, build_visual_audit_deck, and generate_presentation must cleanly execute on registry subsets."""
-        split_keys = [k for k, v in sorted(TEMPLATE_REGISTRY.items()) if v.supports_split]
+        split_keys = [
+            k for k, v in sorted(TEMPLATE_REGISTRY.items(), key=lambda it: natural_sort_key(it[0]))
+            if v.supports_split
+        ]
         assert len(split_keys) >= ODD_SUBSET_SIZE, (
             "Expected at least 3 split-capable templates in registry"
         )
         subset_split = {k: TEMPLATE_REGISTRY[k] for k in split_keys[:ODD_SUBSET_SIZE]}
 
         limits_split = collect_all_rules(subset_split)
-        assert {lim.template_id for lim in limits_split} == set(subset_split.keys())
+        assert {lim.template_id for lim in limits_split} == set(subset_split.keys()) | {"CORE-COMMON"}
 
         deck_split = build_visual_audit_deck(limits_split, registry=subset_split)
         _assert_visual_audit_deck_coverage(deck_split, subset_split)
 
-        non_split_keys = [k for k, v in sorted(TEMPLATE_REGISTRY.items()) if not v.supports_split]
+        non_split_keys = [
+            k for k, v in sorted(TEMPLATE_REGISTRY.items(), key=lambda it: natural_sort_key(it[0]))
+            if not v.supports_split
+        ]
         if non_split_keys:
             subset_non_split = {k: TEMPLATE_REGISTRY[k] for k in non_split_keys}
             limits_non_split = collect_all_rules(subset_non_split)
+            assert {lim.template_id for lim in limits_non_split} == set(subset_non_split.keys()) | {"CORE-COMMON"}
             deck_non_split = build_visual_audit_deck(limits_non_split, registry=subset_non_split)
             _assert_visual_audit_deck_coverage(deck_non_split, subset_non_split)
 
@@ -1748,3 +2036,82 @@ class TestDevtoolsZeroDriftInvariants:
 
         deck = build_visual_audit_deck(limits)
         _assert_visual_audit_deck_coverage(deck, TEMPLATE_REGISTRY)
+
+    def test_common_header_limits_reverse_calculation(self) -> None:
+        """Verify common header fields (title, subtitle, lead_text) satisfy strict geometric invariants."""
+        header_limits = calculate_header_limits()
+        paths = {lim.field_path: lim for lim in header_limits}
+        assert set(paths.keys()) == {"title", "subtitle", "lead_text"}
+
+        header_width_pt = SlideMaster.CONTENT_BOX.width.pt
+
+        # 1. Main title (20pt, up to 2 lines, heading 90% safety factor)
+        title_lim = paths["title"]
+        assert title_lim.font_pt == SlideMaster.FONT_PT_SLIDE_TITLE
+        assert title_lim.is_heading is True
+        title_cpl = math.floor(header_width_pt / SlideMaster.FONT_PT_SLIDE_TITLE)
+        assert title_lim.max_chars == title_cpl * 2
+        assert title_lim.rec_chars == math.floor(title_lim.max_chars * 0.90)
+        assert 1 <= title_lim.rec_chars <= title_lim.max_chars
+
+        # 2. Subtitle (10pt, 1 line, heading 90% safety factor)
+        sub_lim = paths["subtitle"]
+        assert sub_lim.font_pt == SlideMaster.FONT_PT_SUBTITLE
+        assert sub_lim.is_heading is True
+        sub_cpl = math.floor(header_width_pt / SlideMaster.FONT_PT_SUBTITLE)
+        assert sub_lim.max_chars == sub_cpl
+        assert sub_lim.rec_chars == math.floor(sub_lim.max_chars * 0.90)
+        assert 1 <= sub_lim.rec_chars <= sub_lim.max_chars
+
+        # 3. Lead text (10.5pt, strictly 1 line in inset card, body 80% safety factor)
+        lead_lim = paths["lead_text"]
+        assert lead_lim.font_pt == SlideMaster.FONT_PT_LEAD
+        assert lead_lim.is_heading is False
+        lead_box, _ = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+        assert lead_box is not None
+        inner_lead = lead_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
+        lead_cpl = math.floor(inner_lead.width.pt / SlideMaster.FONT_PT_LEAD)
+        assert lead_lim.max_chars == lead_cpl
+        assert lead_lim.rec_chars == math.floor(lead_lim.max_chars * 0.80)
+        assert 1 <= lead_lim.rec_chars <= lead_lim.max_chars
+
+    def test_rules_markdown_preamble_dynamic_sync(self) -> None:
+        """Verify rules markdown preamble dynamically reflects header reverse calculation and body box geometry."""
+        limits = collect_all_rules(TEMPLATE_REGISTRY)
+        md = generate_rules_markdown(TEMPLATE_REGISTRY, limits)
+        paths = {lim.field_path: lim for lim in limits if lim.template_id == "CORE-COMMON"}
+
+        t_lim = paths["title"]
+        s_lim = paths["subtitle"]
+        l_lim = paths["lead_text"]
+        _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+
+        assert f"推奨 **{t_lim.rec_chars}** 字（上限 {t_lim.max_chars} 字 / 最大2行）" in md
+        assert f"1行あたり約{t_lim.max_chars // 2}字" in md
+        assert f"推奨 **{s_lim.rec_chars}** 字（上限 {s_lim.max_chars} 字 / 1行）" in md
+        assert f"推奨 **{l_lim.rec_chars}** 字（上限 {l_lim.max_chars} 字 / **1行厳守**）" in md
+        assert f"実効ボディ高（{body_box_lead.height.inches:.3f} in）" in md
+
+    def test_metadata_quota_not_collapsed_to_single_char(self) -> None:
+        """Verify fields with explicit quota metadata do not collapse to 1 char."""
+        limits = collect_all_rules(TEMPLATE_REGISTRY)
+        for tid, spec in TEMPLATE_REGISTRY.items():
+            metas = extract_field_metadata(spec.payload_type)
+            for path, meta in metas.items():
+                if meta.quota is not None:
+                    matched = [
+                        lim for lim in limits
+                        if lim.template_id == tid and lim.field_path == path
+                    ]
+                    for lim in matched:
+                        q_max, q_rec = meta.quota
+                        assert lim.rec_chars >= min(q_rec, 2), (
+                            f"Field {tid}.{path} quota collapsed: rec={lim.rec_chars}"
+                        )
+                        assert lim.max_chars >= min(q_max, 2)
+
+    def test_body_box_lead_shrink_invariants(self) -> None:
+        """Verify body box height strictly considers lead text reduction for header-rendering slides."""
+        _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+        assert body_box_lead.height < SlideMaster.CONTENT_BOX.height
+        assert body_box_lead.top > SlideMaster.CONTENT_BOX.top

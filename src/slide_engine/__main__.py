@@ -12,7 +12,7 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-from slide_engine.controller import generate_presentation
+from slide_engine.controller import MasterAssetError, generate_presentation
 from slide_engine.models import PresentationDeck
 
 if TYPE_CHECKING:
@@ -73,6 +73,9 @@ def main() -> None:
     # 2. Generate presentation
     try:
         prs, summary = generate_presentation(deck)
+    except MasterAssetError as exc:
+        sys.stderr.write(f"Master Asset I/O Error: {exc}\n")
+        sys.exit(3)
     except Exception as exc:
         sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
         sys.exit(2)

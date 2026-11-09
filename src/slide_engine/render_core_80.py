@@ -84,6 +84,7 @@ SPEC = TemplateSpec(
     payload_type=Core80Payload,
     supports_split=True,
     description="Waterfall Chart",
+    summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続)",
     sample_payload=_SAMPLE_CORE80,
     split_sample_payload=_SAMPLE_CORE80_SPLIT,
     invalid_sample_payloads=_INVALID_SAMPLES_CORE80,
@@ -146,7 +147,17 @@ def _resolve_value_label_top(
     lbl_top: Length,
     box_top: Length,
 ) -> Length:
-    """Calculate clamped Y coordinate for value label above or below the bar."""
+    """Calculate clamped Y coordinate for value label above or below the bar.
+
+    Geometric Invariant:
+        For negative steps (is_positive=False), the label is placed directly below the bar at
+        bar_box.bottom. Under standard container geometry where (chart_area_bottom - chart_area_top >= MIN_USABLE_H),
+        chart_area_bottom is derived with an explicit reserve margin of (VAL_H + CHART_GAP_Y) above lbl_top,
+        so bar_box.bottom is mathematically guaranteed to satisfy bar_box.bottom <= lbl_top - VAL_H - CHART_GAP_Y.
+        Therefore, the value label will never overlap the interior of the bar or collide with category labels at lbl_top.
+        In degenerate layouts where container height is extremely constrained and usable_h is clamped by MIN_USABLE_H,
+        the defensive clamp max_val=lbl_top - VAL_H ensures that the value label never overflows the container boundary.
+    """
     if is_positive:
         return clamp_length(bar_box.top - VAL_H, min_val=box_top)
     return clamp_length(bar_box.bottom, max_val=lbl_top - VAL_H)
@@ -256,6 +267,8 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
 
     lbl_top = Length(box.bottom - LABEL_H)
     chart_area_top = Length(box.top + VAL_H)
+    # Reserve VAL_H and CHART_GAP_Y at the bottom margin so that negative step value labels
+    # placed at bar_box.bottom never overlap the bar interior or collide with lbl_top.
     chart_area_bottom = Length(lbl_top - VAL_H - CHART_GAP_Y)
     usable_h = clamp_length(chart_area_bottom - chart_area_top, min_val=MIN_USABLE_H)
 
