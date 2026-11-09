@@ -52,6 +52,7 @@ from slide_engine.core_base import (
     plan_table,
 )
 from slide_engine.devtools import (
+    FieldLimit,
     _is_literal_field,
     build_visual_audit_deck,
     collect_all_rules,
@@ -84,7 +85,9 @@ LINE_SPACING_EMU_TOLERANCE: Final[int] = 10  # 10 EMU OpenXML line spacing conve
 
 # Structural test invariants
 MIN_SPLIT_TEMPLATES: Final[int] = 2  # Minimum split-capable templates required for pairwise split
-MIN_DENSE_APPEARANCES: Final[int] = 2  # Minimum appearances for non-split templates with secondary layout
+MIN_DENSE_APPEARANCES: Final[int] = (
+    2  # Minimum appearances for non-split templates with secondary layout
+)
 ODD_SUBSET_SIZE: Final[int] = 3  # Odd subset size for subset resilience tests
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
 CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
@@ -1603,6 +1606,47 @@ def _assert_visual_audit_deck_coverage(
     )
 
 
+COMMON_ALLOWED_FIELD_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "title",
+        "subtitle",
+        "name",
+        "headers",
+        "rows",
+        "categories",
+        "series",
+    }
+)
+
+
+def _derive_forbidden_field_literals(registry: dict[str, TemplateSpec]) -> set[str]:
+    """Dynamically derive forbidden plugin-specific field paths and leaf names."""
+    all_fields: set[str] = set()
+    for spec in registry.values():
+        metas = extract_field_metadata(spec.payload_type)
+        for path in metas:
+            all_fields.add(path)
+            for seg in path.split("."):
+                all_fields.add(seg)
+    return all_fields - COMMON_ALLOWED_FIELD_NAMES
+
+
+def _verify_rules_markdown_content(
+    md: str,
+    registry: dict[str, TemplateSpec],
+    limits: list[FieldLimit],
+) -> None:
+    """Verify markdown content covers all registry templates and reverse-calculated limits."""
+    for tid in registry:
+        assert f"`{tid}`" in md, f"Template '{tid}' missing from rules markdown"
+
+    for lim in limits:
+        assert f"`{lim.template_id}`" in md, f"Template '{lim.template_id}' missing in rules row"
+        assert f"`{lim.field_path}`" in md, f"Field path '{lim.field_path}' missing in rules row"
+        assert str(lim.rec_chars) in md, f"rec_chars '{lim.rec_chars}' missing for {lim.field_path}"
+        assert str(lim.max_chars) in md, f"max_chars '{lim.max_chars}' missing for {lim.field_path}"
+
+
 class TestDevtoolsZeroDriftInvariants:
     """Devtools design invariants: complete marker extraction, AST purity, subset resilience, and zero-drift sync."""
 
@@ -1637,11 +1681,13 @@ class TestDevtoolsZeroDriftInvariants:
     def test_devtools_and_test_suite_purity_ast(self) -> None:
         """Verify devtools.py and tests/test_engine.py contain zero template ID literals and zero guessing keywords."""
         forbidden_keys = set(TEMPLATE_REGISTRY.keys())
-        forbidden_keywords = {"chart_type", "trend", "badge", "unit", "date_str", "number"}
-        forbidden_literals = forbidden_keys | forbidden_keywords
+        forbidden_fields = _derive_forbidden_field_literals(TEMPLATE_REGISTRY)
+        assert forbidden_fields, "Expected non-empty forbidden plugin field set"
+        forbidden_literals = forbidden_keys | forbidden_fields
 
         ignored_subtrees = {
             "test_devtools_and_test_suite_purity_ast",
+            "_derive_forbidden_field_literals",
         }
 
         root_dir = Path(__file__).resolve().parent.parent
@@ -1682,11 +1728,7 @@ class TestDevtoolsZeroDriftInvariants:
         md2 = generate_rules_markdown(TEMPLATE_REGISTRY, limits)
         assert md1 == md2
 
-        assert f"## 2. テンプレート一覧カタログ（厳選{len(TEMPLATE_REGISTRY)}種）" in md1
-        assert "## 3. フィールド別推奨文字数・物理上限一覧（逆算マスターテーブル）" in md1
-
-        for tid in TEMPLATE_REGISTRY:
-            assert f"`{tid}`" in md1
+        _verify_rules_markdown_content(md1, TEMPLATE_REGISTRY, limits)
 
         rules_path = Path(__file__).resolve().parent.parent / "artifacts" / "AI_SLIDE_RULES.md"
         assert rules_path.exists(), f"artifacts/AI_SLIDE_RULES.md not found at {rules_path}"
