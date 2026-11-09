@@ -13,13 +13,16 @@ Verifies:
 
 from __future__ import annotations
 
+import copy
 import inspect
 import io
 import json
+import math
 import sys
+import types
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Annotated, Any, Final, Union, get_args, get_origin
 
 import pytest
 from pptx import Presentation
@@ -48,11 +51,13 @@ from slide_engine.core_base import (
     plan_table,
 )
 from slide_engine.devtools import (
+    _is_literal_field,
     build_visual_audit_deck,
     collect_all_rules,
     generate_rules_markdown,
 )
 from slide_engine.models import (
+    LONG_TEXT_PASSTHROUGH_LEN,
     MAX_SLIDES_PER_DECK,
     TEMPLATE_REGISTRY,
     BasePayload,
@@ -61,6 +66,7 @@ from slide_engine.models import (
     SlideDefinition,
     TemplateSpec,
     extract_field_metadata,
+    unwrap_model_type,
 )
 
 # ======================================================================
@@ -107,17 +113,239 @@ def _extract_numeric_bounds(
     return ge_val, le_val
 
 
-def _inject_300_chars(data: Any, key: str = "") -> Any:
-    """Recursively inject 300-char Japanese string into text fields, preserving enums, bools, and numbers."""
-    if key == "chart_type":
-        return data
+# ======================================================================
+# Generic Payload Mutators (Zero-Touch Invariant Generators)
+# ======================================================================
+
+
+def _find_model_field_info(model_cls: type[BasePayload], seg: str) -> Any:
+    """Find FieldInfo in model_cls by field name or rule_group."""
+    for fname, finfo in model_cls.model_fields.items():
+        if fname == seg:
+            return finfo
+        raw_extra = finfo.json_schema_extra
+        rule_group = raw_extra.get("rule_group") if isinstance(raw_extra, dict) else None
+        if rule_group == seg:
+            return finfo
+    return None
+
+
+def _resolve_field_info(model_cls: type[BasePayload], path: str) -> Any:
+    """Traverse path segments to locate target FieldInfo in model hierarchy."""
+    if not path:
+        return None
+    current_cls: type[BasePayload] | None = model_cls
+    segments = path.split(".")
+    for idx, seg in enumerate(segments):
+        if current_cls is None or not issubclass(current_cls, BasePayload):
+            return None
+        finfo = _find_model_field_info(current_cls, seg)
+        if finfo is None:
+            return None
+        if idx == len(segments) - 1:
+            return finfo
+        current_cls = unwrap_model_type(finfo.annotation)
+    return None
+
+
+def _is_optional_annotation(annotation: Any) -> bool:
+    """Check if type annotation accepts None."""
+    origin = get_origin(annotation)
+    if origin in (Union, types.UnionType):
+        return any(a is type(None) for a in get_args(annotation))
+    if origin is Annotated:
+        args = get_args(annotation)
+        if args:
+            return _is_optional_annotation(args[0])
+    return False
+
+
+def _is_optional_field(finfo: Any) -> bool:
+    """Return True if FieldInfo allows None or has default=None."""
+    if finfo.default is None and not finfo.is_required():
+        return True
+    return _is_optional_annotation(finfo.annotation)
+
+
+def _is_float_annotation(annotation: Any) -> bool:
+    """Check if annotation is float or sequence of float."""
+    if annotation is float:
+        return True
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin is Annotated and args:
+        return _is_float_annotation(args[0])
+    if origin in (Union, types.UnionType) and args:
+        return any(_is_float_annotation(a) for a in args)
+    if origin in (list, Sequence, tuple, set) and args:
+        return _is_float_annotation(args[0])
+    return False
+
+
+def _check_numeric_bounds_violation(finfo: Any, val: float) -> bool:
+    """Return True if val violates ge, gt, le, or lt constraints on finfo."""
+    if math.isnan(val) or math.isinf(val):
+        return False
+    for meta in finfo.metadata:
+        ge = getattr(meta, "ge", None)
+        if ge is not None and val < ge:
+            return True
+        gt = getattr(meta, "gt", None)
+        if gt is not None and val <= gt:
+            return True
+        le = getattr(meta, "le", None)
+        if le is not None and val > le:
+            return True
+        lt = getattr(meta, "lt", None)
+        if lt is not None and val >= lt:
+            return True
+    return False
+
+
+def _mutate_string_value(
+    val: str,
+    model_cls: type[BasePayload],
+    target_len: int,
+    path: str,
+    respect_constraints: bool,
+) -> str:
+    """Mutate a single string value according to schema constraints."""
+    if _is_literal_field(model_cls, path):
+        return val
+    finfo = _resolve_field_info(model_cls, path)
+    effective_len = target_len
+    if respect_constraints and finfo is not None:
+        for meta in finfo.metadata:
+            if getattr(meta, "pattern", None) is not None:
+                return val
+            max_len = getattr(meta, "max_length", None)
+            if max_len is not None and effective_len > max_len:
+                effective_len = max_len
+    return "あ" * effective_len
+
+
+def mutate_payload_strings(
+    data: Any,
+    model_cls: type[BasePayload],
+    target_len: int,
+    path: str = "",
+    respect_constraints: bool = True,
+) -> Any:
+    """Recursively mutate string fields to target_len Japanese characters."""
     if isinstance(data, str):
-        return "あ" * 300
+        return _mutate_string_value(
+            data, model_cls, target_len, path, respect_constraints
+        )
     if isinstance(data, dict):
-        return {k: _inject_300_chars(v, k) for k, v in data.items()}
+        return {
+            k: mutate_payload_strings(
+                v, model_cls, target_len, f"{path}.{k}" if path else k, respect_constraints
+            )
+            for k, v in data.items()
+        }
     if isinstance(data, list):
-        return [_inject_300_chars(item, key) for item in data]
+        return [
+            mutate_payload_strings(
+                item, model_cls, target_len, path, respect_constraints
+            )
+            for item in data
+        ]
     return data
+
+
+def mutate_payload_numbers(
+    data: Any,
+    model_cls: type[BasePayload],
+    target_val: float,
+    path: str = "",
+) -> Any:
+    """Recursively replace float fields with target_val, respecting constraints."""
+    finfo = _resolve_field_info(model_cls, path)
+    if isinstance(data, (int, float)) and not isinstance(data, bool):
+        if finfo is not None and _is_float_annotation(finfo.annotation):
+            if _check_numeric_bounds_violation(finfo, target_val):
+                return data
+            return target_val
+        return data
+
+    if isinstance(data, dict):
+        return {
+            k: mutate_payload_numbers(
+                v, model_cls, target_val, f"{path}.{k}" if path else k
+            )
+            for k, v in data.items()
+        }
+    if isinstance(data, list):
+        return [
+            mutate_payload_numbers(item, model_cls, target_val, path)
+            for item in data
+        ]
+    return data
+
+
+def strip_optional_fields(
+    data: Any,
+    model_cls: type[BasePayload],
+    path: str = "",
+) -> Any:
+    """Generate minimal payload by replacing optional fields with None."""
+    if not isinstance(data, dict):
+        return copy.deepcopy(data)
+
+    res: dict[str, Any] = {}
+    for k, v in data.items():
+        child_path = f"{path}.{k}" if path else k
+        finfo = _find_model_field_info(model_cls, k)
+        if finfo is not None and _is_optional_field(finfo):
+            res[k] = None
+            continue
+
+        sub_cls = unwrap_model_type(finfo.annotation) if finfo else None
+        if isinstance(v, dict) and sub_cls and issubclass(sub_cls, BasePayload):
+            res[k] = strip_optional_fields(v, sub_cls, child_path)
+        elif isinstance(v, list) and sub_cls and issubclass(sub_cls, BasePayload):
+            res[k] = [
+                strip_optional_fields(item, sub_cls, child_path)
+                if isinstance(item, dict)
+                else copy.deepcopy(item)
+                for item in v
+            ]
+        else:
+            res[k] = copy.deepcopy(v)
+    return res
+
+
+def mutate_payload_extremes(
+    data: Any,
+    model_cls: type[BasePayload],
+    extreme_val: float,
+    path: str = "",
+) -> tuple[dict[str, Any], bool]:
+    """Inject extreme floating point values (nan, inf) into float fields."""
+    injected = False
+
+    def _inject(curr_data: Any, curr_path: str) -> Any:
+        nonlocal injected
+        finfo = _resolve_field_info(model_cls, curr_path)
+        if isinstance(curr_data, (int, float)) and not isinstance(curr_data, bool):
+            if finfo is not None and _is_float_annotation(finfo.annotation):
+                injected = True
+                return extreme_val
+            return curr_data
+        if isinstance(curr_data, dict):
+            return {
+                k: _inject(v, f"{curr_path}.{k}" if curr_path else k)
+                for k, v in curr_data.items()
+            }
+        if isinstance(curr_data, list):
+            return [_inject(item, curr_path) for item in curr_data]
+        return curr_data
+
+    if not isinstance(data, dict):
+        raise TypeError("Payload data must be a dictionary.")
+
+    result = _inject(data, path)
+    return result, injected
 
 
 # ======================================================================
@@ -524,7 +752,11 @@ class TestSchemaAndStructuralDefenses:
         dispatch = build_dynamic_dispatch_table()
 
         for tid, spec in TEMPLATE_REGISTRY.items():
-            long_payload_dict = _inject_300_chars(spec.sample_payload)
+            long_payload_dict = mutate_payload_strings(
+                spec.sample_payload,
+                spec.payload_type,
+                LONG_TEXT_PASSTHROUGH_LEN,
+            )
             # 1. Pydantic schema validation must pass
             validated_payload = spec.payload_type.model_validate(long_payload_dict)
             assert validated_payload is not None
@@ -541,6 +773,36 @@ class TestSchemaAndStructuralDefenses:
             if spec.supports_split:
                 slide_split = prs.slides.add_slide(prs.slide_layouts[6])
                 render_fn(slide_split, validated_payload, SlideMaster.CONTENT_BOX_LEFT_HALF)
+
+    def test_generic_payload_mutators_contracts(self) -> None:
+        """Generic mutators must produce valid mutations and correctly isolate extrema."""
+        for _tid, spec in TEMPLATE_REGISTRY.items():
+            sample = spec.sample_payload
+            model_cls = spec.payload_type
+
+            # 1. 1-character mutation validation
+            p_1char = mutate_payload_strings(sample, model_cls, 1)
+            assert model_cls.model_validate(p_1char) is not None
+
+            # 2. 300-character mutation validation
+            p_300char = mutate_payload_strings(
+                sample, model_cls, LONG_TEXT_PASSTHROUGH_LEN
+            )
+            assert model_cls.model_validate(p_300char) is not None
+
+            # 3. Optional stripped mutation validation
+            p_opt = strip_optional_fields(sample, model_cls)
+            assert model_cls.model_validate(p_opt) is not None
+
+            # 4. Number zero mutation (if valid against bounds)
+            p_num0 = mutate_payload_numbers(sample, model_cls, 0.0)
+            assert isinstance(p_num0, dict)
+
+            # 5. Extreme values injection (nan)
+            p_nan, has_float = mutate_payload_extremes(sample, model_cls, float("nan"))
+            if has_float:
+                with pytest.raises(ValidationError):
+                    model_cls.model_validate(p_nan)
 
 
 # ======================================================================
