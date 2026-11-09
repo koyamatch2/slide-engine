@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 静的解析・テスト通過のための7大制約 (Governance as Code)
+## 2. 静的解析・テスト通過のための8大制約 (Governance as Code)
 
 コードは `mypy src tests`、`ruff check src tests`、`pytest tests/ -v`、`python -m slide_engine.devtools` によって機械的に検査される。以下の制約に1つでも違反するとゲートが失敗する。
 
@@ -34,9 +34,10 @@
    - ファイル名は `src/slide_engine/render_core_{小文字ID}.py`（例：`render_core_40.py`）。
    - エントリーポイント関数名は `render_core_{小文字ID}`（例：`render_core_40`）。
    - 引数名・順序・型アノテーションは **`(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None`** に完全一致させよ。引数名を `s` や `b` に変えると `TestDynamicDispatch` で即座にテストが落ちる。
-4. **`BoundingBox` 相対座標計算と `SlideMaster` 定数の徹底:**
+4. **`BoundingBox` 相対座標計算と幾何封じ込めの厳守（1 EMU 許容誤差）:**
    - スライドのヘッダー、リード文（`lead_text`）、および左右分割（`split_horizontal`）は上位の `controller.py` が処理し、描画可能な残り領域が `box: BoundingBox` として渡される。
    - 図形やテキストを配置する際は、**必ず `box.left`, `box.top`, `box.width`, `box.height` を起点とした相対座標**で計算せよ。
+   - **幾何封じ込め（1 EMU 許容誤差）の絶対遵守**: レンダラーが生成するすべての図形（Shape）は、渡された `box`（表紙など `renders_header=False` の場合はスライド外周）の四辺から **1 EMU もはみ出してはならない**（`shape.left >= box.left - 1`, `shape.right <= box.right + 1` 等）。テストスイートの不変条件検査 `test_plugin_geometry_containment_invariant` で厳格に検証される。
 5. **McCabe 循環的複雑度 10以下（Ruff `C901`）とプライベート保護（`SLF001`）:**
    - 1つの関数の循環的複雑度は最大 **10**（`max-complexity = 10`）に制限されている。条件分岐やループが深くなる場合は、単一責任のヘルパー関数に分割せよ。
    - 外部モジュールのプライベートメンバ（`_` 始まり）にアクセスしてはならない。
@@ -44,6 +45,9 @@
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（ヘルパー関数含む）に完全な型ヒントを付与せよ。
 7. **文字数制限型の独自定義禁止:**
    - 文字列フィールドには必ず `models.py` の `ShortText` または `SafeText`（ともに `max_length=1000`）を使用せよ。テンプレート内で `StringConstraints(max_length=20)` のような独自の短い文字数制限型を定義すると、長文素通しテストや `devtools.py` のマーカー注入（`__FIELD:...__`）がクラッシュするため厳禁とする。
+8. **異常系サンプルの単一責任規約（Single Violation Rule）:**
+   - 各プラグインの `SPEC.invalid_sample_payloads` に定義するサンプルは、**「正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）」**を義務付ける。
+   - 複合的なエラー（複数キーの同時欠落や、別制約との同時違反）を含むサンプルは禁止する。これにより「意図しないエラーで偶発的に通過する」偽陽性を排除し、テスト `test_plugin_schema_validation_defenses` で各境界防御が独立して機能していることを保証する。
 
 ---
 
@@ -246,6 +250,7 @@ ShapeBuilder.add_styled_chart(
 3. **`TemplateSpec` による高密度・分割モード宣言:**
    - `sample_payload`: 単体標準時の代表サンプルデータ。
    - `split_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
+   - `invalid_sample_payloads`: スキーマバリデーション拒絶を検証するための異常系サンプルリスト。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）**。
    - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (8項目)"`）。
    - `has_secondary_layout`: 高密度・分割モードの有無を表すプロパティ（`supports_split or split_sample_payload is not None`）。
 
@@ -424,7 +429,7 @@ _SAMPLE_CORE40: dict[str, Any] = {
 }
 
 _INVALID_SAMPLES_CORE40: list[dict[str, Any]] = [
-    {"x_axis_label": "X"},  # Missing required quadrant fields
+    {k: v for k, v in _SAMPLE_CORE40.items() if k != "top_left"},  # Missing required 'top_left' field (len(errors()) == 1)
 ]
 
 SPEC = TemplateSpec(
@@ -526,7 +531,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
 # 1. Mypy 厳格型チェック (strict mode)
 mypy src tests
 
-# 2. Ruff リンター (TID251, C901, SLF001 等)
+# 2. Ruff リンター (TID251, C901, SLF001, PLR2004 等)
 ruff check src tests
 
 # 3. Pytest テストスイート実行
