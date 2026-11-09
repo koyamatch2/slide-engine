@@ -12,7 +12,7 @@ import os
 import types
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Union, get_args, get_origin
+from typing import Annotated, Any, Final, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 MAX_SLIDES_PER_DECK = 100
 MAX_SHORT_TEXT_LEN = 1000
 MAX_SAFE_TEXT_LEN = 1000
+LONG_TEXT_PASSTHROUGH_LEN: Final[int] = 300
 
 # String type constraints
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SHORT_TEXT_LEN)]
@@ -38,7 +39,12 @@ ThemeName = Annotated[
 class BasePayload(BaseModel):
     """Base model enforcing strict configuration for all template payloads."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, validate_assignment=True)
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        validate_assignment=True,
+        allow_inf_nan=False,
+    )
 
 
 # ----------------------------------------------------------------------
