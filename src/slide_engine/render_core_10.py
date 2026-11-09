@@ -69,6 +69,14 @@ _INVALID_SAMPLES_CORE10: list[dict[str, Any]] = [
     {"headers": ["A"], "rows": []},  # Violates min_length=1 for rows
     {"headers": ["A", "B"], "rows": [["1"]]},  # Row column count mismatch
     {"headers": ["A"], "rows": [["1"]], "highlight_row_index": 5},  # Highlight index out of bounds
+    {
+        "headers": [f"指標 {c}" for c in range(1, 10)],
+        "rows": [[f"値 {c}" for c in range(1, 10)]],
+    },  # Violates max_length=8 for headers
+    {
+        "headers": ["指標 1"],
+        "rows": [[f"値 {r}"] for r in range(1, 17)],
+    },  # Violates max_length=15 for rows
 ]
 
 SPEC = TemplateSpec(

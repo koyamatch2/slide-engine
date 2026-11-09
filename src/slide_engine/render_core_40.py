@@ -86,7 +86,7 @@ _SAMPLE_CORE40: dict[str, Any] = {
 }
 
 _INVALID_SAMPLES_CORE40: list[dict[str, Any]] = [
-    {"x_axis_label": "X"},  # Missing required quadrant fields
+    {k: v for k, v in _SAMPLE_CORE40.items() if k != "top_left"},  # Missing required 'top_left' field
 ]
 
 SPEC = TemplateSpec(

@@ -14,7 +14,13 @@ from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
-from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
+from slide_engine.models import (
+    MAX_SHORT_TEXT_LEN,
+    BasePayload,
+    SafeText,
+    ShortText,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -38,6 +44,7 @@ _SAMPLE_CORE50: dict[str, Any] = {
 
 _INVALID_SAMPLES_CORE50: list[dict[str, Any]] = [
     {},  # Missing required 'placeholder_label' field
+    {"placeholder_label": "あ" * (MAX_SHORT_TEXT_LEN + 1)},  # Exceeds max length
 ]
 
 SPEC = TemplateSpec(

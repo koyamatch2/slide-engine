@@ -16,7 +16,13 @@ from slide_engine.core_base import (
     ShapeBuilder,
     SlideMaster,
 )
-from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
+from slide_engine.models import (
+    MAX_SHORT_TEXT_LEN,
+    BasePayload,
+    SafeText,
+    ShortText,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -44,6 +50,7 @@ _SAMPLE_CORE01: dict[str, Any] = {
 
 _INVALID_SAMPLES_CORE01: list[dict[str, Any]] = [
     {},  # Missing required 'title' field
+    {"title": "あ" * (MAX_SHORT_TEXT_LEN + 1)},  # Title exceeds max length
 ]
 
 SPEC = TemplateSpec(

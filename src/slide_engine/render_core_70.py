@@ -86,7 +86,14 @@ _INVALID_SAMPLES_CORE70: list[dict[str, Any]] = [
     {
         "left_column": {"header": "H", "points": []},  # Violates min_length=1
         "right_column": {"header": "H", "points": ["P"]},
-    }
+    },
+    {
+        "left_column": {
+            "header": "H",
+            "points": [f"P{i}" for i in range(1, 8)],
+        },  # Violates max_length=6
+        "right_column": {"header": "H", "points": ["P"]},
+    },
 ]
 
 SPEC = TemplateSpec(

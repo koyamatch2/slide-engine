@@ -95,6 +95,19 @@ _INVALID_SAMPLES_CORE30: list[dict[str, Any]] = [
             {"name": "Series 2", "values": [40.0, 50.0, 60.0]},
         ],
     },
+    {
+        "chart_type": "column",
+        "categories": [],
+        "series": [{"name": "系列 1", "values": [10.0]}],
+    },  # Violates min_length=1 for categories
+    {
+        "chart_type": "column",
+        "categories": ["Q1"],
+        "series": [
+            {"name": f"系列 {s}", "values": [10.0]}
+            for s in range(1, 8)
+        ],
+    },  # Violates max_length=6 for series
 ]
 
 SPEC = TemplateSpec(

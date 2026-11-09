@@ -72,6 +72,18 @@ _INVALID_SAMPLES_CORE20: list[dict[str, Any]] = [
             for i in range(1, 8)  # Violates max_length=6
         ]
     },
+    {
+        "steps": [
+            {"step_number": 0, "title": "工程 1", "description": "説明 1"},
+            {"step_number": 2, "title": "工程 2", "description": "説明 2"},
+        ]
+    },  # Violates ge=1 for step_number
+    {
+        "steps": [
+            {"step_number": 1, "title": "工程 1", "description": "説明 1"},
+            {"step_number": 11, "title": "工程 2", "description": "説明 2"},
+        ]
+    },  # Violates le=10 for step_number
 ]
 
 SPEC = TemplateSpec(
