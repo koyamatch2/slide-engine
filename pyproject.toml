@@ -41,6 +41,7 @@ select = [
     "C90",    # mccabe complexity
     "TID251", # banned-api
     "SLF001", # private member access
+    "PLR2004", # magic-value-comparison
 ]
 ignore = [
     "E501",   # line-too-long (handled by formatter)
@@ -54,6 +55,7 @@ max-complexity = 10
 "pptx.util.Pt" = { msg = "Use FontEngine.pt from slide_engine.core_base instead." }
 
 [tool.ruff.lint.per-file-ignores]
+"src/*" = ["PLR2004"]
 "src/slide_engine/core_base.py" = ["TID251", "SLF001"]
 "tests/*" = ["SLF001", "TID251"]
 

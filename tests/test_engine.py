@@ -82,6 +82,12 @@ from slide_engine.models import (
 EMU_ROUNDING_TOLERANCE: Final[int] = 1  # 1 EMU integer rounding tolerance
 LINE_SPACING_EMU_TOLERANCE: Final[int] = 10  # 10 EMU OpenXML line spacing conversion tolerance
 
+# Structural test invariants
+MIN_SPLIT_TEMPLATES: Final[int] = 2  # Minimum split-capable templates required for pairwise split
+ODD_SUBSET_SIZE: Final[int] = 3  # Odd subset size for subset resilience tests
+CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
+CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
+
 
 def _build_allowed_font_sizes() -> frozenset[Length]:
     """Dynamically derive the set of strictly allowed font sizes from SlideMaster tokens."""
@@ -285,8 +291,7 @@ def mutate_payload_numbers(
         }
     if isinstance(data, list):
         return [
-            mutate_payload_numbers(item, model_cls, target_val, path, _counter)
-            for item in data
+            mutate_payload_numbers(item, model_cls, target_val, path, _counter) for item in data
         ]
     return data
 
@@ -421,8 +426,9 @@ def _verify_paragraph_specs_and_formatting(slide: Any) -> None:
         alignment=PP_ALIGN.CENTER,
         space_after_pt=6.0,
     )
+    expected_paragraphs = 1
     p1 = ShapeBuilder.add_paragraph_from_spec(tf, spec, is_first=True)
-    assert len(tf.paragraphs) == 1
+    assert len(tf.paragraphs) == expected_paragraphs
     assert p1.text == "Test Title"
     assert p1.font.bold is True
     assert p1.font.size == FontEngine.pt(18.0)
@@ -433,7 +439,8 @@ def _verify_paragraph_specs_and_formatting(slide: Any) -> None:
 
     spec2 = ParagraphSpec(text="Second Line", font_pt=10.0, color_key="text_dark")
     p2 = ShapeBuilder.add_paragraph_from_spec(tf, spec2, is_first=False)
-    assert len(tf.paragraphs) == 2
+    expected_paragraphs += 1
+    assert len(tf.paragraphs) == expected_paragraphs
     assert p2.text == "Second Line"
 
     p3 = ShapeBuilder.add_styled_paragraph(
@@ -444,13 +451,15 @@ def _verify_paragraph_specs_and_formatting(slide: Any) -> None:
         bold=False,
         is_first=False,
     )
-    assert len(tf.paragraphs) == 3
+    expected_paragraphs += 1
+    assert len(tf.paragraphs) == expected_paragraphs
     assert p3.text == "Third Line"
     assert p3.font.color.rgb == SlideMaster.COLORS["secondary"]
 
     spec_none = ParagraphSpec(text=None)
     p4 = ShapeBuilder.add_paragraph_from_spec(tf, spec_none, is_first=False)
-    assert len(tf.paragraphs) == 4
+    expected_paragraphs += 1
+    assert len(tf.paragraphs) == expected_paragraphs
     assert p4.text == ""
 
 
@@ -464,6 +473,9 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
     headers = ["項目", "値"]
     rows = [["A", "100"], ["B", "200"]]
     box = SlideMaster.CONTENT_BOX
+    expected_cols = len(headers)
+    expected_rows = 1 + len(rows)
+    expected_cells = expected_cols * expected_rows
 
     with observe_layout(_mock_notify):
         shape = ShapeBuilder.add_styled_table(
@@ -476,17 +488,17 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
 
     assert shape is not None
     table = shape.table
-    assert len(table.columns) == 2
-    assert len(table.rows) == 3
-    assert len(captured) == 6
+    assert len(table.columns) == expected_cols
+    assert len(table.rows) == expected_rows
+    assert len(captured) == expected_cells
 
-    header_boxes = [b for b, s in captured[:2]]
-    header_specs = [s[0] for b, s in captured[:2]]
+    header_boxes = [b for b, s in captured[:expected_cols]]
+    header_specs = [s[0] for b, s in captured[:expected_cols]]
     assert all(s.is_heading is True for s in header_specs)
     assert all(s.max_lines == 1 for s in header_specs)
     assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_HEADER for s in header_specs)
 
-    data_specs = [s[0] for b, s in captured[2:]]
+    data_specs = [s[0] for b, s in captured[expected_cols:]]
     assert all(s.is_heading is False for s in data_specs)
     assert all(s.max_lines is None for s in data_specs)
     assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_CELL for s in data_specs)
@@ -496,8 +508,8 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
 
     pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
     pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-    col_w = Length(int(box.width / 2))
-    row_h = Length(int(box.height / 3))
+    col_w = Length(int(box.width / expected_cols))
+    row_h = Length(int(box.height / expected_rows))
     assert header_boxes[0].width == Length(int(col_w - pad_x * 2))
     assert header_boxes[0].height == Length(int(row_h - pad_y * 2))
 
@@ -551,6 +563,8 @@ def _verify_chart_rendering_delegation(slide: Any) -> None:
         ("売上高", [100.0, 120.0, 140.0, 160.0]),
         ("営業利益", [20.0, 25.0, 30.0, 35.0]),
     ]
+    expected_categories_count = len(categories)
+    expected_total_labels = expected_categories_count + len(series_items)
     chart_data = ShapeBuilder.build_chart_data(categories, series_items)
     box = SlideMaster.CONTENT_BOX
 
@@ -564,18 +578,20 @@ def _verify_chart_rendering_delegation(slide: Any) -> None:
             series_colors=[SlideMaster.COLORS["primary"], SlideMaster.COLORS["secondary"]],
         )
 
-    assert len(captured) == 6
-    cat_boxes = [b for b, s in captured[:4]]
-    cat_specs = [s[0] for b, s in captured[:4]]
+    assert len(captured) == expected_total_labels
+    cat_boxes = [b for b, s in captured[:expected_categories_count]]
+    cat_specs = [s[0] for b, s in captured[:expected_categories_count]]
     assert [s.text for s in cat_specs] == categories
     assert all(s.is_heading is True for s in cat_specs)
     assert all(s.max_lines == 1 for s in cat_specs)
     assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in cat_specs)
-    expected_cat_w = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / 4))
+    expected_cat_w = Length(
+        int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / expected_categories_count)
+    )
     assert all(b.width == expected_cat_w for b in cat_boxes)
 
-    series_boxes = [b for b, s in captured[4:]]
-    series_specs = [s[0] for b, s in captured[4:]]
+    series_boxes = [b for b, s in captured[expected_categories_count:]]
+    series_specs = [s[0] for b, s in captured[expected_categories_count:]]
     assert [s.text for s in series_specs] == ["売上高", "営業利益"]
     assert all(s.is_heading is True for s in series_specs)
     assert all(s.max_lines == 1 for s in series_specs)
@@ -592,21 +608,22 @@ def _verify_textbox_and_canvas_cleanup(slide: Any) -> None:
     def _mock_notify(b: BoundingBox, s: Sequence[ParagraphSpec]) -> None:
         captured.append((b, list(s)))
 
+    custom_max_lines = 3
     with observe_layout(_mock_notify):
         ShapeBuilder.add_styled_textbox(
             slide,
             box,
             "Custom Textbox",
-            max_lines=3,
+            max_lines=custom_max_lines,
             is_heading=True,
         )
 
     assert len(captured) == 1
     spec = captured[0][1][0]
     assert spec.text == "Custom Textbox"
-    assert spec.max_lines == 3
+    assert spec.max_lines == custom_max_lines
     assert spec.is_heading is True
-    assert spec.effective_max_lines == 3
+    assert spec.effective_max_lines == custom_max_lines
     assert spec.effective_is_heading is True
 
     assert len(slide.shapes) > 0
@@ -710,15 +727,17 @@ class TestCoreEngineInvariants:
         assert grid_box.adaptive_grid(0, Inches(3.0), Inches(0.2)) == []
         assert grid_box.adaptive_grid(-2, Inches(3.0), Inches(0.2)) == []
 
-        grid_4 = grid_box.adaptive_grid(4, Inches(3.0), Inches(0.2), balance_rows=True)
-        assert len(grid_4) == 4
+        n_grid_4 = 4
+        grid_4 = grid_box.adaptive_grid(n_grid_4, Inches(3.0), Inches(0.2), balance_rows=True)
+        assert len(grid_4) == n_grid_4
         assert grid_4[0].top == grid_4[1].top
         assert grid_4[2].top > grid_4[0].top
         assert grid_4[2].top == grid_4[3].top
 
         narrow_box = BoundingBox(Inches(1.0), Inches(1.0), Inches(2.0), Inches(6.0))
-        grid_narrow = narrow_box.adaptive_grid(3, Inches(3.0), Inches(0.2))
-        assert len(grid_narrow) == 3
+        n_grid_narrow = 3
+        grid_narrow = narrow_box.adaptive_grid(n_grid_narrow, Inches(3.0), Inches(0.2))
+        assert len(grid_narrow) == n_grid_narrow
         assert grid_narrow[0].left == grid_narrow[1].left == grid_narrow[2].left
         assert grid_narrow[0].top < grid_narrow[1].top < grid_narrow[2].top
 
@@ -728,20 +747,25 @@ class TestCoreEngineInvariants:
         with pytest.raises(ValueError, match="Table headers cannot be empty."):
             plan_table(box, headers=[], rows=[])
 
+        std_headers = ["H1", "H2"]
+        std_rows = [["A1", "A2"], ["B1", "B2"]]
+        std_hl_idx = 1
         std_plan = plan_table(
             box,
-            headers=["H1", "H2"],
-            rows=[["A1", "A2"], ["B1", "B2"]],
-            highlight_row_index=1,
+            headers=std_headers,
+            rows=std_rows,
+            highlight_row_index=std_hl_idx,
         )
         assert isinstance(std_plan, TablePlan)
         assert all(isinstance(c, TableCellPlan) for c in std_plan.cells)
-        assert len(std_plan.cells) == 6
-        assert std_plan.col_width == Length(int(box.width / 2))
-        assert std_plan.row_height == Length(int(box.height / 3))
+        n_std_cols = len(std_headers)
+        n_std_rows = 1 + len(std_rows)
+        assert len(std_plan.cells) == n_std_cols * n_std_rows
+        assert std_plan.col_width == Length(int(box.width / n_std_cols))
+        assert std_plan.row_height == Length(int(box.height / n_std_rows))
 
         h_cells = [c for c in std_plan.cells if c.row == 0]
-        assert len(h_cells) == 2
+        assert len(h_cells) == n_std_cols
         assert all(c.bg_color == SlideMaster.COLORS["primary"] for c in h_cells)
         assert all(c.spec.color_key == "text_light" for c in h_cells)
         assert all(c.spec.bold is True for c in h_cells)
@@ -758,12 +782,15 @@ class TestCoreEngineInvariants:
         assert all(c.bg_color == SlideMaster.COLORS["bg_white"] for c in row1_cells)
         assert all(c.spec.bold is False and c.spec.color_key == "text_dark" for c in row1_cells)
 
-        row2_cells = [c for c in std_plan.cells if c.row == 2]
+        hl_row_idx = 1 + std_hl_idx
+        row2_cells = [c for c in std_plan.cells if c.row == hl_row_idx]
         assert all(c.bg_color == SlideMaster.COLORS["fallback_bg"] for c in row2_cells)
         assert all(c.spec.bold is True and c.spec.color_key == "primary" for c in row2_cells)
 
-        plan_no_hl = plan_table(box, headers=["H1"], rows=[["R0"], ["R1"]])
-        row2_no_hl = [c for c in plan_no_hl.cells if c.row == 2]
+        no_hl_rows = [["R0"], ["R1"]]
+        plan_no_hl = plan_table(box, headers=["H1"], rows=no_hl_rows)
+        last_row_idx = len(no_hl_rows)
+        row2_no_hl = [c for c in plan_no_hl.cells if c.row == last_row_idx]
         assert all(c.bg_color == SlideMaster.COLORS["bg_light"] for c in row2_no_hl)
 
         plan_short = plan_table(box, headers=["H1", "H2", "H3"], rows=[["X"]])
@@ -814,32 +841,38 @@ class TestCoreEngineInvariants:
     def test_pure_chart_label_planner(self) -> None:
         """plan_chart_labels must derive virtual bounding boxes based on width ratio constants."""
         box = SlideMaster.CONTENT_BOX
+        categories = ["Q1", "Q2", "Q3", "Q4"]
+        series_items = [("売上高", [10.0, 20.0, 30.0, 40.0]), ("営業利益", [1.0, 2.0, 3.0, 4.0])]
         chart_data = ShapeBuilder.build_chart_data(
-            categories=["Q1", "Q2", "Q3", "Q4"],
-            series_items=[("売上高", [10.0, 20.0, 30.0, 40.0]), ("営業利益", [1.0, 2.0, 3.0, 4.0])],
+            categories=categories,
+            series_items=series_items,
         )
 
         labels = plan_chart_labels(box, chart_data)
-        assert len(labels) == 6
+        n_categories = len(categories)
+        expected_total_labels = n_categories + len(series_items)
+        assert len(labels) == expected_total_labels
 
-        cat_labels = labels[:4]
+        cat_labels = labels[:n_categories]
         assert [s.text for b, s in cat_labels] == ["Q1", "Q2", "Q3", "Q4"]
         assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for b, s in cat_labels)
         assert all(
             s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in cat_labels
         )
-        expected_cat_w = Length(int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / 4))
+        expected_cat_w = Length(
+            int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / n_categories)
+        )
         assert all(b.width == expected_cat_w for b, _ in cat_labels)
         assert all(b.left == box.left and b.top == box.top for b, _ in cat_labels)
 
-        series_labels = labels[4:]
+        series_labels = labels[n_categories:]
         assert [s.text for b, s in series_labels] == ["売上高", "営業利益"]
         assert all(s.font_pt == SlideMaster.FONT_PT_CAPTION for b, s in series_labels)
         assert all(
             s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in series_labels
         )
         expected_series_w = Length(
-            int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / 2)
+            int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / len(series_items))
         )
         assert all(b.width == expected_series_w for b, _ in series_labels)
 
@@ -863,30 +896,36 @@ class TestCoreEngineInvariants:
         outer_observer: LayoutObserver = _outer_func
         inner_observer: LayoutObserver = _inner_func
 
+        outer_count = 0
+        inner_count = 0
         with observe_layout(outer_observer):
             ShapeBuilder.notify_paragraph_stack(box, [spec])
-            assert len(outer_captured) == 1
+            outer_count += 1
+            assert len(outer_captured) == outer_count
             assert outer_captured[0][1][0].text == "Test"
 
             with observe_layout(inner_observer):
                 ShapeBuilder.notify_paragraph_stack(box, [spec])
-                assert len(outer_captured) == 2
-                assert len(inner_captured) == 1
+                outer_count += 1
+                inner_count += 1
+                assert len(outer_captured) == outer_count
+                assert len(inner_captured) == inner_count
 
             ShapeBuilder.notify_paragraph_stack(box, [spec])
-            assert len(outer_captured) == 3
-            assert len(inner_captured) == 1
+            outer_count += 1
+            assert len(outer_captured) == outer_count
+            assert len(inner_captured) == inner_count
 
         ShapeBuilder.notify_paragraph_stack(box, [spec])
-        assert len(outer_captured) == 3
+        assert len(outer_captured) == outer_count
 
         with pytest.raises(RuntimeError):
             with observe_layout(outer_observer):
-                assert len(outer_captured) == 3
+                assert len(outer_captured) == outer_count
                 raise RuntimeError("Boom")
 
         ShapeBuilder.notify_paragraph_stack(box, [spec])
-        assert len(outer_captured) == 3
+        assert len(outer_captured) == outer_count
 
     def test_field_metadata_and_template_spec_properties(self) -> None:
         """Verify secondary layout properties of TemplateSpec and recursive field metadata extraction."""
@@ -918,6 +957,8 @@ class TestCoreEngineInvariants:
         assert spec_dense.has_secondary_layout is True
         assert spec_dense.secondary_mode_label == "高密度 (8項目)"
 
+        expected_ratio_quota = 0.30
+
         class SubItem(BasePayload):
             name: str = Field(description="アイテム名")
             badge: str = Field(
@@ -928,7 +969,7 @@ class TestCoreEngineInvariants:
             unit: str = Field(
                 default="円",
                 description="単位表記",
-                json_schema_extra=dict[str, Any](ratio_quota=0.30, quota=[6, 4]),
+                json_schema_extra=dict[str, Any](ratio_quota=expected_ratio_quota, quota=[6, 4]),
             )
 
         class RootPayload(BasePayload):
@@ -946,7 +987,7 @@ class TestCoreEngineInvariants:
         assert metas["items.name"].description == "アイテム名"
         assert metas["items.badge"].quota == (6, 4)
         assert metas["items.unit"].quota == (6, 4)
-        assert metas["items.unit"].ratio_quota == 0.30
+        assert metas["items.unit"].ratio_quota == expected_ratio_quota
 
         assert "custom_group.name" in metas
         assert "custom_group.badge" in metas
@@ -988,9 +1029,12 @@ class TestCoreEngineInvariants:
         assert spec_override_h.effective_is_heading is False
         assert spec_override_h.effective_max_lines is None
 
-        spec_custom_lines = ParagraphSpec(text="Multi-line heading", bold=True, max_lines=2)
+        custom_heading_lines = 2
+        spec_custom_lines = ParagraphSpec(
+            text="Multi-line heading", bold=True, max_lines=custom_heading_lines
+        )
         assert spec_custom_lines.effective_is_heading is True
-        assert spec_custom_lines.effective_max_lines == 2
+        assert spec_custom_lines.effective_max_lines == custom_heading_lines
 
         spec_single_body = ParagraphSpec(text="Trend", bold=False, max_lines=1)
         assert spec_single_body.effective_is_heading is False
@@ -1044,7 +1088,7 @@ class TestCoreEngineInvariants:
 
         ge_ratio, le_ratio = _extract_numeric_bounds(SlideDefinition, "split_ratio")
         split_supported = [tid for tid, s in TEMPLATE_REGISTRY.items() if s.supports_split]
-        assert len(split_supported) >= 2
+        assert len(split_supported) >= MIN_SPLIT_TEMPLATES
         p_left = TEMPLATE_REGISTRY[split_supported[0]].effective_split_payload
         p_right = TEMPLATE_REGISTRY[split_supported[1]].effective_split_payload
 
@@ -1151,7 +1195,7 @@ class TestCoreEngineInvariants:
         monkeypatch.setattr(sys, "argv", ["slide-engine", "-i", str(bad_json), "-o", str(out_file)])
         with pytest.raises(SystemExit) as exc_err:
             main()
-        assert exc_err.value.code == 1
+        assert exc_err.value.code == CLI_EXIT_VALIDATION_ERROR
 
         invalid_out = tmp_path / "nonexistent_dir" / "nested" / "out.pptx"
         monkeypatch.setattr(
@@ -1159,7 +1203,7 @@ class TestCoreEngineInvariants:
         )
         with pytest.raises(SystemExit) as exc_io:
             main()
-        assert exc_io.value.code == 3
+        assert exc_io.value.code == CLI_EXIT_IO_ERROR
 
     def test_waterfall_scale_edge_cases(self) -> None:
         """Waterfall scaling edge cases: zero-range steps and all-negative steps."""
@@ -1638,8 +1682,10 @@ class TestDevtoolsZeroDriftInvariants:
     def test_devtools_subset_resilience(self) -> None:
         """collect_all_rules, build_visual_audit_deck, and generate_presentation must cleanly execute on registry subsets."""
         split_keys = [k for k, v in sorted(TEMPLATE_REGISTRY.items()) if v.supports_split]
-        assert len(split_keys) >= 3, "Expected at least 3 split-capable templates in registry"
-        subset_split = {k: TEMPLATE_REGISTRY[k] for k in split_keys[:3]}
+        assert len(split_keys) >= ODD_SUBSET_SIZE, (
+            "Expected at least 3 split-capable templates in registry"
+        )
+        subset_split = {k: TEMPLATE_REGISTRY[k] for k in split_keys[:ODD_SUBSET_SIZE]}
 
         limits_split = collect_all_rules(subset_split)
         assert {lim.template_id for lim in limits_split} == set(subset_split.keys())
