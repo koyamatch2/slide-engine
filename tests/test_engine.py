@@ -464,7 +464,7 @@ def _verify_paragraph_specs_and_formatting(slide: Any) -> None:
 
 
 def _verify_table_rendering_delegation(slide: Any) -> None:
-    """Verify ShapeBuilder.add_styled_table layout observation notifications and compact fonts."""
+    """Verify ShapeBuilder.add_styled_table strictly delegates to plan_table and reflects all cell plans."""
     captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
 
     def _mock_notify(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
@@ -473,9 +473,15 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
     headers = ["項目", "値"]
     rows = [["A", "100"], ["B", "200"]]
     box = SlideMaster.CONTENT_BOX
-    expected_cols = len(headers)
-    expected_rows = 1 + len(rows)
-    expected_cells = expected_cols * expected_rows
+    highlight_idx = 1
+    expected_plan = plan_table(
+        box,
+        headers=headers,
+        rows=rows,
+        highlight_row_index=highlight_idx,
+    )
+    num_cols = len(headers)
+    num_rows = 1 + len(rows)
 
     with observe_layout(_mock_notify):
         shape = ShapeBuilder.add_styled_table(
@@ -483,76 +489,35 @@ def _verify_table_rendering_delegation(slide: Any) -> None:
             box,
             headers=headers,
             rows=rows,
-            highlight_row_index=1,
+            highlight_row_index=highlight_idx,
         )
 
     assert shape is not None
     table = shape.table
-    assert len(table.columns) == expected_cols
-    assert len(table.rows) == expected_rows
-    assert len(captured) == expected_cells
+    assert len(table.columns) == num_cols
+    assert len(table.rows) == num_rows
+    assert all(table.columns[col_idx].width == expected_plan.col_width for col_idx in range(num_cols))
+    assert all(table.rows[r_idx].height == expected_plan.row_height for r_idx in range(num_rows))
 
-    header_boxes = [b for b, s in captured[:expected_cols]]
-    header_specs = [s[0] for b, s in captured[:expected_cols]]
-    assert all(s.is_heading is True for s in header_specs)
-    assert all(s.max_lines == 1 for s in header_specs)
-    assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_HEADER for s in header_specs)
+    # 1. LayoutObserver notifications must match plan cells exactly
+    assert captured == [(c.box, [c.spec]) for c in expected_plan.cells]
 
-    data_specs = [s[0] for b, s in captured[expected_cols:]]
-    assert all(s.is_heading is False for s in data_specs)
-    assert all(s.max_lines is None for s in data_specs)
-    assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_CELL for s in data_specs)
-    assert data_specs[0].bold is False
-    assert data_specs[2].bold is True
-    assert data_specs[2].color_key == "primary"
-
-    pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
-    pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-    col_w = Length(int(box.width / expected_cols))
-    row_h = Length(int(box.height / expected_rows))
-    assert header_boxes[0].width == Length(int(col_w - pad_x * 2))
-    assert header_boxes[0].height == Length(int(row_h - pad_y * 2))
-
-    cap_c1: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
-    with observe_layout(lambda b, s: cap_c1.append((b, list(s)))):
-        ShapeBuilder.add_styled_table(
-            slide, SlideMaster.CONTENT_BOX_LEFT_HALF, headers=["H1", "H2"], rows=[["1", "2"]]
-        )
-    assert all(
-        s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c1[2:]]
-    )
-
-    cap_c2: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
-    with observe_layout(lambda b, s: cap_c2.append((b, list(s)))):
-        ShapeBuilder.add_styled_table(
-            slide,
-            box,
-            headers=["H1", "H2"],
-            rows=[["1", "2"] for _ in range(SlideMaster.TABLE_COMPACT_ROW_THRESHOLD + 1)],
-        )
-    assert all(
-        s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c2[2:]]
-    )
-
-    cap_c3: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
-    with observe_layout(lambda b, s: cap_c3.append((b, list(s)))):
-        ShapeBuilder.add_styled_table(
-            slide,
-            box,
-            headers=[f"H{i}" for i in range(SlideMaster.TABLE_COMPACT_COL_THRESHOLD + 1)],
-            rows=[["1"] * (SlideMaster.TABLE_COMPACT_COL_THRESHOLD + 1)],
-        )
-    offset = SlideMaster.TABLE_COMPACT_COL_THRESHOLD + 1
-    assert all(
-        s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in [s[0] for b, s in cap_c3[offset:]]
-    )
+    # 2. Rendered OpenXML cells must match plan cells exactly
+    for c_plan in expected_plan.cells:
+        cell = table.cell(c_plan.row, c_plan.col)
+        assert cell.fill.fore_color.rgb == c_plan.bg_color
+        p = cell.text_frame.paragraphs[0]
+        assert p.text == (c_plan.spec.text or "")
+        assert p.font.size == FontEngine.pt(c_plan.spec.font_pt)
+        assert p.font.bold == c_plan.spec.bold
+        assert p.font.color.rgb == SlideMaster.COLORS[c_plan.spec.color_key]
 
     with pytest.raises(ValueError, match="Table headers cannot be empty."):
         ShapeBuilder.add_styled_table(slide, box, headers=[], rows=[])
 
 
 def _verify_chart_rendering_delegation(slide: Any) -> None:
-    """Verify ShapeBuilder.add_styled_chart category and series label notification contracts."""
+    """Verify ShapeBuilder.add_styled_chart strictly delegates label notifications to plan_chart_labels."""
     captured: list[tuple[BoundingBox, list[ParagraphSpec]]] = []
 
     def _mock_notify(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
@@ -563,10 +528,10 @@ def _verify_chart_rendering_delegation(slide: Any) -> None:
         ("売上高", [100.0, 120.0, 140.0, 160.0]),
         ("営業利益", [20.0, 25.0, 30.0, 35.0]),
     ]
-    expected_categories_count = len(categories)
-    expected_total_labels = expected_categories_count + len(series_items)
     chart_data = ShapeBuilder.build_chart_data(categories, series_items)
     box = SlideMaster.CONTENT_BOX
+    expected_labels = plan_chart_labels(box, chart_data)
+    initial_shape_count = len(slide.shapes)
 
     with observe_layout(_mock_notify):
         ShapeBuilder.add_styled_chart(
@@ -578,26 +543,12 @@ def _verify_chart_rendering_delegation(slide: Any) -> None:
             series_colors=[SlideMaster.COLORS["primary"], SlideMaster.COLORS["secondary"]],
         )
 
-    assert len(captured) == expected_total_labels
-    cat_boxes = [b for b, s in captured[:expected_categories_count]]
-    cat_specs = [s[0] for b, s in captured[:expected_categories_count]]
-    assert [s.text for s in cat_specs] == categories
-    assert all(s.is_heading is True for s in cat_specs)
-    assert all(s.max_lines == 1 for s in cat_specs)
-    assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for s in cat_specs)
-    expected_cat_w = Length(
-        int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / expected_categories_count)
-    )
-    assert all(b.width == expected_cat_w for b in cat_boxes)
+    assert len(slide.shapes) == initial_shape_count + 1
+    added_shape = slide.shapes[-1]
+    assert added_shape.has_chart is True
 
-    series_boxes = [b for b, s in captured[expected_categories_count:]]
-    series_specs = [s[0] for b, s in captured[expected_categories_count:]]
-    assert [s.text for s in series_specs] == ["売上高", "営業利益"]
-    assert all(s.is_heading is True for s in series_specs)
-    assert all(s.max_lines == 1 for s in series_specs)
-    assert all(s.font_pt == SlideMaster.FONT_PT_CAPTION for s in series_specs)
-    expected_series_w = Length(int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / 2))
-    assert all(b.width == expected_series_w for b in series_boxes)
+    assert [(b, s[0]) for b, s in captured] == list(expected_labels)
+    assert all(len(s) == 1 for _, s in captured)
 
 
 def _verify_textbox_and_canvas_cleanup(slide: Any) -> None:
@@ -763,6 +714,13 @@ class TestCoreEngineInvariants:
         assert len(std_plan.cells) == n_std_cols * n_std_rows
         assert std_plan.col_width == Length(int(box.width / n_std_cols))
         assert std_plan.row_height == Length(int(box.height / n_std_rows))
+
+        pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
+        pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
+        expected_cell_w = Length(int(std_plan.col_width - pad_x * 2))
+        expected_cell_h = Length(int(std_plan.row_height - pad_y * 2))
+        assert all(c.box.width == expected_cell_w for c in std_plan.cells)
+        assert all(c.box.height == expected_cell_h for c in std_plan.cells)
 
         h_cells = [c for c in std_plan.cells if c.row == 0]
         assert len(h_cells) == n_std_cols
