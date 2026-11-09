@@ -1205,54 +1205,6 @@ class TestCoreEngineInvariants:
             main()
         assert exc_io.value.code == CLI_EXIT_IO_ERROR
 
-    def test_waterfall_scale_edge_cases(self) -> None:
-        """Waterfall scaling edge cases: zero-range steps and all-negative steps."""
-        waterfall_tid = next(
-            (
-                tid
-                for tid, s in TEMPLATE_REGISTRY.items()
-                if "ウォーターフォール" in s.description or "waterfall" in s.description.lower()
-            ),
-            None,
-        )
-        if waterfall_tid is None:
-            pytest.skip("No waterfall template registered")
-
-        spec = TEMPLATE_REGISTRY[waterfall_tid]
-        dispatch = build_dynamic_dispatch_table()
-        render_fn = dispatch[waterfall_tid]
-
-        prs = Presentation()
-        prs.slide_width = SlideMaster.SLIDE_WIDTH
-        prs.slide_height = SlideMaster.SLIDE_HEIGHT
-
-        slide1 = prs.slides.add_slide(prs.slide_layouts[6])
-        payload_zero = spec.payload_type.model_validate(
-            {
-                "steps": [
-                    {"label": "S1", "value": 0.0, "is_total": True},
-                    {"label": "S2", "value": 0.0, "is_total": False},
-                    {"label": "S3", "value": 0.0, "is_total": True},
-                ]
-            }
-        )
-        render_fn(slide1, payload_zero, SlideMaster.CONTENT_BOX)
-        assert len(slide1.shapes) > 0
-
-        slide2 = prs.slides.add_slide(prs.slide_layouts[6])
-        payload_neg = spec.payload_type.model_validate(
-            {
-                "steps": [
-                    {"label": "初期予算", "value": -100.0, "is_total": True},
-                    {"label": "追加コストA", "value": -50.0, "is_total": False},
-                    {"label": "微小変動", "value": -0.01, "is_total": False},
-                    {"label": "最終実績", "value": -150.01, "is_total": True},
-                ]
-            }
-        )
-        render_fn(slide2, payload_neg, SlideMaster.CONTENT_BOX)
-        assert len(slide2.shapes) > 0
-
 
 # ======================================================================
 # Class 2: Plugin Contract and Design Governance Invariants
@@ -1357,13 +1309,11 @@ def _build_mutation_payload_suite(spec: TemplateSpec, is_secondary: bool) -> dic
         ("num_zero", 0.0),
         ("num_neg", -100.0),
         ("num_mixed", [100.0, -50.0, -0.01, 10.0]),
+        ("num_all_neg_mixed", [-100.0, -50.0, -0.01, -150.01]),
     ]
     for name, num_val in num_variations:
         mutated_dict = mutate_payload_numbers(base_dict, model_cls, num_val)
-        try:
-            mutations[name] = model_cls.model_validate(mutated_dict)
-        except ValidationError:
-            pass
+        mutations[name] = model_cls.model_validate(mutated_dict)
 
     return mutations
 
