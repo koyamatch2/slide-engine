@@ -1169,6 +1169,118 @@ def _verify_dos_and_optional_stripping(spec: TemplateSpec) -> None:
     assert validated_min is not None
 
 
+def _build_mutation_payload_suite(
+    spec: TemplateSpec, is_split: bool
+) -> dict[str, BasePayload]:
+    """Build comprehensive suite of mutated payloads for rendering resilience probing."""
+    base_dict = copy.deepcopy(spec.effective_split_payload if is_split else spec.sample_payload)
+    model_cls = spec.payload_type
+    mutations: dict[str, BasePayload] = {
+        "standard": model_cls.model_validate(base_dict),
+        "1_char": model_cls.model_validate(mutate_payload_strings(base_dict, model_cls, 1)),
+        "300_chars": model_cls.model_validate(
+            mutate_payload_strings(base_dict, model_cls, LONG_TEXT_PASSTHROUGH_LEN)
+        ),
+        "opt_stripped": model_cls.model_validate(strip_optional_fields(base_dict, model_cls)),
+    }
+
+    for name, num_val in [("num_zero", 0.0), ("num_neg", -100.0), ("num_mixed", -0.01)]:
+        mutated_dict = mutate_payload_numbers(base_dict, model_cls, num_val)
+        try:
+            mutations[name] = model_cls.model_validate(mutated_dict)
+        except ValidationError:
+            pass
+
+    return mutations
+
+
+def _get_template_probe_boxes(spec: TemplateSpec) -> list[tuple[str, BoundingBox]]:
+    """Determine all valid bounding boxes for single, lead-text, and split configurations."""
+    _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+    box_right_half = SlideMaster.split_horizontal(SlideMaster.CONTENT_BOX)[1]
+
+    boxes: list[tuple[str, BoundingBox]] = [
+        ("CONTENT_BOX", SlideMaster.CONTENT_BOX),
+        ("CONTENT_BOX_WITH_LEAD", body_box_lead),
+    ]
+    if spec.supports_split:
+        boxes.append(("CONTENT_BOX_LEFT_HALF", SlideMaster.CONTENT_BOX_LEFT_HALF))
+        boxes.append(("CONTENT_BOX_RIGHT_HALF", box_right_half))
+    return boxes
+
+
+def _render_and_collect_shapes(
+    render_fn: Any, payload: BasePayload, box: BoundingBox
+) -> list[Any]:
+    """Execute template renderer on a clean canvas and return generated shapes."""
+    prs = Presentation()
+    prs.slide_width = SlideMaster.SLIDE_WIDTH
+    prs.slide_height = SlideMaster.SLIDE_HEIGHT
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    render_fn(slide, payload, box)
+    return list(slide.shapes)
+
+
+def _assert_shapes_contained(
+    shapes: Sequence[Any], container: BoundingBox, tid: str, box_name: str
+) -> None:
+    """Assert all shapes stay strictly within container bounds within 1 EMU tolerance."""
+    for idx, shape in enumerate(shapes):
+        s_right = shape.left + shape.width
+        s_bottom = shape.top + shape.height
+        assert shape.left >= container.left - EMU_ROUNDING_TOLERANCE, (
+            f"Shape {idx} in {tid} ({box_name}) left overhang: {container.left - shape.left} EMU"
+        )
+        assert shape.top >= container.top - EMU_ROUNDING_TOLERANCE, (
+            f"Shape {idx} in {tid} ({box_name}) top overhang: {container.top - shape.top} EMU"
+        )
+        assert s_right <= container.right + EMU_ROUNDING_TOLERANCE, (
+            f"Shape {idx} in {tid} ({box_name}) right overhang: {s_right - container.right} EMU"
+        )
+        assert s_bottom <= container.bottom + EMU_ROUNDING_TOLERANCE, (
+            f"Shape {idx} in {tid} ({box_name}) bottom overhang: {s_bottom - container.bottom} EMU"
+        )
+
+
+def _collect_paragraph_typography_stamps(
+    tf: Any, tid: str, ctx: str
+) -> list[tuple[Length, Length]]:
+    """Extract and validate font.size and line_spacing from all non-empty paragraphs in a text frame."""
+    results: list[tuple[Length, Length]] = []
+    for p in tf.paragraphs:
+        if not p.text or not p.text.strip():
+            continue
+        assert p.font.size is not None, f"Missing font.size in {tid} ({ctx}): '{p.text[:30]}'"
+        assert isinstance(p.font.size, Length)
+        assert p.font.size in ALLOWED_FONT_SIZES, (
+            f"Font size {p.font.size.pt:.1f}pt in {tid} ({ctx}) not in ALLOWED_FONT_SIZES"
+        )
+        assert p.line_spacing is not None, f"Missing line_spacing in {tid} ({ctx}): '{p.text[:30]}'"
+        assert isinstance(p.line_spacing, Length)
+        expected_spacing = int(p.font.size * SlideMaster.LINE_HEIGHT_MULTIPLIER)
+        assert abs(int(p.line_spacing) - expected_spacing) <= LINE_SPACING_EMU_TOLERANCE, (
+            f"line_spacing in {tid} ({ctx}) deviates from expected: {int(p.line_spacing)} vs {expected_spacing}"
+        )
+        results.append((p.font.size, p.line_spacing))
+    return results
+
+
+def _extract_slide_typography(
+    shapes: Sequence[Any], tid: str, ctx: str
+) -> list[Length]:
+    """Extract validated font.size sequence across all text frames and table cells on a slide."""
+    font_sizes: list[Length] = []
+    for shape in shapes:
+        if shape.has_text_frame:
+            stamps = _collect_paragraph_typography_stamps(shape.text_frame, tid, ctx)
+            font_sizes.extend(size for size, _ in stamps)
+        if shape.has_table:
+            for cell in shape.table.iter_cells():
+                stamps = _collect_paragraph_typography_stamps(cell.text_frame, tid, ctx)
+                font_sizes.extend(size for size, _ in stamps)
+    return font_sizes
+
+
 class TestPluginContractInvariants:
     """Plugin design governance invariants: discovery, signatures, schema defenses, and immutability."""
 
@@ -1224,6 +1336,66 @@ class TestPluginContractInvariants:
         if has_inf:
             with pytest.raises(ValidationError):
                 model_cls.model_validate(p_inf)
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_plugin_mutation_rendering_resilience(self, tid: str) -> None:
+        """Render all mutation payloads across single, lead, and split boxes without crash."""
+        spec = TEMPLATE_REGISTRY[tid]
+        render_fn = build_dynamic_dispatch_table()[tid]
+        boxes = _get_template_probe_boxes(spec)
+
+        for box_name, box in boxes:
+            is_split = "HALF" in box_name
+            mutations = _build_mutation_payload_suite(spec, is_split)
+            for _mut_name, payload in mutations.items():
+                shapes = _render_and_collect_shapes(render_fn, payload, box)
+                assert isinstance(shapes, list)
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_plugin_geometry_containment_invariant(self, tid: str) -> None:
+        """All shapes must strictly fit within layout container (or full slide for cover) within 1 EMU."""
+        spec = TEMPLATE_REGISTRY[tid]
+        render_fn = build_dynamic_dispatch_table()[tid]
+        boxes = _get_template_probe_boxes(spec)
+
+        slide_boundary = BoundingBox(
+            Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT
+        )
+
+        for box_name, box in boxes:
+            is_split = "HALF" in box_name
+            mutations = _build_mutation_payload_suite(spec, is_split)
+            container = box if spec.renders_header else slide_boundary
+
+            for _mut_name, payload in mutations.items():
+                shapes = _render_and_collect_shapes(render_fn, payload, box)
+                _assert_shapes_contained(shapes, container, tid, box_name)
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys()))
+    def test_plugin_typography_immutability_invariant(self, tid: str) -> None:
+        """Verify explicit font sizes in allowed set, line spacing tolerance, and 1-char vs 300-char stability."""
+        spec = TEMPLATE_REGISTRY[tid]
+        render_fn = build_dynamic_dispatch_table()[tid]
+        boxes = _get_template_probe_boxes(spec)
+
+        for box_name, box in boxes:
+            is_split = "HALF" in box_name
+            mutations = _build_mutation_payload_suite(spec, is_split)
+
+            shapes_1 = _render_and_collect_shapes(render_fn, mutations["1_char"], box)
+            sizes_1 = _extract_slide_typography(shapes_1, tid, f"{box_name}:1_char")
+
+            shapes_300 = _render_and_collect_shapes(render_fn, mutations["300_chars"], box)
+            sizes_300 = _extract_slide_typography(shapes_300, tid, f"{box_name}:300_chars")
+
+            has_chart = any(shape.has_chart for shape in shapes_1)
+            if not has_chart:
+                assert len(sizes_1) > 0, f"Expected non-empty typography in {tid} ({box_name})"
+
+            assert sizes_1 == sizes_300, (
+                f"Typography drifted between 1-char and 300-char mutations in {tid} ({box_name}): "
+                f"{[s.pt for s in sizes_1]} != {[s.pt for s in sizes_300]}"
+            )
 
 
 # ======================================================================
@@ -1351,128 +1523,6 @@ class TestSchemaAndStructuralDefenses:
                     ]
                 }
             )
-
-    def test_long_text_pass_through_300_chars(self) -> None:
-        """Every template must accept 300-character Japanese text without validation error or render crash."""
-        dispatch = build_dynamic_dispatch_table()
-
-        for tid, spec in TEMPLATE_REGISTRY.items():
-            long_payload_dict = mutate_payload_strings(
-                spec.sample_payload,
-                spec.payload_type,
-                LONG_TEXT_PASSTHROUGH_LEN,
-            )
-            # 1. Pydantic schema validation must pass
-            validated_payload = spec.payload_type.model_validate(long_payload_dict)
-            assert validated_payload is not None
-
-            # 2. Single-pane rendering must pass without error
-            prs = Presentation()
-            prs.slide_width = SlideMaster.SLIDE_WIDTH
-            prs.slide_height = SlideMaster.SLIDE_HEIGHT
-            slide_single = prs.slides.add_slide(prs.slide_layouts[6])
-            render_fn = dispatch[tid]
-            render_fn(slide_single, validated_payload, SlideMaster.CONTENT_BOX)
-
-            # 3. Split-pane rendering must pass without error if supported
-            if spec.supports_split:
-                slide_split = prs.slides.add_slide(prs.slide_layouts[6])
-                render_fn(slide_split, validated_payload, SlideMaster.CONTENT_BOX_LEFT_HALF)
-
-    def test_generic_payload_mutators_contracts(self) -> None:
-        """Generic mutators must produce valid mutations and correctly isolate extrema."""
-        for _tid, spec in TEMPLATE_REGISTRY.items():
-            sample = spec.sample_payload
-            model_cls = spec.payload_type
-
-            # 1. 1-character mutation validation
-            p_1char = mutate_payload_strings(sample, model_cls, 1)
-            assert model_cls.model_validate(p_1char) is not None
-
-            # 2. 300-character mutation validation
-            p_300char = mutate_payload_strings(
-                sample, model_cls, LONG_TEXT_PASSTHROUGH_LEN
-            )
-            assert model_cls.model_validate(p_300char) is not None
-
-            # 3. Optional stripped mutation validation
-            p_opt = strip_optional_fields(sample, model_cls)
-            assert model_cls.model_validate(p_opt) is not None
-
-            # 4. Number zero mutation (if valid against bounds)
-            p_num0 = mutate_payload_numbers(sample, model_cls, 0.0)
-            assert isinstance(p_num0, dict)
-
-            # 5. Extreme values injection (nan)
-            p_nan, has_float = mutate_payload_extremes(sample, model_cls, float("nan"))
-            if has_float:
-                with pytest.raises(ValidationError):
-                    model_cls.model_validate(p_nan)
-
-
-# ======================================================================
-# 3. Geometry, Typography Stamping, and Rendering Verification
-# ======================================================================
-
-
-class TestGeometryAndRendering:
-    """Verifies end-to-end presentation generation, geometry math, typography stamping, and CLI execution."""
-
-    def test_all_registered_templates_render_cleanly(self) -> None:
-        """Every registered template must render without error on single and split panes."""
-        dispatch = build_dynamic_dispatch_table()
-        prs = Presentation()
-        prs.slide_width = SlideMaster.SLIDE_WIDTH
-        prs.slide_height = SlideMaster.SLIDE_HEIGHT
-
-        for tid, spec in TEMPLATE_REGISTRY.items():
-            render_fn = dispatch[tid]
-            payload = spec.payload_type.model_validate(spec.sample_payload)
-
-            # Single pane
-            slide_single = prs.slides.add_slide(prs.slide_layouts[6])
-            render_fn(slide_single, payload, SlideMaster.CONTENT_BOX)
-
-            # Split pane (if supported)
-            if spec.supports_split:
-                slide_split = prs.slides.add_slide(prs.slide_layouts[6])
-                render_fn(slide_split, payload, SlideMaster.CONTENT_BOX_LEFT_HALF)
-
-    def test_absolute_font_size_and_line_spacing_stamped(self) -> None:
-        """All rendered text paragraphs must be stamped with explicit Length font.size and line_spacing."""
-        sample_path = Path(__file__).resolve().parent.parent / "examples" / "sample_deck.json"
-        deck = PresentationDeck.model_validate_json(sample_path.read_text(encoding="utf-8"))
-        prs, _ = generate_presentation(deck)
-
-        checked_count = 0
-        for slide in prs.slides:
-            for shape in slide.shapes:
-                if shape.has_text_frame:
-                    checked_count += self._verify_text_frame_stamps(shape.text_frame)
-                if shape.has_table:
-                    for cell in shape.table.iter_cells():
-                        checked_count += self._verify_text_frame_stamps(cell.text_frame)
-
-        assert checked_count > 0, "Expected at least one non-empty paragraph to verify stamps"
-
-    @staticmethod
-    def _verify_text_frame_stamps(tf: Any) -> int:
-        """Verify explicit font.size and line_spacing on all non-empty paragraphs in a text frame."""
-        count = 0
-        for p in tf.paragraphs:
-            if not p.text or not p.text.strip():
-                continue
-            assert p.font.size is not None, f"Paragraph '{p.text[:30]}' is missing font.size"
-            assert isinstance(p.font.size, Length)
-            assert p.font.size > 0
-            assert p.line_spacing is not None, f"Paragraph '{p.text[:30]}' is missing line_spacing"
-            assert isinstance(p.line_spacing, Length)
-            expected_spacing = int(p.font.size * SlideMaster.LINE_HEIGHT_MULTIPLIER)
-            assert abs(int(p.line_spacing) - expected_spacing) <= 10, (
-                f"line_spacing {int(p.line_spacing)} deviates from {expected_spacing}"
-            )
-            count += 1
-        return count
 
 
 # ======================================================================
