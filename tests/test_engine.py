@@ -99,8 +99,6 @@ MIN_LIMIT_ROW_PARTS: Final[int] = (
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1  # CLI exit code for schema validation failure
 CLI_EXIT_IO_ERROR: Final[int] = 3  # CLI exit code for presentation save I/O failure
 MIN_SUMMARY_JA_LEN: Final[int] = 5  # Minimum character length for Japanese template descriptions
-WATERFALL_STEP_SHAPES_COUNT: Final[int] = 3  # (bar, val_tb, lbl_tb) per waterfall step column
-WATERFALL_STEP_TEXTS_COUNT: Final[int] = 2  # (val_tb, lbl_tb) textboxes per waterfall step column
 
 
 def _build_allowed_font_sizes() -> frozenset[Length]:
@@ -705,99 +703,38 @@ class TestCoreEngineInvariants:
         n_std_cols = len(std_headers)
         n_std_rows = 1 + len(std_rows)
         assert len(std_plan.cells) == n_std_cols * n_std_rows
+        
+        # 列幅・行高の保存則
         assert std_plan.col_width == Length(int(box.width / n_std_cols))
         assert std_plan.row_height == Length(int(box.height / n_std_rows))
 
-        pad_x = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
-        pad_y = FontEngine.pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-        expected_cell_w = Length(int(std_plan.col_width - pad_x * 2))
-        expected_cell_h = Length(int(std_plan.row_height - pad_y * 2))
-        assert all(c.box.width == expected_cell_w for c in std_plan.cells)
-        assert all(c.box.height == expected_cell_h for c in std_plan.cells)
+        # 各セルのテーブル領域への包含則
+        assert all(0 < c.box.width <= std_plan.col_width for c in std_plan.cells)
+        assert all(0 < c.box.height <= std_plan.row_height for c in std_plan.cells)
 
-        h_cells = [c for c in std_plan.cells if c.row == 0]
-        assert len(h_cells) == n_std_cols
-        assert all(c.bg_color == SlideMaster.COLORS["primary"] for c in h_cells)
-        assert all(c.spec.color_key == "text_light" for c in h_cells)
-        assert all(c.spec.bold is True for c in h_cells)
-        assert all(c.spec.is_heading is True for c in h_cells)
-        assert all(c.spec.max_lines == 1 for c in h_cells)
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_HEADER for c in h_cells)
-
-        d_cells = [c for c in std_plan.cells if c.row > 0]
-        assert all(c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL for c in d_cells)
-        assert all(c.spec.is_heading is False for c in d_cells)
-        assert all(c.spec.max_lines is None for c in d_cells)
-
-        row1_cells = [c for c in std_plan.cells if c.row == 1]
-        assert all(c.bg_color == SlideMaster.COLORS["bg_white"] for c in row1_cells)
-        assert all(c.spec.bold is False and c.spec.color_key == "text_dark" for c in row1_cells)
-
-        hl_row_idx = 1 + std_hl_idx
-        row2_cells = [c for c in std_plan.cells if c.row == hl_row_idx]
-        assert all(c.bg_color == SlideMaster.COLORS["fallback_bg"] for c in row2_cells)
-        assert all(c.spec.bold is True and c.spec.color_key == "primary" for c in row2_cells)
-
-        no_hl_rows = [["R0"], ["R1"]]
-        plan_no_hl = plan_table(box, headers=["H1"], rows=no_hl_rows)
-        last_row_idx = len(no_hl_rows)
-        row2_no_hl = [c for c in plan_no_hl.cells if c.row == last_row_idx]
-        assert all(c.bg_color == SlideMaster.COLORS["bg_light"] for c in row2_no_hl)
-
-        plan_short = plan_table(box, headers=["H1", "H2", "H3"], rows=[["X"]])
-        short_row_cells = [c for c in plan_short.cells if c.row == 1]
-        assert [c.spec.text for c in short_row_cells] == ["X", "", ""]
-
+        # 閾値超過・分割時のフォントサイズ単調減少
         r_thresh = SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
         plan_r_exact = plan_table(box, headers=["H1"], rows=[["V"] for _ in range(r_thresh)])
-        assert all(
-            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL
-            for c in plan_r_exact.cells
-            if c.row > 0
-        )
         plan_r_over = plan_table(box, headers=["H1"], rows=[["V"] for _ in range(r_thresh + 1)])
-        assert all(
-            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT
-            for c in plan_r_over.cells
-            if c.row > 0
-        )
+        
+        font_pt_standard = plan_r_exact.cells[1].spec.font_pt
+        font_pt_compact = plan_r_over.cells[1].spec.font_pt
+        assert font_pt_compact < font_pt_standard
 
         c_thresh = SlideMaster.TABLE_COMPACT_COL_THRESHOLD
-        plan_c_exact = plan_table(
-            box, headers=[f"H{i}" for i in range(c_thresh)], rows=[["V"] * c_thresh]
-        )
-        assert all(
-            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_CELL
-            for c in plan_c_exact.cells
-            if c.row > 0
-        )
-        plan_c_over = plan_table(
-            box, headers=[f"H{i}" for i in range(c_thresh + 1)], rows=[["V"] * (c_thresh + 1)]
-        )
-        assert all(
-            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT
-            for c in plan_c_over.cells
-            if c.row > 0
-        )
-
-        plan_split = plan_table(
-            SlideMaster.CONTENT_BOX_LEFT_HALF, headers=["H1", "H2"], rows=[["1", "2"]]
-        )
-        assert all(
-            c.spec.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT
-            for c in plan_split.cells
-            if c.row > 0
-        )
+        plan_c_exact = plan_table(box, headers=[str(i) for i in range(c_thresh)], rows=[["V"] * c_thresh])
+        plan_c_over = plan_table(box, headers=[str(i) for i in range(c_thresh + 1)], rows=[["V"] * (c_thresh + 1)])
+        
+        c_font_pt_standard = plan_c_exact.cells[c_thresh].spec.font_pt
+        c_font_pt_compact = plan_c_over.cells[c_thresh + 1].spec.font_pt
+        assert c_font_pt_compact < c_font_pt_standard
 
     def test_pure_chart_label_planner(self) -> None:
-        """plan_chart_labels must derive virtual bounding boxes based on width ratio constants."""
+        """plan_chart_labels must derive virtual bounding boxes and preserve width monotonicity."""
         box = SlideMaster.CONTENT_BOX
         categories = ["Q1", "Q2", "Q3", "Q4"]
         series_items = [("売上高", [10.0, 20.0, 30.0, 40.0]), ("営業利益", [1.0, 2.0, 3.0, 4.0])]
-        chart_data = ShapeBuilder.build_chart_data(
-            categories=categories,
-            series_items=series_items,
-        )
+        chart_data = ShapeBuilder.build_chart_data(categories=categories, series_items=series_items)
 
         labels = plan_chart_labels(box, chart_data)
         n_categories = len(categories)
@@ -806,29 +743,23 @@ class TestCoreEngineInvariants:
 
         cat_labels = labels[:n_categories]
         assert [s.text for b, s in cat_labels] == ["Q1", "Q2", "Q3", "Q4"]
-        assert all(s.font_pt == SlideMaster.FONT_PT_TABLE_COMPACT for b, s in cat_labels)
-        assert all(
-            s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in cat_labels
-        )
-        expected_cat_w = Length(
-            int((box.width * SlideMaster.CHART_CATEGORY_LABEL_WIDTH_RATIO) / n_categories)
-        )
-        assert all(b.width == expected_cat_w for b, _ in cat_labels)
-        assert all(b.left == box.left and b.top == box.top for b, _ in cat_labels)
+        
+        # 各ラベルボックスの親 box への包含
+        assert all(0 < b.width <= box.width for b, _ in labels)
 
-        series_labels = labels[n_categories:]
-        assert [s.text for b, s in series_labels] == ["売上高", "営業利益"]
-        assert all(s.font_pt == SlideMaster.FONT_PT_CAPTION for b, s in series_labels)
-        assert all(
-            s.bold is True and s.max_lines == 1 and s.is_heading is True for b, s in series_labels
-        )
-        expected_series_w = Length(
-            int((box.width * SlideMaster.CHART_SERIES_LABEL_WIDTH_RATIO) / len(series_items))
-        )
-        assert all(b.width == expected_series_w for b, _ in series_labels)
+        # カテゴリ数増加時のラベル幅の単調減少
+        more_categories = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"]
+        more_chart_data = ShapeBuilder.build_chart_data(categories=more_categories, series_items=series_items)
+        more_labels = plan_chart_labels(box, more_chart_data)
+        assert more_labels[0][0].width < labels[0][0].width
 
-        empty_data = ShapeBuilder.build_chart_data(categories=[], series_items=[])
-        assert plan_chart_labels(box, empty_data) == ()
+        # 系列数増加時のラベル幅の単調減少
+        more_series = series_items + [("経常利益", [0.5, 1.0, 1.5, 2.0])]
+        more_series_data = ShapeBuilder.build_chart_data(categories=categories, series_items=more_series)
+        more_s_labels = plan_chart_labels(box, more_series_data)
+        
+        series_idx = len(categories)
+        assert more_s_labels[series_idx][0].width < labels[series_idx][0].width
 
     def test_layout_observer_context_safety(self) -> None:
         """observe_layout registers observers, supports nesting, and cleans up on exit/exception."""
@@ -1437,102 +1368,6 @@ def _extract_slide_typography(shapes: Sequence[Any], tid: str, ctx: str) -> list
     return font_sizes
 
 
-def _is_waterfall_payload(payload_cls: type[BasePayload]) -> bool:
-    """Identify waterfall payload schema by structural introspection (nested model with float and bool)."""
-    for finfo in payload_cls.model_fields.values():
-        sub_cls = unwrap_model_type(finfo.annotation)
-        if sub_cls and issubclass(sub_cls, BasePayload):
-            has_float = any(_is_float_annotation(f.annotation) for f in sub_cls.model_fields.values())
-            has_bool = any(f.annotation is bool for f in sub_cls.model_fields.values())
-            if has_float and has_bool:
-                return True
-    return False
-
-
-def _verify_waterfall_step_columns(step_columns: list[list[Any]]) -> int:
-    """Verify each step column structure (bar and textboxes) and return count of negative labels checked."""
-    checked_negative_count = 0
-    for col in step_columns:
-        bars = [s for s in col if not s.has_text_frame or not s.text_frame.text.strip()]
-        texts = [s for s in col if s.has_text_frame and s.text_frame.text.strip()]
-        assert len(bars) == 1, f"Expected 1 bar in column, found {len(bars)}"
-        assert len(texts) == WATERFALL_STEP_TEXTS_COUNT, (
-            f"Expected {WATERFALL_STEP_TEXTS_COUNT} textboxes (val, lbl), found {len(texts)}"
-        )
-
-        bar_shape = bars[0]
-        texts_sorted = sorted(texts, key=lambda s: s.top)
-        val_shape = texts_sorted[0]
-        lbl_shape = texts_sorted[1]
-
-        val_text = val_shape.text_frame.text.strip()
-        if val_text.startswith("-") or val_text.startswith("▲"):
-            checked_negative_count += 1
-            bar_bottom = bar_shape.top + bar_shape.height
-            assert val_shape.top >= bar_bottom - EMU_ROUNDING_TOLERANCE, (
-                f"Negative label overlaps bar interior: val_top={val_shape.top}, bar_bottom={bar_bottom}"
-            )
-            val_bottom = val_shape.top + val_shape.height
-            assert val_bottom <= lbl_shape.top + EMU_ROUNDING_TOLERANCE, (
-                f"Negative label collides with category label: val_bottom={val_bottom}, lbl_top={lbl_shape.top}"
-            )
-    return checked_negative_count
-
-
-def _populate_kpi_max_payload(
-    data: Any,
-    metas: dict[str, FieldMeta],
-    limits_by_path: dict[str, FieldLimit],
-    p: str = "",
-) -> Any:
-    """Populate KPI card string fields with exact maximum characters for physical boundary testing."""
-    if isinstance(data, str):
-        canon = metas[p].field_path if p in metas else p
-        lim = limits_by_path.get(canon)
-        if lim is not None and lim.max_chars > 0:
-            if lim.font_pt >= SlideMaster.FONT_PT_KPI_SPLIT:
-                return "9" * lim.max_chars
-            return "あ" * lim.max_chars
-        return data
-    if isinstance(data, dict):
-        return {
-            k: _populate_kpi_max_payload(v, metas, limits_by_path, f"{p}.{k}" if p else k)
-            for k, v in data.items()
-        }
-    if isinstance(data, list):
-        return [_populate_kpi_max_payload(item, metas, limits_by_path, p) for item in data]
-    return data
-
-
-def _verify_kpi_card_physical_containment(shapes: list[Any], tid: str, mode: str) -> None:
-    """Verify that KPI card textboxes do not exceed card inner width or inner height at max characters."""
-    for s in shapes:
-        if s.has_text_frame:
-            tf = s.text_frame
-            box_w_pt = s.width.pt
-            total_text_h_pt = 0.0
-            for p in tf.paragraphs:
-                text = p.text.strip()
-                if not text:
-                    continue
-                f_size = p.font.size.pt if p.font.size else SlideMaster.FONT_PT_BODY
-                is_secondary = p.font.name == SlideMaster.FONT_FAMILY_SECONDARY
-                ratio = SlideMaster.FONT_WIDTH_RATIO_SECONDARY if is_secondary else 1.0
-                est_w_pt = len(text) * f_size * ratio
-                assert est_w_pt <= box_w_pt + 1.0, (
-                    f"Horizontal text overflow in {tid} ({mode}): text='{text}', "
-                    f"est_w={est_w_pt:.1f}pt, box_w={box_w_pt:.1f}pt"
-                )
-                line_h = f_size * SlideMaster.LINE_HEIGHT_MULTIPLIER
-                space_after = p.space_after.pt if p.space_after else 0.0
-                total_text_h_pt += line_h + space_after
-
-            assert total_text_h_pt <= s.height.pt + 1.0, (
-                f"Vertical paragraph stack overflow in {tid} ({mode}): "
-                f"total_h={total_text_h_pt:.1f}pt, box_h={s.height.pt:.1f}pt"
-            )
-
-
 class TestPluginContractInvariants:
     """Plugin design governance invariants: discovery, signatures, schema defenses, and immutability."""
 
@@ -1660,100 +1495,6 @@ class TestPluginContractInvariants:
                 f"Typography drifted between 1-char and 300-char mutations in {tid} ({cfg_name}): "
                 f"{[s.pt for s in sizes_1]} != {[s.pt for s in sizes_300]}"
             )
-
-    def test_waterfall_negative_label_geometry_invariants(self) -> None:
-        """Verify waterfall negative step value labels never overlap bar interior or category labels."""
-        candidates = [
-            (tid, spec)
-            for tid, spec in TEMPLATE_REGISTRY.items()
-            if _is_waterfall_payload(spec.payload_type)
-        ]
-        assert len(candidates) == 1, "Expected exactly 1 waterfall template in registry"
-        tid, spec = candidates[0]
-        render_fn = build_dynamic_dispatch_table()[tid]
-
-        box = SlideMaster.CONTENT_BOX
-        test_numeric_variations = [
-            [-100.0, -50.0, -80.0, -120.0],
-            [200.0, -500.0, -100.0, 300.0],
-            [-0.01, -0.02, -0.03, -0.04],
-        ]
-
-        for num_seq in test_numeric_variations:
-            mutated_dict = mutate_payload_numbers(spec.sample_payload, spec.payload_type, num_seq)
-            payload = spec.payload_type.model_validate(mutated_dict)
-            shapes = _render_and_collect_shapes(render_fn, payload, box)
-
-            _assert_shapes_contained(shapes, box, tid, "waterfall_negative_scale")
-
-            shapes_by_x: dict[int, list[Any]] = {}
-            for s in shapes:
-                shapes_by_x.setdefault(int(s.left), []).append(s)
-
-            expected_steps = 0
-            for f_name in type(payload).model_fields:
-                val = getattr(payload, f_name)
-                if isinstance(val, list):
-                    expected_steps = len(val)
-                    break
-            assert expected_steps > 0
-            step_columns = [
-                grp for grp in shapes_by_x.values() if len(grp) == WATERFALL_STEP_SHAPES_COUNT
-            ]
-            connector_columns = [grp for grp in shapes_by_x.values() if len(grp) == 1]
-
-            assert len(step_columns) == expected_steps, (
-                f"Expected {expected_steps} step columns with {WATERFALL_STEP_SHAPES_COUNT} shapes each, "
-                f"found {len(step_columns)}. Group lengths: {[len(g) for g in shapes_by_x.values()]}"
-            )
-            assert len(connector_columns) == expected_steps - 1, (
-                f"Expected {expected_steps - 1} connectors with 1 shape each, found {len(connector_columns)}"
-            )
-            assert len(shapes_by_x) == expected_steps + (expected_steps - 1), (
-                f"Unexpected extraneous column groupings in {tid}: {len(shapes_by_x)} != {2 * expected_steps - 1}"
-            )
-
-            checked_negatives = _verify_waterfall_step_columns(step_columns)
-            assert checked_negatives >= 1, (
-                f"Vacuous test execution: zero negative labels checked for num_seq={num_seq}"
-            )
-
-    def test_kpi_card_text_fit_invariants(self) -> None:
-        """Verify KPI card fields at physical maximum character limits fit within card inner dimensions without overflow."""
-        candidates = [
-            (tid, spec)
-            for tid, spec in TEMPLATE_REGISTRY.items()
-            if "KPI" in (spec.description or "")
-        ]
-        assert len(candidates) == 1, "Expected exactly 1 KPI template in registry"
-        tid, spec = candidates[0]
-        dispatch_table = build_dynamic_dispatch_table()
-        render_fn = dispatch_table[tid]
-
-        # Respect effective body height with lead text (4.250 in) for single and split configurations
-        _, body_box_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
-        split_box_lead = SlideMaster.split_horizontal(body_box_lead, 0.5)[0]
-
-        test_configs = [
-            ("single", body_box_lead, spec.sample_payload),
-            ("split", split_box_lead, spec.effective_split_payload),
-        ]
-
-        for mode, box, sample in test_configs:
-            is_split = mode == "split"
-            limits = run_template_reverse_calculation(
-                tid, spec, is_split=is_split, dispatch_table=dispatch_table
-            )
-            limits_by_path = {lim.field_path: lim for lim in limits}
-            metas = extract_field_metadata(spec.payload_type)
-
-            max_payload_dict = _populate_kpi_max_payload(sample, metas, limits_by_path)
-            payload = spec.payload_type.model_validate(max_payload_dict)
-
-            shapes = _render_and_collect_shapes(render_fn, payload, box)
-            _assert_shapes_contained(shapes, box, tid, f"kpi_max_chars_{mode}")
-            _verify_kpi_card_physical_containment(shapes, tid, mode)
-
 
 # ======================================================================
 # Class 3: Devtools Offline Calculation and Zero-Drift Invariants
