@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
@@ -64,22 +66,64 @@ SPEC = TemplateSpec(
 
 BADGE_WIDTH = Inches(0.850)
 BADGE_HEIGHT = Inches(0.420)
+DEFAULT_MAX_GAP_RATIO: Final[float] = 0.03
+GAP_RATIO_THRESHOLDS: Final[tuple[tuple[int, float], ...]] = (
+    (7, 0.008),
+    (5, 0.015),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _AgendaRowStyle:
+    """Cohesive color palette for active vs. inactive agenda rows."""
+
+    card_bg: ColorKey
+    card_border: ColorKey
+    badge: ColorKey
+    title: ColorKey
+    description: ColorKey
+
+
+AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = {
+    True: _AgendaRowStyle(
+        card_bg="primary",
+        card_border="primary",
+        badge="accent",
+        title="text_light",
+        description="bg_light",
+    ),
+    False: _AgendaRowStyle(
+        card_bg="bg_light",
+        card_border="border",
+        badge="secondary",
+        title="text_dark",
+        description="text_muted",
+    ),
+}
+
+
+def _resolve_max_gap_ratio(num_items: int) -> float:
+    """Resolve vertical gap ratio ceiling from descending item-count thresholds."""
+    for min_items, ratio in GAP_RATIO_THRESHOLDS:
+        if num_items >= min_items:
+            return ratio
+    return DEFAULT_MAX_GAP_RATIO
 
 
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
     """Render numbered agenda items with active highlighting."""
     num_items = len(payload.items)
-    max_gap_ratio = 0.008 if num_items >= 7 else (0.015 if num_items >= 5 else 0.03)
-    gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * max_gap_ratio)
+    gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * _resolve_max_gap_ratio(num_items))
 
     for item, row_box in zip(
         payload.items, box.sub_grid(num_items, 1, Inches(0), gap), strict=True
     ):
+        style = AGENDA_ROW_STYLES[item.is_active]
         ShapeBuilder.add_card(
             slide,
             row_box,
-            bg_color="primary" if item.is_active else "bg_light",
-            border_color="primary" if item.is_active else "border",
+            bg_color=style.card_bg,
+            border_color=style.card_border,
         )
         inner = row_box.inset(
             SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y, max_ratio_y=0.15
@@ -92,24 +136,20 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
             BADGE_WIDTH,
             badge_h,
         )
-        badge_col: ColorKey = "accent" if item.is_active else "secondary"
         ShapeBuilder.add_styled_textbox(
             slide,
             badge_box,
             str(item.number),
             font_pt=SlideMaster.FONT_PT_CARD_TITLE,
-            color_key=badge_col,
+            color_key=style.badge,
             bold=True,
             alignment=PP_ALIGN.CENTER,
         )
-
-        title_col: ColorKey = "text_light" if item.is_active else "text_dark"
-        desc_col: ColorKey = "bg_light" if item.is_active else "text_muted"
         ShapeBuilder.add_styled_paragraph_stack(
             slide,
             content_box,
             [
-                ParagraphSpec(item.title, SlideMaster.FONT_PT_CARD_TITLE, title_col, bold=True),
-                ParagraphSpec(item.description, SlideMaster.FONT_PT_BODY, desc_col),
+                ParagraphSpec(item.title, SlideMaster.FONT_PT_CARD_TITLE, style.title, bold=True),
+                ParagraphSpec(item.description, SlideMaster.FONT_PT_BODY, style.description),
             ],
         )

@@ -32,14 +32,16 @@
 
 ```text
 slide-engine/
-├── .github/workflows/ci.yml      # CIパイプライン定義 (Ruff, Mypy strict, Pytest, Devtools, Docker)
+├── .github/workflows/ci.yml      # CIパイプライン定義 (Devtools自動同期/自動コミット, Ruff, Mypy, Pytest, Docker)
+├── .githooks/
+│   └── pre-commit                # コミット時に devtools を自動実行・ステージングするローカルGitフック
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
 │   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・推奨文字数ルール定義書
 │   └── visual_check_deck.pptx    # 逆算された推奨文字数を流し込んだ目視確認用サンプルスライド
 ├── assets/                       # 企業マスター (.pptx) 格納ディレクトリ
 │   └── corporate_blue.pptx       # デフォルト参照されるベーステンプレート (任意配置)
 ├── examples/
-│   └── sample_deck.json          # 全テンプレート・複合分割を網羅した動作確認用サンプルJSON
+│   └── sample_deck.json          # [自動同期] 各テンプレートSSOTから決定論的に生成される動作確認用サンプルJSON
 ├── output/                       # 生成された .pptx の出力先ディレクトリ
 ├── src/slide_engine/             # 【本番レンダラー & 共有資産 (SSOT)】
 │   ├── __init__.py               # パッケージ公開API
@@ -47,8 +49,8 @@ slide-engine/
 │   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder、natural_sort_key
 │   ├── models.py                 # [SSOT] StrictModel、SafeText、TemplateSpec、Deckモデル、遅延不変レジストリ (get_template_registry)
 │   ├── controller.py             # スライド生成オーケストレーター (動的ディスパッチ・テレメトリ集計)
-│   ├── devtools.py               # [Build-time] 上限文字数の自動逆算・AIルール生成・目視確認用PPTX出力ツール
-│   └── render_core_*.py          # [SSOT] 厳選10種テンプレートプラグイン (CORE-01〜CORE-80)
+│   ├── devtools.py               # [Build-time] 上限文字数の逆算・AIルール/サンプルJSON/READMEカタログ一括同期ツール
+│   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/
 │   └── test_engine.py            # ディスパッチ整合性・構造バリデーション・長文素通し・描画完走の単体テスト
 ├── Dockerfile                    # マルチステージ・非root実行コンテナ定義
@@ -77,17 +79,20 @@ source .venv/bin/activate
 # パッケージと開発用依存ライブラリのインストール
 pip install -e ".[dev]"
 
-# 1. 厳格な静的型チェック (strict mode)
+# 初回のみ推奨: コミット時の自動同期フック (.githooks/pre-commit) を有効化
+python -m slide_engine.devtools --install-hooks
+
+# 1. 開発ツールによる派生ファイル一括同期 (AIルール / sample_deck.json / READMEカタログ / 目視確認用PPTX)
+python -m slide_engine.devtools
+
+# 2. 厳格な静的型チェック (strict mode)
 mypy src tests
 
-# 2. リンター＆複雑度チェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下)
+# 3. リンター＆複雑度チェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下)
 ruff check src tests
 
-# 3. テストスイートの実行
+# 4. テストスイート＆ゼロドリフト検証の実行
 pytest tests/ -v
-
-# 4. 開発ツールによる AI ルール定義書 & 目視確認用 PPTX の生成
-python -m slide_engine.devtools
 ```
 
 ---
@@ -157,20 +162,24 @@ docker compose run --rm engine \
 3. **破損・ロード失敗時の厳格停止:** マスターファイルが存在するにもかかわらず破損していたりアクセス権限がない場合、サイレントに白紙フォールバックせず、Exit Code 3（I/O Error: `MasterAssetError`）で即座にエラー停止して障害検知を可能とします。
 4. **既存ダミースライドの自動パージと初期枠消去:** マスター `.pptx` 内の既存スライドはロード時に自動削除され、各スライド生成直後に `clean_slide_canvas()` によってスライド上の図形（レイアウトプレースホルダー等）がすべて消去されクリーンな描画領域が確保されます（マスター／レイアウト側の背景グラフィック・企業ロゴ・フッターはそのまま維持されます）。
 
-### 5.2 標準テンプレートカタログ一覧（厳選10種）
+### 5.2 標準テンプレートカタログ一覧
 
-| ID | 名称 | 用途・構造制約 | 左右分割 |
-| :--- | :--- | :--- | :---: |
-| `CORE-01` | 表紙 (Cover) | プレゼンテーション表紙タイトル・サブタイトル・発表者・日付 | 不可 |
-| `CORE-02` | アジェンダ (Agenda) | 目次・セクション中扉・現在地ハイライト（1〜8項目） | 不可 |
-| `CORE-10` | データテーブル (Table) | 可変構造化表（1〜8列 × 1〜15行）・特定行ハイライト | **対応** |
-| `CORE-20` | プロセスフロー (Process) | 時系列・業務ステップ（2〜6段階） | **対応** |
-| `CORE-30` | ネイティブチャート (Chart) | OpenXML 縦棒・横棒・折れ線・円グラフ（円グラフは単一系列のみ） | **対応** |
-| `CORE-40` | 2×2マトリクス (Matrix) | 縦軸・横軸ラベル付き4象限ポジショニングマップ | **対応** |
-| `CORE-50` | ビジュアル枠 (Visual Frame) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション | **対応** |
-| `CORE-60` | KPIカード (KPI Cards) | 重要指標ビッグナンバー並列カード（2〜4枚） | **対応** |
-| `CORE-70` | 左右対比 (Comparison) | Before/After・As-Is/To-Be 比較ボックス（各列1〜6ポイント） | **対応** |
-| `CORE-80` | ウォーターフォール (Waterfall) | 累積・増減ステップチャート（2〜8段階、幾何トポロジー完全接続） | **対応** |
+<!-- BEGIN_TEMPLATE_CATALOG -->
+登録テンプレート数: **10種**（`src/slide_engine/render_core_*.py` から自動同期）
+
+| ID | テンプレート名 | 左右分割 | 用途・構造制約 |
+| :--- | :--- | :---: | :--- |
+| `CORE-01` | Cover Slide | 不可 | プレゼンテーション表紙タイトル・サブタイトル・発表者・日付 |
+| `CORE-02` | Agenda / Section | 不可 | 目次・セクション中扉・現在地ハイライト (1〜8項目) |
+| `CORE-10` | Data Table | 対応 | 可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト |
+| `CORE-20` | Process Flow | 対応 | 時系列・業務ステップ・フェーズ移行 (2〜6段階) |
+| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ) |
+| `CORE-40` | 2x2 Matrix | 対応 | 縦軸・横軸ラベル付き4象限ポジショニングマップ |
+| `CORE-50` | Visual Guide Frame | 対応 | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
+| `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚) |
+| `CORE-70` | Comparison Box | 対応 | Before/After・As-Is/To-Be 比較ボックス (各列1〜6ポイント) |
+| `CORE-80` | Waterfall Chart | 対応 | 累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続) |
+<!-- END_TEMPLATE_CATALOG -->
 
 ---
 
@@ -190,30 +199,35 @@ docker compose run --rm engine \
 - 全社共通のフォントサイズや余白の変更 ➔ `src/slide_engine/core_base.py` の `SlideMaster` 定数を書き換えます。
 - 個別テンプレートの箱の割り方や比率の変更 ➔ `src/slide_engine/render_core_XX.py` の `render_core_xx` 関数を書き換えます。
 
-#### 手順2：開発ツールの実行（AIルール定義書の自動更新）
+#### 手順2：派生ファイルの自動同期（CLI / pre-commit / CI）
 
-修正後、必ず以下のコマンドを実行します。
+`python -m slide_engine.devtools --install-hooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。また、GitHub Web UI 等で直接 `render_core_XX.py` を追加・編集・削除した場合も、GitHub Actions（CI）が検証通過後に派生ファイルを自動コミットします。
+
+手動で即時生成・確認する場合は以下のコマンドを実行します（`slide-engine-devtools` コマンドも同義です）。
 
 ```bash
 python -m slide_engine.devtools
 ```
 
-このモジュールが全テンプレートの新しい枠寸法と固定フォントサイズをフックして逆算し、以下を自動出力します。
+このモジュールが全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下を一括同期します。
 
 - `artifacts/AI_SLIDE_RULES.md`（最新の推奨文字数が反映されたAI用プロンプト仕様書）
+- `examples/sample_deck.json`（登録済み全テンプレートの標準・高密度・左右分割サンプルJSON）
+- `README.md`（標準テンプレートカタログ一覧テーブルおよび登録数）
 - `artifacts/visual_check_deck.pptx`（最新の推奨文字数を詰め込んだ目視確認用スライド）
 
 #### 手順3：目視確認と品質検査（Type / Lint / Test）
 
 1. `artifacts/visual_check_deck.pptx` をPowerPointで開き、変更後のフォントサイズや余白でテキストが枠内に美しく収まっていることを視覚的に確認します。
-2. 以下のコマンドでコード品質とテストを検証します。
+2. 以下のコマンドでコード品質・テスト・差分ゼロ（`--check`）を検証します。
 
 ```bash
 mypy src tests
 ruff check src tests
 pytest tests/ -v
+python -m slide_engine.devtools --check
 ```
 
 #### 手順4：コミットとプルリクエスト
 
-変更した `.py` ファイルと、自動更新された `artifacts/AI_SLIDE_RULES.md` をセットでコミットしてプルリクエストを作成します。
+変更した `.py` ファイルと、自動同期された `artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` をコミットしてプルリクエストを作成します（pre-commit フック有効時は自動ステージングされます）。

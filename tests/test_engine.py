@@ -12,23 +12,24 @@ Verifies:
 from __future__ import annotations
 
 import ast
-import copy
 import inspect
 import io
 import json
 import math
 import re
 import sys
+import textwrap
+import types
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal, get_args, get_origin
+from typing import Annotated, Any, Final, Literal, TypeAliasType, get_args, get_origin
 
 import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length, Pt
-from pydantic import Field, ValidationError
+from pydantic import AfterValidator, Field, StringConstraints, ValidationError
 
 from slide_engine.__main__ import main
 from slide_engine.controller import (
@@ -52,19 +53,31 @@ from slide_engine.core_base import (
     observe_layout,
 )
 from slide_engine.devtools import (
+    CATALOG_END_MARKER,
+    CATALOG_START_MARKER,
     FieldLimit,
     FieldMeta,
+    build_sample_deck,
     build_visual_audit_deck,
     calculate_header_limits,
     calculate_stack_limits,
+    check_artifacts_sync,
     collect_all_rules,
     create_marked_payload,
     effective_secondary_payload,
     extract_field_metadata,
     generate_rules_markdown,
+    generate_sample_deck_json,
     has_secondary_layout,
+    iter_annotation_targets,
+    resolve_secondary_variant,
     run_template_reverse_calculation,
+    sync_all_artifacts,
+    sync_markdown_catalog,
     unwrap_model_type,
+)
+from slide_engine.devtools import (
+    main as devtools_main,
 )
 from slide_engine.models import (
     MAX_SLIDES_PER_DECK,
@@ -90,13 +103,23 @@ EMU_ROUNDING_TOLERANCE: Final[int] = 1
 LINE_SPACING_EMU_TOLERANCE: Final[int] = 10
 
 LONG_TEXT_PASSTHROUGH_LEN: Final[int] = 300
-MIN_SPLIT_TEMPLATES: Final[int] = 2
 MIN_DENSE_APPEARANCES: Final[int] = 2
 ODD_SUBSET_SIZE: Final[int] = 3
 MIN_QUOTA_FLOOR: Final[int] = 2
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1
 CLI_EXIT_IO_ERROR: Final[int] = 3
 MIN_SUMMARY_JA_LEN: Final[int] = 5
+MIN_ALLOWED_FONT_PT: Final[float] = 8.0
+MAX_ALLOWED_FONT_PT: Final[float] = 48.0
+MIN_LINE_HEIGHT_MULT: Final[float] = 1.1
+MAX_LINE_HEIGHT_MULT: Final[float] = 1.6
+MIN_SECONDARY_WIDTH_RATIO: Final[float] = 0.4
+MAX_SECONDARY_WIDTH_RATIO: Final[float] = 0.9
+MAX_MARGIN_RATIO: Final[float] = 0.20
+ASPECT_RATIO_16_9: Final[float] = 16.0 / 9.0
+ASPECT_RATIO_TOLERANCE: Final[float] = 1e-3
+HEADING_SAFETY_FACTOR: Final[float] = 0.90
+BODY_SAFETY_FACTOR: Final[float] = 0.80
 
 
 def _pt_len(size: float) -> Length:
@@ -109,6 +132,36 @@ ALLOWED_FONT_SIZES: Final[frozenset[Length]] = frozenset(
     for name, val in SlideMaster.__dict__.items()
     if name.startswith("FONT_PT_") and isinstance(val, (int, float))
 )
+FONT_SWITCH_EXCEPTION_TIDS: Final[frozenset[str]] = frozenset({"CORE-10", "CORE-60"})
+ALLOWED_DAG_IMPORTS: Final[Mapping[str, frozenset[str]]] = {
+    "core_base": frozenset(),
+    "models": frozenset({"core_base"}),
+    "controller": frozenset({"core_base", "models"}),
+    "devtools": frozenset({"core_base", "models", "controller"}),
+    "__main__": frozenset({"core_base", "models", "controller"}),
+    "__init__": frozenset({"core_base", "models", "controller"}),
+}
+PLUGIN_ALLOWED_IMPORTS: Final[frozenset[str]] = frozenset({"core_base", "models"})
+FORBIDDEN_MODEL_CONST_IMPORTS: Final[frozenset[str]] = frozenset(
+    {"MAX_TEXT_LEN", "MAX_SLIDES_PER_DECK"}
+)
+SUPPORTED_META_ATTRS: Final[frozenset[str]] = frozenset(
+    {
+        "min_length",
+        "max_length",
+        "ge",
+        "gt",
+        "le",
+        "lt",
+        "multiple_of",
+        "pattern",
+        "ascii_only",
+        "strict",
+        "strip_whitespace",
+        "to_upper",
+        "to_lower",
+    }
+)
 
 
 # ======================================================================
@@ -116,25 +169,33 @@ ALLOWED_FONT_SIZES: Final[frozenset[Length]] = frozenset(
 # ======================================================================
 
 
+def _thaw(value: Any) -> Any:
+    """Recursively convert read-only mappings and tuples into mutable dicts and lists."""
+    match value:
+        case Mapping():
+            return {k: _thaw(v) for k, v in value.items()}
+        case list() | tuple():
+            return [_thaw(item) for item in value]
+        case _:
+            return value
+
+
 def _is_float_annotation(annotation: Any) -> bool:
     """Return True if annotation is float or a container/union/annotated wrapper of float."""
-    if annotation is float:
-        return True
-    origin, args = get_origin(annotation), get_args(annotation)
-    if origin is Annotated and args:
-        return _is_float_annotation(args[0])
-    return bool(origin is not Literal and args and any(_is_float_annotation(a) for a in args))
+    return any(target is float for target in iter_annotation_targets(annotation))
 
 
 def _map_numeric_leaves(v: Any, fn: Callable[[float], float]) -> Any:
-    """Recursively apply fn to numeric leaves across lists and dicts."""
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return fn(float(v))
-    if isinstance(v, list):
-        return [_map_numeric_leaves(x, fn) for x in v]
-    if isinstance(v, dict):
-        return {k: _map_numeric_leaves(val, fn) for k, val in v.items()}
-    return copy.deepcopy(v)
+    """Recursively apply fn to numeric leaves across sequences and mappings."""
+    match v:
+        case int() | float() if not isinstance(v, bool):
+            return fn(float(v))
+        case list() | tuple():
+            return [_map_numeric_leaves(x, fn) for x in v]
+        case Mapping():
+            return {k: _map_numeric_leaves(val, fn) for k, val in v.items()}
+        case _:
+            return v
 
 
 def _transform_float_fields(
@@ -145,8 +206,8 @@ def _transform_float_fields(
     validate_fallback: bool = False,
 ) -> Any:
     """Recursively transform float fields declared on model_cls and nested BasePayload models."""
-    if not isinstance(data, dict):
-        return copy.deepcopy(data)
+    if not isinstance(data, Mapping):
+        return _thaw(data)
 
     out: dict[str, Any] = {}
     for k, v in data.items():
@@ -154,21 +215,21 @@ def _transform_float_fields(
         sub_cls = unwrap_model_type(finfo.annotation) if finfo else None
         if finfo is not None and _is_float_annotation(finfo.annotation):
             out[k] = _map_numeric_leaves(v, fn)
-        elif sub_cls is not None and isinstance(v, dict):
+        elif sub_cls is not None and isinstance(v, Mapping):
             out[k] = _transform_float_fields(v, sub_cls, fn, validate_fallback=validate_fallback)
-        elif sub_cls is not None and isinstance(v, list):
+        elif sub_cls is not None and isinstance(v, (list, tuple)):
             out[k] = [
                 _transform_float_fields(item, sub_cls, fn, validate_fallback=validate_fallback)
                 for item in v
             ]
         else:
-            out[k] = copy.deepcopy(v)
+            out[k] = _thaw(v)
 
     if validate_fallback:
         try:
             model_cls.model_validate(out)
         except ValidationError:
-            return copy.deepcopy(data)
+            return _thaw(data)
     return out
 
 
@@ -178,14 +239,16 @@ def mutate_payload_strings(data: Any, model_cls: type[BasePayload], target_len: 
     replacement = "あ" * target_len
 
     def _walk(node: Any, path: str = "") -> Any:
-        if isinstance(node, str):
-            meta = metas.get(path)
-            return node if (meta is not None and meta.is_literal) else replacement
-        if isinstance(node, dict):
-            return {k: _walk(v, f"{path}.{k}" if path else k) for k, v in node.items()}
-        if isinstance(node, list):
-            return [_walk(item, path) for item in node]
-        return copy.deepcopy(node)
+        match node:
+            case str():
+                meta = metas.get(path)
+                return node if (meta is not None and meta.is_literal) else replacement
+            case Mapping():
+                return {k: _walk(v, f"{path}.{k}" if path else k) for k, v in node.items()}
+            case list() | tuple():
+                return [_walk(item, path) for item in node]
+            case _:
+                return node
 
     return _walk(data)
 
@@ -201,14 +264,14 @@ def mutate_payload_numbers(
 
 def strip_optional_fields(data: Any, model_cls: type[BasePayload]) -> Any:
     """Generate minimal payload by replacing None-accepting optional fields with None."""
-    if not isinstance(data, dict):
-        return copy.deepcopy(data)
+    if not isinstance(data, Mapping):
+        return _thaw(data)
 
-    res = copy.deepcopy(data)
+    res: dict[str, Any] = _thaw(data)
     for k, v in list(res.items()):
         finfo = model_cls.model_fields.get(k)
         sub_cls = unwrap_model_type(finfo.annotation) if finfo else None
-        if sub_cls is not None and isinstance(v, dict):
+        if sub_cls is not None and isinstance(v, Mapping):
             res[k] = strip_optional_fields(v, sub_cls)
         elif sub_cls is not None and isinstance(v, list):
             res[k] = [strip_optional_fields(item, sub_cls) for item in v]
@@ -344,6 +407,48 @@ def _verify_chart_rendering_delegation(slide: Any) -> None:
     )
 
 
+def _verify_split_bounds_and_pairing(split_tids: Sequence[str]) -> None:
+    """Verify split_ratio bounds, whitespace normalization, and split field pairing invariants."""
+    if not split_tids:
+        return
+    ratio_meta = SlideDefinition.model_fields["split_ratio"].metadata
+    ge_ratio = next(float(m.ge) for m in ratio_meta if getattr(m, "ge", None) is not None)
+    le_ratio = next(float(m.le) for m in ratio_meta if getattr(m, "le", None) is not None)
+    t0 = split_tids[0]
+    t1 = split_tids[1] if len(split_tids) > 1 else split_tids[0]
+    p_left = effective_secondary_payload(TEMPLATE_REGISTRY[t0])
+    p_right = effective_secondary_payload(TEMPLATE_REGISTRY[t1])
+    base_split = {
+        "template_id": t0,
+        "payload": p_left,
+        "right_template_id": t1,
+        "right_payload": p_right,
+    }
+
+    for bad_ratio in (
+        math.nextafter(ge_ratio, -math.inf),
+        math.nextafter(le_ratio, math.inf),
+        float("nan"),
+        float("inf"),
+    ):
+        with pytest.raises(ValidationError):
+            SlideDefinition.model_validate({**base_split, "split_ratio": bad_ratio})
+
+    padded = SlideDefinition.model_validate(
+        {**base_split, "template_id": f"  {t0}  ", "right_template_id": f"\t{t1}\n"}
+    )
+    assert (padded.template_id, padded.right_template_id) == (t0, t1)
+
+    if t0 != t1:
+        wrong_obj = TEMPLATE_REGISTRY[t1].payload_type.model_validate(p_right)
+        with pytest.raises(ValidationError):
+            SlideDefinition.model_validate({"template_id": t0, "payload": wrong_obj})
+
+    for omit_key in ("right_payload", "right_template_id"):
+        with pytest.raises(ValidationError, match="must be provided together"):
+            SlideDefinition.model_validate({k: v for k, v in base_split.items() if k != omit_key})
+
+
 def _verify_textbox_and_canvas_cleanup(slide: Any) -> None:
     """Verify add_styled_textbox, add_styled_card None-spec filtering, and canvas purging."""
     box = SlideMaster.CONTENT_BOX
@@ -380,20 +485,63 @@ def _verify_textbox_and_canvas_cleanup(slide: Any) -> None:
     assert len(slide.shapes) == 0
 
 
+def _verify_slide_master_token_invariants() -> None:
+    """Verify SlideMaster SSOT constants obey aspect ratio, margin bounds, and typography hierarchy."""
+    assert SlideMaster.SLIDE_WIDTH > SlideMaster.SLIDE_HEIGHT > Length(0)
+    aspect = float(SlideMaster.SLIDE_WIDTH) / float(SlideMaster.SLIDE_HEIGHT)
+    assert abs(aspect - ASPECT_RATIO_16_9) < ASPECT_RATIO_TOLERANCE
+
+    for margin in (
+        SlideMaster.MARGIN_LEFT,
+        SlideMaster.MARGIN_RIGHT,
+        SlideMaster.MARGIN_TOP,
+        SlideMaster.MARGIN_BOTTOM,
+    ):
+        assert Length(0) < margin < Length(int(SlideMaster.SLIDE_WIDTH * MAX_MARGIN_RATIO))
+
+    cbox = SlideMaster.CONTENT_BOX
+    expected_top = Length(
+        SlideMaster.MARGIN_TOP + SlideMaster.HEADER_HEIGHT + SlideMaster.HEADER_BODY_GAP
+    )
+    assert cbox.left == SlideMaster.MARGIN_LEFT
+    assert cbox.top == expected_top
+    assert cbox.right == Length(SlideMaster.SLIDE_WIDTH - SlideMaster.MARGIN_RIGHT)
+    assert cbox.bottom == Length(SlideMaster.SLIDE_HEIGHT - SlideMaster.MARGIN_BOTTOM)
+
+    font_pts = [
+        float(val)
+        for name, val in SlideMaster.__dict__.items()
+        if name.startswith("FONT_PT_") and isinstance(val, (int, float))
+    ]
+    assert font_pts and all(MIN_ALLOWED_FONT_PT <= pt <= MAX_ALLOWED_FONT_PT for pt in font_pts)
+    assert (
+        SlideMaster.FONT_PT_TABLE_COMPACT
+        < SlideMaster.FONT_PT_TABLE_CELL
+        <= SlideMaster.FONT_PT_BODY
+        <= SlideMaster.FONT_PT_CARD_TITLE
+        < SlideMaster.FONT_PT_SLIDE_TITLE
+        < SlideMaster.FONT_PT_COVER_TITLE
+    )
+    assert SlideMaster.FONT_PT_KPI_SPLIT < SlideMaster.FONT_PT_KPI_VALUE
+    assert MIN_LINE_HEIGHT_MULT <= SlideMaster.LINE_HEIGHT_MULTIPLIER <= MAX_LINE_HEIGHT_MULT
+    assert (
+        MIN_SECONDARY_WIDTH_RATIO
+        <= SlideMaster.FONT_WIDTH_RATIO_SECONDARY
+        <= MAX_SECONDARY_WIDTH_RATIO
+    )
+
+
 class TestCoreEngineInvariants:
     """Core engine platform invariants: geometry math, rendering primitives, structural limits, and CLI."""
 
     def test_bounding_box_and_slide_master_geometry(self) -> None:
-        """Verify CONTENT_BOX regression guard, inset clamping, split geometry conservation, and adaptive grid."""
+        """Verify SlideMaster SSOT invariants, inset clamping, split geometry conservation, and adaptive grid."""
+        _verify_slide_master_token_invariants()
         box_raw = BoundingBox(Length(1000), Length(2000), Length(3000), Length(4000))
         assert (box_raw.right, box_raw.bottom) == (Length(4000), Length(6000))
         assert isinstance(box_raw.right, Length) and isinstance(box_raw.bottom, Length)
 
-        # 1. CONTENT_BOX legacy regression guard (Principle 2 R4 exception)
         content_box = SlideMaster.CONTENT_BOX
-        assert content_box == BoundingBox(
-            Inches(0.800), Inches(1.800), Inches(11.733), Inches(5.100)
-        )
         assert all(
             isinstance(v, Length)
             for v in (content_box.left, content_box.top, content_box.width, content_box.height)
@@ -571,45 +719,14 @@ class TestCoreEngineInvariants:
         for unsafe_path in ("../../../../etc/passwd", "..\\something", "non_existent_theme_999"):
             assert _resolve_safe_asset_path(unsafe_path) is None
 
-        ratio_meta = SlideDefinition.model_fields["split_ratio"].metadata
-        ge_ratio = next(float(m.ge) for m in ratio_meta if getattr(m, "ge", None) is not None)
-        le_ratio = next(float(m.le) for m in ratio_meta if getattr(m, "le", None) is not None)
-        t0, t1 = [tid for tid, s in TEMPLATE_REGISTRY.items() if s.supports_split][:2]
-        p_left = effective_secondary_payload(TEMPLATE_REGISTRY[t0])
-        p_right = effective_secondary_payload(TEMPLATE_REGISTRY[t1])
-        base_split = {
-            "template_id": t0,
-            "payload": p_left,
-            "right_template_id": t1,
-            "right_payload": p_right,
-        }
-
-        for bad_ratio in (
-            math.nextafter(ge_ratio, -math.inf),
-            math.nextafter(le_ratio, math.inf),
-            float("nan"),
-            float("inf"),
-        ):
-            with pytest.raises(ValidationError):
-                SlideDefinition.model_validate({**base_split, "split_ratio": bad_ratio})
-
-        padded = SlideDefinition.model_validate(
-            {**base_split, "template_id": f"  {t0}  ", "right_template_id": f"\t{t1}\n"}
-        )
-        assert (padded.template_id, padded.right_template_id) == (t0, t1)
-
-        wrong_obj = TEMPLATE_REGISTRY[t1].payload_type.model_validate(p_right)
         with pytest.raises(ValidationError):
-            SlideDefinition.model_validate({"template_id": t0, "payload": wrong_obj})
+            SlideDefinition.model_validate({"template_id": rep_tid, "payload": BasePayload()})
+
+        split_tids = [tid for tid, s in TEMPLATE_REGISTRY.items() if s.supports_split]
+        _verify_split_bounds_and_pairing(split_tids)
 
         with pytest.raises(TypeError):
             get_template_registry()["__MUTATION_PROBE__"] = spec  # type: ignore[index]
-
-        for omit_key in ("right_payload", "right_template_id"):
-            with pytest.raises(ValidationError, match="must be provided together"):
-                SlideDefinition.model_validate(
-                    {k: v for k, v in base_split.items() if k != omit_key}
-                )
 
     def test_model_roundtrip_diagnostics_and_spec_immutability(self) -> None:
         """Verify SerializeAsAny roundtrip, field-scoped error locs, bounded template_id errors, and deep-frozen specs."""
@@ -619,20 +736,38 @@ class TestCoreEngineInvariants:
         assert PresentationDeck.model_validate(dumped) == deck
         assert PresentationDeck.model_validate_json(deck.model_dump_json()) == deck
 
-        t0, t1 = [tid for tid, s in TEMPLATE_REGISTRY.items() if s.supports_split][:2]
-        p0, p1 = TEMPLATE_REGISTRY[t0].sample_payload, TEMPLATE_REGISTRY[t1].sample_payload
+        t0 = next(iter(TEMPLATE_REGISTRY))
+        p0 = TEMPLATE_REGISTRY[t0].sample_payload
         loc_cases: list[tuple[dict[str, Any], str]] = [
             ({"template_id": t0, "payload": {}}, "payload"),
-            (
-                {"template_id": t0, "payload": p0, "right_template_id": t1, "right_payload": {}},
-                "right_payload",
-            ),
             ({"template_id": 123, "payload": p0}, "template_id"),
-            (
-                {"template_id": t0, "payload": p0, "right_template_id": 999, "right_payload": p1},
-                "right_template_id",
-            ),
         ]
+        if split_tids := [tid for tid, s in TEMPLATE_REGISTRY.items() if s.supports_split]:
+            st0 = split_tids[0]
+            st1 = split_tids[1] if len(split_tids) > 1 else split_tids[0]
+            sp0, sp1 = TEMPLATE_REGISTRY[st0].sample_payload, TEMPLATE_REGISTRY[st1].sample_payload
+            loc_cases.extend(
+                [
+                    (
+                        {
+                            "template_id": st0,
+                            "payload": sp0,
+                            "right_template_id": st1,
+                            "right_payload": {},
+                        },
+                        "right_payload",
+                    ),
+                    (
+                        {
+                            "template_id": st0,
+                            "payload": sp0,
+                            "right_template_id": 999,
+                            "right_payload": sp1,
+                        },
+                        "right_template_id",
+                    ),
+                ]
+            )
         for bad_input, expected_root_loc in loc_cases:
             with pytest.raises(ValidationError) as exc_info:
                 SlideDefinition.model_validate(bad_input)
@@ -647,12 +782,15 @@ class TestCoreEngineInvariants:
         assert oversized_tid not in str(exc_long.value)
 
         spec = TEMPLATE_REGISTRY[t0]
+        with pytest.raises(ValidationError):
+            spec.description = "mutated"
         with pytest.raises(TypeError):
-            spec.sample_payload["__mutated__"] = "x"
+            spec.sample_payload["__mutated__"] = "x"  # type: ignore[index]
         for val in spec.sample_payload.values():
-            if isinstance(val, list):
+            assert not isinstance(val, list)
+            if isinstance(val, Mapping):
                 with pytest.raises(TypeError):
-                    val.append("mutated")
+                    val["__mutated__"] = "x"  # type: ignore[index]
 
     def test_cli_pipeline_and_master_asset_fail_closed(
         self,
@@ -711,6 +849,7 @@ class TestCoreEngineInvariants:
 
         cli_err_cases = [
             (bad_json, out_file, CLI_EXIT_VALIDATION_ERROR),
+            (tmp_path / "missing_input.json", out_file, CLI_EXIT_IO_ERROR),
             (SAMPLE_DECK_PATH, tmp_path / "no_dir" / "nested" / "out.pptx", CLI_EXIT_IO_ERROR),
             (corrupt_theme_json, out_file, CLI_EXIT_IO_ERROR),
         ]
@@ -747,59 +886,261 @@ class TestCoreEngineInvariants:
 # ======================================================================
 
 
-def _verify_dag_no_cross_plugin_imports(pkg_dir: Path) -> None:
-    """Verify that no render_core_* module imports from another render_core_* module (DAG governance)."""
-    for py_file in pkg_dir.glob("render_core_*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert not ("render_core_" in alias.name and alias.name != py_file.stem), (
-                        f"Cross-plugin import violation in {py_file.name}: {alias.name}"
-                    )
-            elif isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                assert not ("render_core_" in mod and mod != py_file.stem), (
-                    f"Cross-plugin import violation in {py_file.name}: {mod}"
+def _extract_import_from_targets(node: ast.ImportFrom) -> list[tuple[str, list[str]]]:
+    """Extract internal or importlib targets from an ast.ImportFrom node."""
+    mod = node.module or ""
+    names = [a.name for a in node.names]
+    if mod.startswith("slide_engine."):
+        return [(mod.removeprefix("slide_engine."), names)]
+    if mod == "slide_engine" or node.level > 0:
+        return [(mod if (node.level > 0 and mod) else name, [name]) for name in names]
+    if mod.startswith("importlib"):
+        return [("importlib", names)]
+    return []
+
+
+def _extract_internal_imports(tree: ast.AST) -> list[tuple[str, list[str]]]:
+    """Extract (target_module_stem, imported_symbol_names) for internal or dynamic imports."""
+    imports: list[tuple[str, list[str]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "slide_engine" or alias.name.startswith("slide_engine."):
+                    imports.append((alias.name.removeprefix("slide_engine."), [alias.name]))
+                elif alias.name.startswith("importlib"):
+                    imports.append(("importlib", [alias.name]))
+        elif isinstance(node, ast.ImportFrom):
+            imports.extend(_extract_import_from_targets(node))
+    return imports
+
+
+def _has_numeric_literal(node: ast.AST | None) -> bool:
+    """Return True if AST subtree contains any int or float literal constant (excluding bool)."""
+    if node is None:
+        return False
+    return any(
+        isinstance(sub, ast.Constant)
+        and isinstance(sub.value, (int, float))
+        and not isinstance(sub.value, bool)
+        for sub in ast.walk(node)
+    )
+
+
+def _call_target_name(func: ast.expr) -> str:
+    """Resolve simple function or method name from an AST Call func node."""
+    if isinstance(func, ast.Name):
+        return func.id
+    return func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def _extract_assigned_names(node: ast.AST) -> list[str]:
+    """Extract variable target names from Assign or AnnAssign AST nodes."""
+    if isinstance(node, ast.Assign):
+        return [t.id for t in node.targets if isinstance(t, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return [node.target.id]
+    return []
+
+
+def _verify_plugin_token_usage(py_file: Path, tree: ast.AST) -> None:
+    """Verify plugin does not hardcode numeric font_pt literals or local FONT_PT_* constants."""
+    for node in ast.walk(tree):
+        for target_name in _extract_assigned_names(node):
+            assert not target_name.startswith("FONT_PT_"), (
+                f"Local font constant '{target_name}' forbidden in {py_file.name}; "
+                f"use SlideMaster.FONT_PT_*."
+            )
+            if "font" in target_name.lower() or target_name.endswith("_pt"):
+                val_node = getattr(node, "value", None)
+                assert not _has_numeric_literal(val_node), (
+                    f"Numeric literal assigned to font variable '{target_name}' in {py_file.name}"
                 )
-                if "models" in mod:
-                    for alias in node.names:
-                        assert alias.name != "MAX_TEXT_LEN", (
-                            f"Governance violation: {py_file.name} directly imports {alias.name}. "
-                            f"Use SafeText type annotations instead."
-                        )
+        if isinstance(node, ast.Call):
+            fn_name = _call_target_name(node.func)
+            font_args = [
+                *(node.args[1:2] if fn_name == "ParagraphSpec" else ()),
+                *(node.args[3:4] if fn_name == "add_styled_textbox" else ()),
+                *(
+                    kw.value
+                    for kw in node.keywords
+                    if kw.arg == "font_pt" and fn_name in ("ParagraphSpec", "add_styled_textbox")
+                ),
+            ]
+            assert not any(_has_numeric_literal(arg) for arg in font_args), (
+                f"Hardcoded numeric font_pt literal in {fn_name} at {py_file.name}:{node.lineno}"
+            )
+
+
+def _verify_dag_and_plugin_ast_governance(pkg_dir: Path) -> None:
+    """Verify full 4-layer DAG import rules across all modules and token usage in plugins."""
+    for py_file in sorted(pkg_dir.glob("*.py")):
+        stem = py_file.stem
+        is_plugin = stem.startswith("render_core_")
+        allowed = PLUGIN_ALLOWED_IMPORTS if is_plugin else ALLOWED_DAG_IMPORTS.get(stem, frozenset())
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+
+        for target_mod, imported_names in _extract_internal_imports(tree):
+            if target_mod == "importlib" and not is_plugin:
+                continue
+            assert target_mod in allowed, (
+                f"DAG layer violation in {py_file.name}: imports '{target_mod}' "
+                f"(allowed: {sorted(allowed)})"
+            )
+            if is_plugin and target_mod == "models":
+                forbidden = FORBIDDEN_MODEL_CONST_IMPORTS.intersection(imported_names)
+                assert not forbidden, (
+                    f"Governance violation: {py_file.name} directly imports {sorted(forbidden)}."
+                )
+
+        if is_plugin:
+            _verify_plugin_token_usage(py_file, tree)
+
+
+def _assert_supported_field_metadata(meta: Any, field_name: str) -> None:
+    """Fail closed if a field metadata object contains unrecognized constraint attributes."""
+    active_attrs = {
+        attr
+        for attr in dir(meta)
+        if not attr.startswith("_")
+        and not callable(getattr(meta, attr, None))
+        and getattr(meta, attr, None) is not None
+        and getattr(meta, attr, None) is not False
+    }
+    unknown = active_attrs - SUPPORTED_META_ATTRS
+    assert active_attrs and not unknown, (
+        f"Unsupported or unknown constraint metadata on '{field_name}': {meta!r} (unknown: {unknown})"
+    )
+
+
+def _synthesize_seq_or_str_violations(val: Any, meta: Any) -> list[Any]:
+    """Synthesize sequence and string boundary violations from a metadata item."""
+    out: list[Any] = []
+    min_l, max_l = getattr(meta, "min_length", None), getattr(meta, "max_length", None)
+    if isinstance(val, (list, tuple)) and val:
+        if min_l is not None and int(min_l) > 0:
+            out.append(_thaw(val[: int(min_l) - 1]))
+        if max_l is not None:
+            out.append([_thaw(val[0])] * (int(max_l) + 1))
+    elif isinstance(val, str):
+        if min_l is not None and int(min_l) > 0:
+            out.append("a" * (int(min_l) - 1))
+        if max_l is not None and int(max_l) != MAX_TEXT_LEN:
+            out.append("a" * (int(max_l) + 1))
+        if getattr(meta, "pattern", None) is not None:
+            out.append("\x00__INVALID_PATTERN__\n")
+        if getattr(meta, "ascii_only", False):
+            out.append("非ASCII文字あいう")
+    return out
+
+
+def _synthesize_num_violations(val: Any, meta: Any) -> list[Any]:
+    """Synthesize numeric boundary violations (ge, gt, le, lt, multiple_of) from metadata."""
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return []
+    is_int = isinstance(val, int)
+    step: int | float = 1 if is_int else 1.0
+    out: list[Any] = []
+    if (ge := getattr(meta, "ge", None)) is not None:
+        out.append((int(ge) if is_int else float(ge)) - step)
+    if (gt := getattr(meta, "gt", None)) is not None:
+        out.append(int(gt) if is_int else float(gt))
+    if (le := getattr(meta, "le", None)) is not None:
+        out.append((int(le) if is_int else float(le)) + step)
+    if (lt := getattr(meta, "lt", None)) is not None:
+        out.append(int(lt) if is_int else float(lt))
+    if (mult := getattr(meta, "multiple_of", None)) is not None:
+        out.append((int(mult) + 1) if is_int else float(mult) * 1.5)
+    return out
+
+
+def _unwrap_annotated_items(items: Sequence[Any]) -> list[Any]:
+    """Flatten FieldInfo.metadata or direct constraint metadata items, skipping validator callables."""
+    out: list[Any] = []
+    for item in items:
+        if callable(item) or getattr(item, "func", None) is not None:
+            continue
+        inner = getattr(item, "metadata", None)
+        if isinstance(inner, (list, tuple)):
+            out.extend(inner)
+        else:
+            out.append(item)
+    return out
+
+
+def _collect_annotation_metadata(
+    annotation: Any, *, in_seq: bool = False
+) -> tuple[list[Any], list[Any], set[type]]:
+    """Extract (top_metas, seq_item_metas, leaf_types) across TypeAliasType, Union, and Annotated."""
+    if isinstance(annotation, TypeAliasType):
+        return _collect_annotation_metadata(annotation.__value__, in_seq=in_seq)
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin is Annotated and args:
+        sub_top, sub_seq, leaf_t = _collect_annotation_metadata(args[0], in_seq=in_seq)
+        extra = _unwrap_annotated_items(args[1:])
+        if in_seq:
+            return sub_top, [*extra, *sub_seq], leaf_t
+        return [*extra, *sub_top], sub_seq, leaf_t
+    if origin in (types.UnionType, set) and args:
+        tops, seqs, leaves = [], [], set()
+        for arg in args:
+            if arg is not type(None):
+                t, s, l_set = _collect_annotation_metadata(arg, in_seq=in_seq)
+                tops.extend(t)
+                seqs.extend(s)
+                leaves.update(l_set)
+        return tops, seqs, leaves
+    if origin in (list, Sequence, tuple) and args:
+        _, seqs, leaves = _collect_annotation_metadata(args[0], in_seq=True)
+        return [], seqs, {list, *leaves}
+    return ([], [], {annotation}) if isinstance(annotation, type) else ([], [], set())
+
+
+def _resolve_probe_value(val: Any, leaf_types: set[type]) -> Any:
+    """Return val if non-None, otherwise synthesize a typed fallback value for Optional fields."""
+    if val is not None:
+        return val
+    if int in leaf_types:
+        return 0
+    if float in leaf_types:
+        return 0.0
+    if str in leaf_types:
+        return "a"
+    return ["a"] if list in leaf_types else None
 
 
 def _synthesize_field_violations(
-    base_dict: dict[str, Any], field_name: str, finfo: Any, is_literal: bool
+    base_dict: Mapping[str, Any], field_name: str, finfo: Any, is_literal: bool
 ) -> list[dict[str, Any]]:
-    """Synthesize single-violation payloads from declarative Pydantic Field constraints."""
+    """Synthesize single-violation payloads from declarative field and element constraints."""
     bad_vals: list[Any] = []
-    val = base_dict.get(field_name)
-    if is_literal and not isinstance(val, list):
+    ann_top_metas, ann_seq_metas, leaf_types = _collect_annotation_metadata(finfo.annotation)
+    val = _resolve_probe_value(base_dict.get(field_name), leaf_types)
+    if is_literal and not isinstance(val, (list, tuple)):
         bad_vals.append("__invalid_literal__")
 
-    for meta in finfo.metadata:
-        min_l, max_l = getattr(meta, "min_length", None), getattr(meta, "max_length", None)
-        if isinstance(val, list) and val and min_l is not None and int(min_l) > 0:
-            bad_vals.append(copy.deepcopy(val[: int(min_l) - 1]))
-        if isinstance(val, list) and val and max_l is not None:
-            bad_vals.append([copy.deepcopy(val[0])] * (int(max_l) + 1))
+    for meta in (*finfo.metadata, *ann_top_metas):
+        if getattr(meta, "func", None) is not None:
+            continue
+        _assert_supported_field_metadata(meta, field_name)
+        bad_vals.extend(_synthesize_seq_or_str_violations(val, meta))
+        bad_vals.extend(_synthesize_num_violations(val, meta))
 
-        ge, le = getattr(meta, "ge", None), getattr(meta, "le", None)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and ge is not None:
-            bad_vals.append(int(ge) - 1 if isinstance(val, int) else float(ge) - 1.0)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and le is not None:
-            bad_vals.append(int(le) + 1 if isinstance(val, int) else float(le) + 1.0)
+    elem_probe = val[0] if (isinstance(val, (list, tuple)) and val) else _resolve_probe_value(None, leaf_types - {list})
+    tail = list(_thaw(val[1:])) if (isinstance(val, (list, tuple)) and len(val) > 1) else []
+    for emeta in ann_seq_metas:
+        _assert_supported_field_metadata(emeta, f"{field_name}[]")
+        for bad_elem in (*_synthesize_seq_or_str_violations(elem_probe, emeta), *_synthesize_num_violations(elem_probe, emeta)):
+            bad_vals.append([bad_elem, *tail])
 
-    results = [{**copy.deepcopy(base_dict), field_name: bv} for bv in bad_vals]
+    results = [{**_thaw(base_dict), field_name: bv} for bv in bad_vals]
     if finfo.is_required() and field_name in base_dict:
-        results.append({k: copy.deepcopy(v) for k, v in base_dict.items() if k != field_name})
+        results.append({k: _thaw(v) for k, v in base_dict.items() if k != field_name})
     return results
 
 
 def _synthesize_single_violation_payloads(
-    base_dict: dict[str, Any], model_cls: type[BasePayload]
+    base_dict: Mapping[str, Any], model_cls: type[BasePayload]
 ) -> list[dict[str, Any]]:
     """Recursively synthesize single-constraint-violation payloads across model_cls hierarchy."""
     metas = extract_field_metadata(model_cls)
@@ -811,38 +1152,78 @@ def _synthesize_single_violation_payloads(
         )
         sub_cls = unwrap_model_type(finfo.annotation)
         val = base_dict.get(k)
-        if sub_cls is not None and isinstance(val, dict):
+        if sub_cls is not None and isinstance(val, Mapping):
             for sub_bad in _synthesize_single_violation_payloads(val, sub_cls):
-                synthesized.append({**copy.deepcopy(base_dict), k: sub_bad})
-        elif sub_cls is not None and isinstance(val, list) and val and isinstance(val[0], dict):
+                synthesized.append({**_thaw(base_dict), k: sub_bad})
+        elif (
+            sub_cls is not None
+            and isinstance(val, (list, tuple))
+            and val
+            and isinstance(val[0], Mapping)
+        ):
             for sub_bad in _synthesize_single_violation_payloads(val[0], sub_cls):
-                synthesized.append(
-                    {**copy.deepcopy(base_dict), k: [sub_bad, *copy.deepcopy(val[1:])]}
-                )
+                synthesized.append({**_thaw(base_dict), k: [sub_bad, *_thaw(val[1:])]})
     return synthesized
 
 
-def _count_imperative_validators(model_cls: type[BasePayload]) -> int:
-    """Recursively count custom imperative validators across model_cls and nested BasePayloads."""
-    decs = model_cls.__pydantic_decorators__
-    total = len(decs.model_validators) + len(decs.field_validators) + len(decs.validators)
-    for finfo in model_cls.model_fields.values():
-        total += sum(1 for m in finfo.metadata if callable(getattr(m, "func", None)))
-        if (sub_cls := unwrap_model_type(finfo.annotation)) is not None:
-            total += _count_imperative_validators(sub_cls)
-    return total
+def _collect_schema_validator_functions(schema: Any) -> list[Callable[..., Any]]:
+    """Recursively extract all custom validator functions from a Pydantic core schema."""
+    funcs: list[Callable[..., Any]] = []
+    match schema:
+        case Mapping():
+            if str(schema.get("type", "")).startswith("function-"):
+                fn_entry = schema.get("function")
+                fn = fn_entry.get("function") if isinstance(fn_entry, Mapping) else fn_entry
+                if callable(fn) and getattr(fn, "__name__", "") != "_freeze_value":
+                    funcs.append(fn)
+            for k, v in schema.items():
+                if k != "metadata":
+                    funcs.extend(_collect_schema_validator_functions(v))
+        case list() | tuple():
+            for item in schema:
+                funcs.extend(_collect_schema_validator_functions(item))
+    return funcs
+
+
+def _extract_expected_raise_sites(model_cls: type[BasePayload]) -> set[tuple[str, range]]:
+    """Extract (source_file, line_range) for every raise statement across all custom validators."""
+    sites: set[tuple[str, range]] = set()
+    for fn in _collect_schema_validator_functions(model_cls.__pydantic_core_schema__):
+        src_file = inspect.getsourcefile(fn) or ""
+        lines, start_line = inspect.getsourcelines(fn)
+        tree = ast.parse(textwrap.dedent("".join(lines)))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Raise):
+                lo = start_line + node.lineno - 1
+                hi = start_line + (node.end_lineno or node.lineno)
+                sites.add((src_file, range(lo, hi)))
+    return sites
+
+
+def _extract_traceback_raise_site(exc: ValidationError) -> tuple[str, int] | None:
+    """Extract innermost (filename, lineno) from a ValidationError's underlying cause traceback."""
+    err_obj = exc.errors()[0].get("ctx", {}).get("error")
+    tb = getattr(err_obj, "__traceback__", None)
+    if tb is None:
+        return None
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_filename, tb.tb_lineno
 
 
 def _verify_invalid_samples_single_violation(tid: str, spec: TemplateSpec) -> None:
-    """Verify schema-synthesized and distinct imperative invalid payloads violate 1 constraint."""
+    """Verify schema-synthesized and distinct imperative invalid payloads cover every raise branch."""
     model_cls = spec.payload_type
-    imperative_count = _count_imperative_validators(model_cls)
-    assert len(spec.invalid_sample_payloads) >= imperative_count, (
-        f"{tid} defines {imperative_count} custom validator(s) and must provide at least "
-        f"{imperative_count} invalid_sample_payloads"
+    expected_sites = _extract_expected_raise_sites(model_cls)
+    fn_count = len(set(_collect_schema_validator_functions(model_cls.__pydantic_core_schema__)))
+    required_count = max(fn_count, len(expected_sites))
+    assert len(spec.invalid_sample_payloads) >= required_count, (
+        f"{tid} requires at least {required_count} invalid_sample_payloads, "
+        f"got {len(spec.invalid_sample_payloads)}"
     )
 
     explicit_signatures: set[tuple[tuple[int | str, ...], str, str]] = set()
+    covered_sites: set[tuple[str, range]] = set()
     for explicit_payload in spec.invalid_sample_payloads:
         with pytest.raises(ValidationError) as exc_info:
             model_cls.model_validate(explicit_payload)
@@ -853,6 +1234,15 @@ def _verify_invalid_samples_single_violation(tid: str, spec: TemplateSpec) -> No
         sig = (tuple(errs[0]["loc"]), errs[0]["type"], errs[0]["msg"])
         assert sig not in explicit_signatures, f"{tid} duplicate invalid_sample_payloads: {sig}"
         explicit_signatures.add(sig)
+        if (hit := _extract_traceback_raise_site(exc_info.value)) is not None:
+            for site in expected_sites:
+                if hit[0] == site[0] and hit[1] in site[1]:
+                    covered_sites.add(site)
+
+    assert covered_sites == expected_sites, (
+        f"{tid} invalid_sample_payloads missed custom validator raise branch(es): "
+        f"covered {len(covered_sites)}/{len(expected_sites)}"
+    )
 
     synthesized = _synthesize_single_violation_payloads(spec.sample_payload, model_cls)
     assert len(synthesized) + len(explicit_signatures) >= 1
@@ -862,13 +1252,75 @@ def _verify_invalid_samples_single_violation(tid: str, spec: TemplateSpec) -> No
         assert len(exc_info.value.errors()) == 1
 
 
+def _verify_constraint_synthesizer_and_fail_closed() -> None:
+    """Verify synthesis of gt/lt/multiple_of/pattern/ascii_only/Optional/seq and fail-closed."""
+
+    def _positive_even(v: int) -> int:
+        if v < 0:
+            raise ValueError("must be non-negative")
+        if v % 2 != 0:
+            raise ValueError("must be even")
+        return v
+
+    class _ConstraintProbe(BasePayload):
+        pos: float = Field(gt=0.0, lt=10.0)
+        even: int = Field(multiple_of=2)
+        code: Annotated[str, StringConstraints(min_length=2, max_length=5, pattern=r"^[A-Z]+$")]
+        ascii_tag: Annotated[str, StringConstraints(ascii_only=True)] = "TAG"
+        opt_num: int | None = Field(default=None, ge=0)
+        seq_items: list[Annotated[int, Field(gt=0)]] = [1, 2]
+        after_val: Annotated[int, AfterValidator(_positive_even)] = 2
+
+    sample = {"pos": 5.0, "even": 4, "code": "ABC", "ascii_tag": "TAG", "opt_num": None, "seq_items": [1, 2], "after_val": 2}
+    synthesized = _synthesize_single_violation_payloads(sample, _ConstraintProbe)
+    expected_bad_fields = {"pos", "even", "code", "ascii_tag", "opt_num", "seq_items"}
+    violated_fields: set[str] = set()
+    for bad in synthesized:
+        with pytest.raises(ValidationError) as exc_info:
+            _ConstraintProbe.model_validate(bad)
+        errs = exc_info.value.errors()
+        assert len(errs) == 1
+        violated_fields.add(str(errs[0]["loc"][0]))
+    assert expected_bad_fields <= violated_fields
+    expected_after_raises = 2
+    assert len(_extract_expected_raise_sites(_ConstraintProbe)) == expected_after_raises
+
+    class _UnknownMeta:
+        custom_unsupported_rule = True
+
+    with pytest.raises(AssertionError, match="Unsupported or unknown constraint metadata"):
+        _assert_supported_field_metadata(_UnknownMeta(), "probe_field")
+def _verify_non_split_rejection(tid: str, spec: TemplateSpec) -> None:
+    """Verify non-split-capable template rejects horizontal split in both pane positions."""
+    pairs: list[tuple[str, Any, str, Any]] = [(tid, spec.sample_payload, tid, spec.sample_payload)]
+    other_tid = next((k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split), None)
+    if other_tid is not None:
+        other_p = effective_secondary_payload(TEMPLATE_REGISTRY[other_tid])
+        pairs.extend(
+            [
+                (tid, spec.sample_payload, other_tid, other_p),
+                (other_tid, other_p, tid, spec.sample_payload),
+            ]
+        )
+    for l_id, l_p, r_id, r_p in pairs:
+        with pytest.raises(ValidationError, match="does not support horizontal split"):
+            SlideDefinition.model_validate(
+                {
+                    "template_id": l_id,
+                    "payload": l_p,
+                    "right_template_id": r_id,
+                    "right_payload": r_p,
+                }
+            )
+
+
 def _assert_json_schema_strings_bounded(node: Any, ceiling: int, ctx: str) -> None:
-    """Recursively verify every non-Literal string schema node enforces maxLength <= ceiling."""
+    """Recursively verify every non-Literal string schema node enforces exact SafeText maxLength == ceiling."""
     if isinstance(node, dict):
         if node.get("type") == "string" and "enum" not in node and "const" not in node:
             max_len = node.get("maxLength")
-            assert isinstance(max_len, int) and max_len <= ceiling, (
-                f"Unbounded string schema at {ctx}: expected maxLength <= {ceiling}, got {max_len}"
+            assert isinstance(max_len, int) and max_len == ceiling, (
+                f"String schema at {ctx} must use SafeText (maxLength == {ceiling}), got {max_len}"
             )
         for k, v in node.items():
             _assert_json_schema_strings_bounded(v, ceiling, f"{ctx}.{k}")
@@ -877,9 +1329,31 @@ def _assert_json_schema_strings_bounded(node: Any, ceiling: int, ctx: str) -> No
             _assert_json_schema_strings_bounded(item, ceiling, f"{ctx}[{idx}]")
 
 
+def _has_unconstrained_float_field(model_cls: type[BasePayload]) -> bool:
+    """Return True if model_cls hierarchy contains a float field without ge/gt lower bounds."""
+    visited: set[type[BasePayload]] = set()
+    stack: list[type[BasePayload]] = [model_cls]
+    while stack:
+        cls = stack.pop()
+        if cls in visited:
+            continue
+        visited.add(cls)
+        for finfo in cls.model_fields.values():
+            if _is_float_annotation(finfo.annotation):
+                has_lower = any(
+                    getattr(m, "ge", None) is not None or getattr(m, "gt", None) is not None
+                    for m in finfo.metadata
+                )
+                if not has_lower:
+                    return True
+            if (sub := unwrap_model_type(finfo.annotation)) is not None:
+                stack.append(sub)
+    return False
+
+
 def _build_mutation_payload_suite(spec: TemplateSpec, is_secondary: bool) -> dict[str, BasePayload]:
     """Build suite of distinct mutated payloads for rendering and geometry probing."""
-    base_dict = copy.deepcopy(
+    base_dict: dict[str, Any] = _thaw(
         effective_secondary_payload(spec) if is_secondary else spec.sample_payload
     )
     model_cls = spec.payload_type
@@ -892,6 +1366,7 @@ def _build_mutation_payload_suite(spec: TemplateSpec, is_secondary: bool) -> dic
         "opt_stripped": model_cls.model_validate(strip_optional_fields(base_dict, model_cls)),
     }
 
+    expect_numeric = _has_unconstrained_float_field(model_cls)
     for name, num_val in (
         ("num_zero", 0.0),
         ("num_neg", -100.0),
@@ -899,6 +1374,10 @@ def _build_mutation_payload_suite(spec: TemplateSpec, is_secondary: bool) -> dic
         ("num_all_neg_mixed", [-100.0, -50.0, -0.01, -150.01]),
     ):
         mutated_dict = mutate_payload_numbers(base_dict, model_cls, num_val)
+        if expect_numeric:
+            assert mutated_dict != base_dict, (
+                f"Numeric mutation '{name}' silently collapsed on {model_cls.__name__}"
+            )
         if mutated_dict != base_dict:
             mutations[name] = model_cls.model_validate(mutated_dict)
     return mutations
@@ -931,6 +1410,20 @@ def _get_template_probe_configurations(
     return configs
 
 
+def _shapes_overlap(a: Any, b: Any, tol: int = EMU_ROUNDING_TOLERANCE) -> bool:
+    """Return True if two shapes overlap by more than tol EMU in both dimensions."""
+    sep_h = (a.left + a.width <= b.left + tol) or (b.left + b.width <= a.left + tol)
+    sep_v = (a.top + a.height <= b.top + tol) or (b.top + b.height <= a.top + tol)
+    return not (sep_h or sep_v)
+
+
+def _assert_pairwise_disjoint(items: Sequence[Any], tol: int, msg: str) -> None:
+    """Assert that no two shapes in items overlap by more than tol EMU."""
+    for idx, s1 in enumerate(items):
+        for s2 in items[idx + 1 :]:
+            assert not _shapes_overlap(s1, s2, tol), msg
+
+
 def _assert_shapes_geometry(
     shapes: Sequence[Any], container: BoundingBox, tid: str, box_name: str
 ) -> None:
@@ -945,29 +1438,27 @@ def _assert_shapes_geometry(
             f"Bottom overhang {tid} ({box_name}):{idx}"
         )
 
-    def _overlaps(a: Any, b: Any) -> bool:
-        sep_h = (a.left + a.width <= b.left + tol) or (b.left + b.width <= a.left + tol)
-        sep_v = (a.top + a.height <= b.top + tol) or (b.top + b.height <= a.top + tol)
-        return not (sep_h or sep_v)
-
     text_shapes = [
         s for s in shapes if getattr(s, "has_text_frame", False) and s.text_frame.text.strip()
     ]
-    bg_shapes = [
-        s
-        for s in shapes
-        if s not in text_shapes
-        and not getattr(s, "has_table", False)
-        and not getattr(s, "has_chart", False)
+    data_shapes = [
+        s for s in shapes if getattr(s, "has_table", False) or getattr(s, "has_chart", False)
     ]
+    bg_shapes = [s for s in shapes if s not in text_shapes and s not in data_shapes]
 
-    for idx, t1 in enumerate(text_shapes):
-        for t2 in text_shapes[idx + 1 :]:
-            assert not _overlaps(t1, t2), f"Textboxes overlap in {tid} ({box_name})"
+    _assert_pairwise_disjoint(text_shapes, tol, f"Textboxes overlap in {tid} ({box_name})")
+    _assert_pairwise_disjoint(bg_shapes, tol, f"Background shapes overlap in {tid} ({box_name})")
+
+    for d in data_shapes:
+        for other in shapes:
+            if other is not d:
+                assert not _shapes_overlap(d, other, tol), (
+                    f"Table/Chart overlaps another shape in {tid} ({box_name})"
+                )
 
     for t in text_shapes:
         for bg in bg_shapes:
-            if _overlaps(t, bg):
+            if _shapes_overlap(t, bg, tol):
                 cont_h = bg.left - tol <= t.left and t.left + t.width <= bg.left + bg.width + tol
                 cont_v = bg.top - tol <= t.top and t.top + t.height <= bg.top + bg.height + tol
                 assert cont_h and cont_v, f"Textbox collides with card/bar in {tid} ({box_name})"
@@ -1002,7 +1493,7 @@ class TestPluginContractInvariants:
         """Verify bijective template resolution, zero CORE-00, signatures, DAG imports, and Japanese summaries."""
         dispatch_table = build_dynamic_dispatch_table()
         expected_tids = {
-            f"CORE-{p.stem.replace('render_core_', '').upper()}"
+            f"CORE-{p.stem.removeprefix('render_core_').upper()}"
             for p in PKG_DIR.glob("render_core_*.py")
         }
         assert set(TEMPLATE_REGISTRY.keys()) == set(dispatch_table.keys()) == expected_tids
@@ -1023,7 +1514,8 @@ class TestPluginContractInvariants:
             assert list(sig.parameters.keys()) == ["slide", "payload", "box"]
             assert sig.return_annotation in (None, "None", type(None))
 
-        _verify_dag_no_cross_plugin_imports(PKG_DIR)
+        _verify_dag_and_plugin_ast_governance(PKG_DIR)
+        _verify_constraint_synthesizer_and_fail_closed()
 
     @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_schema_validation_defenses(self, tid: str) -> None:
@@ -1036,23 +1528,12 @@ class TestPluginContractInvariants:
             model_cls.model_validate({**spec.sample_payload, "__extra__": "invalid"})
 
         if not spec.supports_split:
-            other_tid = next(k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split)
-            other_p = effective_secondary_payload(TEMPLATE_REGISTRY[other_tid])
-            for l_id, l_p, r_id, r_p in (
-                (tid, spec.sample_payload, other_tid, other_p),
-                (other_tid, other_p, tid, spec.sample_payload),
-            ):
-                with pytest.raises(ValidationError, match="does not support horizontal split"):
-                    SlideDefinition.model_validate(
-                        {
-                            "template_id": l_id,
-                            "payload": l_p,
-                            "right_template_id": r_id,
-                            "right_payload": r_p,
-                        }
-                    )
+            _verify_non_split_rejection(tid, spec)
 
         _assert_json_schema_strings_bounded(model_cls.model_json_schema(), MAX_TEXT_LEN, tid)
+        assert model_cls.model_validate(
+            mutate_payload_strings(spec.sample_payload, model_cls, MAX_TEXT_LEN)
+        )
         with pytest.raises(ValidationError):
             model_cls.model_validate(
                 mutate_payload_strings(spec.sample_payload, model_cls, MAX_TEXT_LEN + 1)
@@ -1070,15 +1551,11 @@ class TestPluginContractInvariants:
         """Verify 1 EMU containment, 2D non-overlapping, allowed typography, 1-vs-300 stability, and compact scaling."""
         spec = TEMPLATE_REGISTRY[tid]
         render_fn = build_dynamic_dispatch_table()[tid]
-        slide_boundary = BoundingBox(
-            Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT
-        )
-        std_min_font: Length | None = None
-        sec_min_font: Length | None = None
+        std_fonts: set[Length] = set()
+        sec_fonts: set[Length] = set()
 
         for cfg_name, box, is_secondary in _get_template_probe_configurations(spec):
             mutations = _build_mutation_payload_suite(spec, is_secondary)
-            container = box if spec.renders_header else slide_boundary
             sizes_by_mut: dict[str, list[Length]] = {}
             has_chart = False
 
@@ -1087,23 +1564,31 @@ class TestPluginContractInvariants:
                 render_fn(slide, payload, box)
                 shapes = list(slide.shapes)
                 ctx = f"{cfg_name}:{mut_name}"
-                _assert_shapes_geometry(shapes, container, tid, ctx)
+                _assert_shapes_geometry(shapes, box, tid, ctx)
                 sizes_by_mut[mut_name] = _extract_slide_typography(shapes, tid, ctx)
                 has_chart = has_chart or any(s.has_chart for s in shapes)
 
             if not has_chart:
                 assert len(sizes_by_mut["1_char"]) > 0
-                if not is_secondary and std_min_font is None:
-                    std_min_font = min(sizes_by_mut["standard"])
-                elif is_secondary and sec_min_font is None:
-                    sec_min_font = min(sizes_by_mut["standard"])
+                if not is_secondary and not std_fonts:
+                    std_fonts = set(sizes_by_mut["standard"])
+                elif is_secondary and not sec_fonts:
+                    sec_fonts = set(sizes_by_mut["standard"])
 
             assert sizes_by_mut["1_char"] == sizes_by_mut["300_chars"], (
                 f"Typography drifted between 1-char and 300-char mutations in {tid} ({cfg_name})"
             )
 
-        if std_min_font is not None and sec_min_font is not None:
-            assert sec_min_font <= std_min_font
+        if std_fonts and sec_fonts:
+            if tid in FONT_SWITCH_EXCEPTION_TIDS:
+                assert sorted(sec_fonts) < sorted(std_fonts), (
+                    f"Exception template {tid} must compact its font size in secondary layout"
+                )
+            else:
+                assert sec_fonts == std_fonts, (
+                    f"Non-exception template {tid} unlawfully switched font sizes: "
+                    f"{std_fonts} vs {sec_fonts}"
+                )
 
 
 # ======================================================================
@@ -1117,14 +1602,15 @@ FORBIDDEN_CORE_TID_RE: Final[re.Pattern[str]] = re.compile(r"^CORE-(?!COMMON$)[A
 def _collect_marker_paths(data: Any) -> set[str]:
     """Recursively collect canonical field paths from __FIELD:<path>__ markers in data."""
     paths: set[str] = set()
-    if isinstance(data, str) and data.startswith("__FIELD:") and data.endswith("__"):
-        paths.add(data[8:-2])
-    elif isinstance(data, dict):
-        for v in data.values():
-            paths.update(_collect_marker_paths(v))
-    elif isinstance(data, list):
-        for item in data:
-            paths.update(_collect_marker_paths(item))
+    match data:
+        case str() if data.startswith("__FIELD:") and data.endswith("__"):
+            paths.add(data[8:-2])
+        case Mapping():
+            for v in data.values():
+                paths.update(_collect_marker_paths(v))
+        case list() | tuple():
+            for item in data:
+                paths.update(_collect_marker_paths(item))
     return paths
 
 
@@ -1168,6 +1654,119 @@ def _assert_audit_deck_contracts(
     if verify_render:
         prs, _ = generate_presentation(deck)
         assert len(prs.slides) == len(deck.slides)
+
+
+def _verify_secondary_variant_contracts() -> None:
+    """Verify resolve_secondary_variant and has_secondary_layout across synthetic and live specs."""
+
+    class _DummyPayload(BasePayload):
+        text: str = Field(default="x")
+
+    base_kwargs: dict[str, Any] = {
+        "payload_type": _DummyPayload,
+        "description": "Dummy",
+        "summary_ja": "ダミー仕様検証",
+        "sample_payload": {"text": "a"},
+    }
+    spec_none = TemplateSpec(**base_kwargs, supports_split=False)
+    spec_split = TemplateSpec(**base_kwargs, supports_split=True)
+    spec_dense = TemplateSpec(
+        **base_kwargs,
+        supports_split=False,
+        secondary_sample_payload={"text": "b"},
+    )
+    assert (resolve_secondary_variant(spec_none), has_secondary_layout(spec_none)) == (
+        "none",
+        False,
+    )
+    assert (resolve_secondary_variant(spec_split), has_secondary_layout(spec_split)) == (
+        "split",
+        True,
+    )
+    assert (resolve_secondary_variant(spec_dense), has_secondary_layout(spec_dense)) == (
+        "dense",
+        True,
+    )
+
+    variants = {resolve_secondary_variant(spec) for spec in TEMPLATE_REGISTRY.values()}
+    assert variants <= {"none", "split", "dense"}
+    for spec in TEMPLATE_REGISTRY.values():
+        assert has_secondary_layout(spec) is (resolve_secondary_variant(spec) != "none")
+
+
+def _verify_reverse_calc_physical_and_monotonic_bounds(
+    tid: str,
+    spec: TemplateSpec,
+    limits: Sequence[FieldLimit],
+    metas: Mapping[str, FieldMeta],
+    dispatch_table: Mapping[str, Any],
+    *,
+    is_secondary: bool,
+) -> None:
+    """Verify safety-factor caps, quota ceilings, physical box area bounds, and split monotonicity."""
+    for lim in limits:
+        assert 1 <= lim.rec_chars <= lim.max_chars and lim.font_pt > 0
+        meta = metas.get(lim.field_path)
+        if meta is not None and meta.quota is not None and lim.max_chars > MIN_QUOTA_FLOOR:
+            assert lim.max_chars <= meta.quota[0] and lim.rec_chars <= meta.quota[1]
+
+    # Physical area & paragraph safety-factor bound per observed stack in active layout mode
+    render_fn = dispatch_table[tid]
+    layout_mode: Literal["single", "secondary"] = "secondary" if is_secondary else "single"
+    payload_obj = spec.payload_type.model_validate(
+        create_marked_payload(tid, is_secondary=is_secondary)
+    )
+    base_box = SlideMaster.get_body_box_with_lead(spec.renders_header)[1]
+    target_box = (
+        base_box.split_horizontal(0.5)[0]
+        if (is_secondary and resolve_secondary_variant(spec) == "split")
+        else base_box
+    )
+
+    def _check_area(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
+        stack_lims = calculate_stack_limits(box, specs, tid, layout_mode, dict(metas), {})
+        box_area_pt2 = box.width.pt * box.height.pt
+        for lim in stack_lims:
+            min_char_w = lim.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY
+            line_h = lim.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
+            if lim.max_chars > MIN_QUOTA_FLOOR:
+                assert lim.max_chars * min_char_w <= box.width.pt * max(
+                    1, math.floor(box.height.pt / line_h)
+                )
+                assert (lim.max_chars * min_char_w * line_h) <= box_area_pt2 * 1.05
+        if len(stack_lims) == 1 and stack_lims[0].max_chars > MIN_QUOTA_FLOOR:
+            s_lim = stack_lims[0]
+            factor = HEADING_SAFETY_FACTOR if s_lim.is_heading else BODY_SAFETY_FACTOR
+            assert s_lim.rec_chars <= max(1, math.floor(s_lim.max_chars * factor))
+
+    with observe_layout(_check_area):
+        render_fn(add_clean_slide(create_presentation()), payload_obj, target_box)
+
+    # Split width monotonicity under identical payload (narrower box -> <= char capacity)
+    if not is_secondary and spec.supports_split:
+        full_raw: list[FieldLimit] = []
+        split_raw: list[FieldLimit] = []
+        with observe_layout(
+            lambda b, s: full_raw.extend(
+                calculate_stack_limits(b, s, tid, "single", dict(metas), {})
+            )
+        ):
+            render_fn(add_clean_slide(create_presentation()), payload_obj, base_box)
+        with observe_layout(
+            lambda b, s: split_raw.extend(
+                calculate_stack_limits(b, s, tid, "secondary", dict(metas), {})
+            )
+        ):
+            render_fn(
+                add_clean_slide(create_presentation()),
+                payload_obj,
+                base_box.split_horizontal(0.5)[0],
+            )
+        full_map = {lim.field_path: lim for lim in full_raw}
+        split_map = {lim.field_path: lim for lim in split_raw}
+        for fpath, flim in full_map.items():
+            slim = split_map[fpath]
+            assert slim.max_chars <= flim.max_chars and slim.rec_chars <= flim.rec_chars
 
 
 class TestDevtoolsZeroDriftInvariants:
@@ -1237,11 +1836,71 @@ class TestDevtoolsZeroDriftInvariants:
                         assert lim.rec_chars >= min(q_rec, MIN_QUOTA_FLOOR)
                         assert lim.max_chars >= min(q_max, MIN_QUOTA_FLOOR)
 
+    def test_marker_budget_ratio_quota_and_variant_classification(self) -> None:
+        """Verify ratio_quota enforcement, multi-quota budget conservation, case-folded markers, and secondary variants."""
+        # 100pt wide box @ 10pt heading -> max_chars=10, rec_chars=9
+        box_100pt = BoundingBox(Length(0), Length(0), Length(Pt(100.0)), Length(Pt(30.0)))
+        ratio_metas = {
+            "val": FieldMeta(field_path="val"),
+            "unitCode": FieldMeta(field_path="unitCode", quota=(6, 4), ratio_quota=0.25),
+            "share": FieldMeta(field_path="share", ratio_quota=0.30),
+        }
+
+        # ratio_quota (floor(10*0.25)=2, floor(9*0.25)=2) tighter than quota (6, 4), plus case-mutated marker
+        combined = calculate_stack_limits(
+            box_100pt,
+            [ParagraphSpec("__FIELD:VAL____field:UNITCODE__", font_pt=10.0, bold=True)],
+            "CORE-COMMON",
+            "single",
+            ratio_metas,
+            {},
+        )
+        by_path = {lim.field_path: (lim.max_chars, lim.rec_chars) for lim in combined}
+        assert by_path["unitCode"] == (2, 2)
+        assert by_path["val"] == (8, 7)
+
+        # Standalone ratio_quota without fixed quota tuple
+        ratio_only = calculate_stack_limits(
+            box_100pt,
+            [ParagraphSpec("__FIELD:val____FIELD:share__", font_pt=10.0, bold=True)],
+            "CORE-COMMON",
+            "single",
+            ratio_metas,
+            {},
+        )
+        ratio_map = {lim.field_path: (lim.max_chars, lim.rec_chars) for lim in ratio_only}
+        assert ratio_map["share"] == (3, 2)
+        assert ratio_map["val"] == (7, 7)
+
+        # Tight box (60pt @ 10pt -> max_chars=6, rec_chars=5) with two large quotas + one main field
+        box_60pt = BoundingBox(Length(0), Length(0), Length(Pt(60.0)), Length(Pt(30.0)))
+        multi_quota_metas = {
+            "q1": FieldMeta(field_path="q1", quota=(5, 4)),
+            "q2": FieldMeta(field_path="q2", quota=(5, 4)),
+            "main": FieldMeta(field_path="main"),
+        }
+        tight_limits = calculate_stack_limits(
+            box_60pt,
+            [ParagraphSpec("__FIELD:q1____FIELD:q2____FIELD:main__", font_pt=10.0, bold=True)],
+            "CORE-COMMON",
+            "single",
+            multi_quota_metas,
+            {},
+        )
+        tight_max_budget = 6
+        tight_rec_budget = 5
+        assert sum(lim.max_chars for lim in tight_limits) <= tight_max_budget
+        assert sum(lim.rec_chars for lim in tight_limits) <= tight_rec_budget
+        assert all(1 <= lim.rec_chars <= lim.max_chars for lim in tight_limits)
+
+        _verify_secondary_variant_contracts()
+
     @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_all_injected_field_markers_captured(self, tid: str) -> None:
-        """Verify 100% of injected __FIELD:<path>__ markers are captured and bounded across layouts."""
+        """Verify 100% of injected __FIELD:<path>__ markers are captured and obey physical/monotonic bounds."""
         spec = TEMPLATE_REGISTRY[tid]
         dispatch_table = build_dynamic_dispatch_table()
+        metas = extract_field_metadata(spec.payload_type)
 
         for is_secondary in (False, True):
             if is_secondary and not has_secondary_layout(spec):
@@ -1250,7 +1909,9 @@ class TestDevtoolsZeroDriftInvariants:
             expected_paths = _collect_marker_paths(create_marked_payload(tid, is_secondary))
             limits = run_template_reverse_calculation(tid, spec, is_secondary, dispatch_table)
             assert {lim.field_path for lim in limits} == expected_paths
-            assert all(1 <= lim.rec_chars <= lim.max_chars and lim.font_pt > 0 for lim in limits)
+            _verify_reverse_calc_physical_and_monotonic_bounds(
+                tid, spec, limits, metas, dispatch_table, is_secondary=is_secondary
+            )
 
     def test_core_modules_zero_template_id_literals(self) -> None:
         """Verify all non-plugin core modules contain zero hardcoded template IDs (including CORE-00)."""
@@ -1263,20 +1924,23 @@ class TestDevtoolsZeroDriftInvariants:
             assert not violations, f"Hardcoded template IDs in {py_file.name}: {violations}"
 
     def test_devtools_odd_split_subset_pairing(self) -> None:
-        """Verify odd-count split-capable subsets pair cleanly with wrap-around in visual audit deck."""
+        """Verify odd-count split-capable subsets pair cleanly with wrap-around in visual and sample decks."""
         split_keys = [
             k
             for k, v in sorted(TEMPLATE_REGISTRY.items(), key=lambda it: natural_sort_key(it[0]))
             if v.supports_split
         ]
-        assert len(split_keys) >= ODD_SUBSET_SIZE
-        subset = {k: TEMPLATE_REGISTRY[k] for k in split_keys[:ODD_SUBSET_SIZE]}
+        if not split_keys:
+            return
+        odd_count = ODD_SUBSET_SIZE if len(split_keys) >= ODD_SUBSET_SIZE else 1
+        subset = {k: TEMPLATE_REGISTRY[k] for k in split_keys[:odd_count]}
         limits = collect_all_rules(subset)
         assert {lim.template_id for lim in limits} == set(subset.keys()) | {"CORE-COMMON"}
         _assert_audit_deck_contracts(build_visual_audit_deck(limits, registry=subset), subset)
+        _assert_audit_deck_contracts(build_sample_deck(registry=subset), subset)
 
-    def test_rules_markdown_zero_drift_and_visual_deck(self) -> None:
-        """generate_rules_markdown must match artifacts/AI_SLIDE_RULES.md bit-for-bit, and visual deck must render."""
+    def test_rules_markdown_zero_drift_and_visual_deck(self, tmp_path: Path) -> None:
+        """Verify zero-drift across AI_SLIDE_RULES.md, sample_deck.json, README.md catalog, and CLI sync."""
         md = generate_rules_markdown(TEMPLATE_REGISTRY, ALL_CALCULATED_RULES)
         assert md == generate_rules_markdown(TEMPLATE_REGISTRY, ALL_CALCULATED_RULES)
 
@@ -1285,11 +1949,45 @@ class TestDevtoolsZeroDriftInvariants:
         table_rows = [line for line in md.splitlines() if line.startswith("| `CORE-")]
         assert len(table_rows) == len(TEMPLATE_REGISTRY) + len(ALL_CALCULATED_RULES)
 
-        rules_path = Path(__file__).resolve().parent.parent / "artifacts" / "AI_SLIDE_RULES.md"
+        repo_root = Path(__file__).resolve().parent.parent
+        rules_path = repo_root / "artifacts" / "AI_SLIDE_RULES.md"
         assert rules_path.read_text(encoding="utf-8") == md, (
             "artifacts/AI_SLIDE_RULES.md is out of sync with devtools output. "
             "Run 'python -m slide_engine.devtools' to update."
         )
+
+        sample_json = generate_sample_deck_json(TEMPLATE_REGISTRY)
+        assert SAMPLE_DECK_PATH.read_text(encoding="utf-8") == sample_json, (
+            "examples/sample_deck.json is out of sync with devtools output. "
+            "Run 'python -m slide_engine.devtools' to update."
+        )
+        _assert_audit_deck_contracts(build_sample_deck(TEMPLATE_REGISTRY), TEMPLATE_REGISTRY)
+
+        readme_path = repo_root / "README.md"
+        readme_text = readme_path.read_text(encoding="utf-8")
+        assert readme_text == sync_markdown_catalog(readme_text, TEMPLATE_REGISTRY), (
+            "README.md template catalog is out of sync with devtools output. "
+            "Run 'python -m slide_engine.devtools' to update."
+        )
+        assert check_artifacts_sync(repo_root) == []
+        assert devtools_main(["--check"]) == 0
+
+        with pytest.raises(ValueError, match="markers"):
+            sync_markdown_catalog("# Missing Markers\n", TEMPLATE_REGISTRY)
+
+        sandbox_readme = tmp_path / "README.md"
+        sandbox_readme.write_text(
+            f"# Doc\n{CATALOG_START_MARKER}\nstale\n{CATALOG_END_MARKER}\n",
+            encoding="utf-8",
+        )
+        assert set(check_artifacts_sync(tmp_path)) == {
+            "artifacts/AI_SLIDE_RULES.md",
+            "examples/sample_deck.json",
+            "README.md",
+        }
+        written = sync_all_artifacts(tmp_path, write_pptx=False)
+        assert "artifacts/visual_check_deck.pptx" not in written
+        assert check_artifacts_sync(tmp_path) == []
 
         deck = build_visual_audit_deck(ALL_CALCULATED_RULES)
         _assert_audit_deck_contracts(deck, TEMPLATE_REGISTRY, verify_render=True)

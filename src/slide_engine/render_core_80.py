@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
@@ -75,31 +77,71 @@ MAX_GAP_X_RATIO = 0.03
 CONNECTOR_THICKNESS = Inches(0.020)
 
 
-def _calculate_spans(
-    steps: list[WaterfallStep],
-) -> tuple[list[tuple[float, float, WaterfallStep]], float, float]:
-    """Calculate start/end values and min/max boundaries for scaling."""
-    current, max_v, min_v = 0.0, 0.0, 0.0
-    spans: list[tuple[float, float, WaterfallStep]] = []
-    for step in steps:
-        s_val = 0.0 if step.is_total else current
-        e_val = step.value if step.is_total else current + step.value
-        current = e_val
-        spans.append((s_val, e_val, step))
-        max_v, min_v = max(max_v, s_val, e_val), min(min_v, s_val, e_val)
-    return spans, max_v, min_v
+type StepKind = Literal["total", "positive", "negative"]
+
+STEP_BAR_COLORS: Final[Mapping[StepKind, ColorKey]] = {
+    "total": "primary",
+    "positive": "secondary",
+    "negative": "accent",
+}
 
 
-def _format_step_value(step: WaterfallStep, unit: str | None) -> str:
+@dataclass(frozen=True, slots=True)
+class _NormalizedStep:
+    """Pre-classified waterfall step with resolved value span and visual polarity."""
+
+    label: str
+    value: float
+    end_val: float
+    kind: StepKind
+    is_upward: bool
+    bar_color: ColorKey
+    value_text: str
+
+
+def _classify_step_kind(step: WaterfallStep) -> StepKind:
+    """Classify a waterfall step into total, positive delta, or negative delta."""
+    if step.is_total:
+        return "total"
+    return "positive" if step.value >= 0 else "negative"
+
+
+def _format_step_value(value: float, kind: StepKind, unit: str | None) -> str:
     """Format step value as signed string with unit without precision loss."""
-    num = f"{int(step.value)}" if step.value.is_integer() else f"{step.value:g}"
+    num = f"{int(value)}" if value.is_integer() else f"{value:g}"
     val_str = f"{num}{unit}" if unit else num
-    return f"+{val_str}" if (not step.is_total and step.value > 0) else val_str
+    return f"+{val_str}" if (kind == "positive" and value > 0) else val_str
+
+
+def _normalize_steps(
+    steps: list[WaterfallStep],
+    unit: str | None,
+) -> tuple[list[_NormalizedStep], float, float]:
+    """Normalize steps into classified spans and compute min/max scaling bounds."""
+    current, max_v, min_v = 0.0, 0.0, 0.0
+    normalized: list[_NormalizedStep] = []
+    for step in steps:
+        kind = _classify_step_kind(step)
+        s_val = 0.0 if kind == "total" else current
+        e_val = step.value if kind == "total" else current + step.value
+        current = e_val
+        max_v, min_v = max(max_v, s_val, e_val), min(min_v, s_val, e_val)
+        normalized.append(
+            _NormalizedStep(
+                label=step.label,
+                value=step.value,
+                end_val=e_val,
+                kind=kind,
+                is_upward=step.value >= 0,
+                bar_color=STEP_BAR_COLORS[kind],
+                value_text=_format_step_value(step.value, kind, unit),
+            )
+        )
+    return normalized, max_v, min_v
 
 
 def _resolve_step_geometry(
-    step: WaterfallStep,
-    e_val: float,
+    step: _NormalizedStep,
     scale: float,
     max_v: float,
     chart_top: Length,
@@ -108,16 +150,18 @@ def _resolve_step_geometry(
     prev_end_y: Length,
 ) -> tuple[Length, Length, Length]:
     """Resolve (bar_top, bar_h, curr_end_y) preserving vertical chaining topology."""
-    if step.is_total:
+    if step.kind == "total":
         target_y = clamp_length(
-            chart_top + int(round((max_v - e_val) * scale)), min_val=chart_top, max_val=chart_bottom
+            chart_top + int(round((max_v - step.end_val) * scale)),
+            min_val=chart_top,
+            max_val=chart_bottom,
         )
-        raw_h, base_y, is_up = abs(int(target_y - y_zero)), y_zero, e_val >= 0
+        raw_h, base_y = abs(int(target_y - y_zero)), y_zero
     else:
-        raw_h, base_y, is_up = abs(int(round(step.value * scale))), prev_end_y, step.value >= 0
+        raw_h, base_y = abs(int(round(step.value * scale))), prev_end_y
 
     bar_h = Length(max(int(MIN_BAR_H), raw_h))
-    if is_up:
+    if step.is_upward:
         bar_top = Length(max(int(chart_top), int(base_y - bar_h)))
         return bar_top, bar_h, bar_top
     bar_top = Length(min(int(chart_bottom - bar_h), int(base_y)))
@@ -126,7 +170,7 @@ def _resolve_step_geometry(
 
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
     """Render dynamic waterfall chart using relative shape coordinates."""
-    spans, max_v, min_v = _calculate_spans(payload.steps)
+    steps, max_v, min_v = _normalize_steps(payload.steps, payload.unit)
     lbl_top = Length(box.bottom - LABEL_H)
     chart_top = Length(box.top + VAL_H)
     chart_bottom = Length(lbl_top - VAL_H - CHART_GAP_Y)
@@ -141,29 +185,25 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
         y_zero = Length(chart_top + int(usable_h / 2))
 
     gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=box.width * MAX_GAP_X_RATIO)
-    cols = box.sub_grid(1, len(payload.steps), gap_x)
+    cols = box.sub_grid(1, len(steps), gap_x)
     prev_end_y = y_zero
 
-    for idx, (col, (s_val, e_val, step)) in enumerate(zip(cols, spans, strict=True)):
+    for idx, (col, step) in enumerate(zip(cols, steps, strict=True)):
         bar_top, bar_h, curr_end_y = _resolve_step_geometry(
-            step, e_val, scale, max_v, chart_top, chart_bottom, y_zero, prev_end_y
+            step, scale, max_v, chart_top, chart_bottom, y_zero, prev_end_y
         )
         bar_box = BoundingBox(col.left, bar_top, col.width, bar_h)
-        bg_key: ColorKey = (
-            "primary" if step.is_total else ("secondary" if step.value >= 0 else "accent")
-        )
-        ShapeBuilder.add_card(slide, bar_box, bg_key, border_width_pt=0.0)
+        ShapeBuilder.add_card(slide, bar_box, step.bar_color, border_width_pt=0.0)
 
-        is_pos = (step.value >= 0) if step.is_total else (e_val >= s_val)
         val_y = (
             clamp_length(bar_box.top - VAL_H, min_val=box.top)
-            if is_pos
+            if step.is_upward
             else clamp_length(bar_box.bottom, max_val=lbl_top - VAL_H)
         )
         ShapeBuilder.add_styled_textbox(
             slide,
             BoundingBox(col.left, val_y, col.width, VAL_H),
-            _format_step_value(step, payload.unit),
+            step.value_text,
             font_pt=SlideMaster.FONT_PT_CAPTION,
             color_key="primary",
             bold=True,

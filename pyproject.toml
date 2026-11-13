@@ -22,6 +22,7 @@ dev = [
 
 [project.scripts]
 slide-engine = "slide_engine.__main__:main"
+slide-engine-devtools = "slide_engine.devtools:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/slide_engine"]
@@ -33,14 +34,16 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = [
-    "E",      # pycodestyle errors
-    "W",      # pycodestyle warnings
-    "F",      # pyflakes
-    "I",      # isort
-    "B",      # flake8-bugbear
-    "C90",    # mccabe complexity
-    "TID251", # banned-api
-    "SLF001", # private member access
+    "E",       # pycodestyle errors
+    "W",       # pycodestyle warnings
+    "F",       # pyflakes
+    "I",       # isort
+    "UP",      # pyupgrade (Python 3.12+)
+    "B",       # flake8-bugbear
+    "C90",     # mccabe complexity
+    "TID251",  # banned-api
+    "SLF001",  # private member access
+    "ARG",     # flake8-unused-arguments
     "PLR2004", # magic-value-comparison
 ]
 ignore = [

@@ -6,12 +6,17 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: write
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref || '' }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -32,14 +37,23 @@ jobs:
         run: |
           mypy src tests
 
+      - name: Synchronize or check derived files with Devtools
+        env:
+          CAN_PUSH: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          if [ "$CAN_PUSH" = "true" ]; then
+            python -m slide_engine.devtools
+          else
+            python -m slide_engine.devtools --check
+          fi
+
       - name: Run Test Suite with Pytest
         run: |
           pytest tests/ -v
 
-      - name: Verify AI rules synchronization with Devtools
+      - name: Verify zero drift with Devtools check
         run: |
-          python -m slide_engine.devtools
-          git diff --exit-code artifacts/AI_SLIDE_RULES.md
+          python -m slide_engine.devtools --check
 
       - name: Test Docker Build
         run: |
@@ -54,3 +68,23 @@ jobs:
             --input /app/examples/sample_deck.json \
             --output /app/output/generated.pptx
           test -s output/generated.pptx
+
+      - name: Auto-commit synchronized derived files
+        env:
+          CAN_PUSH: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          if [ -z "$(git status --porcelain artifacts/AI_SLIDE_RULES.md examples/sample_deck.json README.md)" ]; then
+            echo "Derived files are already synchronized."
+            exit 0
+          fi
+          if [ "$CAN_PUSH" != "true" ]; then
+            echo "::error::Derived files are out of sync. Run 'python -m slide_engine.devtools' locally and commit the updated files."
+            git diff artifacts/AI_SLIDE_RULES.md examples/sample_deck.json README.md
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add artifacts/AI_SLIDE_RULES.md examples/sample_deck.json README.md
+          git commit -m "chore: auto-sync derived template artifacts via devtools"
+          git pull --rebase
+          git push

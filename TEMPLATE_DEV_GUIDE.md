@@ -9,7 +9,7 @@
 本エンジンは完全自己完結型プラグインアーキテクチャ（`SPEC: TemplateSpec` と描画関数の動的ディスカバリ）を採用している。各テンプレートファイル（`src/slide_engine/render_core_XX.py`）の責務は**「データ構造（Pydantic）の定義」と「与えられた `BoundingBox` に対する相対座標分割・固定フォント描画」のみ**である。
 
 - **1ファイル自己完結（Zero-Touch Modification）:**
-  新規テンプレート（例：`CORE-90`）の追加や既存テンプレートの削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・削除（および `python -m slide_engine.devtools` の実行）のみで完了する。`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py` などの既存コードを編集する必要は一切ない。
+  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`--install-hooks` 有効時は `git commit` 時に自動実行、GitHub 上での直接変更時は CI が自動コミット）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
 - **デザイントークンのハードコード禁止:**
   余白（パディング・ギャップ）、色、フォントサイズ（pt）の数値をファイル内で独自にハードコードしてはならない。必ず `SlideMaster`（`core_base.py`）の共通定数を参照すること。
 - **文字数計算・縮小ロジック・文字数例外の記述禁止:**
@@ -37,7 +37,7 @@
 4. **`BoundingBox` 相対座標計算と幾何封じ込めの厳守（1 EMU 許容誤差）:**
    - スライドのヘッダー、リード文（`lead_text`）、および左右分割（`split_horizontal`）は上位の `controller.py` が処理し、描画可能な残り領域が `box: BoundingBox` として渡される。
    - 図形やテキストを配置する際は、**必ず `box.left`, `box.top`, `box.width`, `box.height` を起点とした相対座標**で計算せよ。
-   - **幾何封じ込め（1 EMU 許容誤差）の絶対遵守**: レンダラーが生成するすべての図形（Shape）は、渡された `box`（表紙など `renders_header=False` の場合はスライド外周）の四辺から **1 EMU もはみ出してはならない**（`shape.left >= box.left - 1`, `shape.right <= box.right + 1` 等）。テストスイートの不変条件検査 `test_plugin_geometry_containment_invariant` で厳格に検証される。
+   - **幾何封じ込め（1 EMU 許容誤差）の絶対遵守**: レンダラーが生成するすべての図形（Shape）は、渡された `box` の四辺から **1 EMU もはみ出してはならない**（`shape.left >= box.left - 1`, `shape.right <= box.right + 1` 等）。テストスイートの不変条件検査 `test_plugin_geometry_and_typography_invariants` で厳格に検証される。
 5. **McCabe 循環的複雑度 10以下（Ruff `C901`）とプライベート保護（`SLF001`）:**
    - 1つの関数の循環的複雑度は最大 **10**（`max-complexity = 10`）に制限されている。条件分岐やループが深くなる場合は、単一責任のヘルパー関数に分割せよ。
    - 外部モジュールのプライベートメンバ（`_` 始まり）にアクセスしてはならない。
@@ -148,7 +148,7 @@ grid_cells = box.adaptive_grid(
 動的縮小は廃止され、指定した `font_pt` がそのまま刻印される。
 
 ```python
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ParagraphSpec:
     text: str | None
     font_pt: float = SlideMaster.FONT_PT_BODY
@@ -243,7 +243,7 @@ ShapeBuilder.add_chart(
    - `secondary_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
    - `invalid_sample_payloads`: `@model_validator` 等の複合・相関制約を検証するための異常系サンプルリスト（単一フィールド制約はテスト側でスキーマから自動合成検証される）。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）**。
    - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (8項目)"`）。
-   - `has_secondary_layout(spec)`（`devtools.py`）: 高密度・分割モードの有無を判定するヘルパー関数（`spec.supports_split or spec.secondary_sample_payload is not None`）。
+   - `resolve_secondary_variant(spec)` / `has_secondary_layout(spec)`（`devtools.py`）: セカンダリ配置種別を `"split"`・`"dense"`・`"none"` の3区分に正規化・判定するヘルパー関数。
 
 ---
 
@@ -444,21 +444,21 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
 
 ## 7. 開発・改修時の必須ワークフロー（完了確認ゲート）
 
-テンプレートの新規作成、または既存テンプレートの座標・`SlideMaster` 定数を変更した際は、以下の4コマンドを順番通りに実行し、**すべてエラーゼロ（Exit Code 0）**であることを確認すること。
+テンプレートの新規作成・改修・削除、または `SlideMaster` 定数を変更した際は、以下のコマンドを順番通りに実行し、**すべてエラーゼロ（Exit Code 0）**であることを確認すること（初回に `python -m slide_engine.devtools --install-hooks` を実行しておけば、コミット時にも自動同期される）。
 
 ```bash
-# 1. Mypy 厳格型チェック (strict mode)
+# 1. 開発ツールによる AI ルール定義書・sample_deck.json・READMEカタログ・目視確認用 PPTX の一括同期
+python -m slide_engine.devtools
+
+# 2. Mypy 厳格型チェック (strict mode)
 mypy src tests
 
-# 2. Ruff リンター (TID251, C901, SLF001, PLR2004 等)
+# 3. Ruff リンター (TID251, C901, SLF001, ARG, PLR2004 等)
 ruff check src tests
 
-# 3. Pytest テストスイート実行
+# 4. Pytest テストスイート & ゼロドリフト検証
 pytest tests/ -v
-
-# 4. 開発ツールによる AI ルール定義書 & 目視確認用 PPTX の自動生成
-python -m slide_engine.devtools
 ```
 
 1. `artifacts/visual_check_deck.pptx` をPowerPointで開き、逆算された推奨文字数のダミーテキストが枠内に美しく収まっていることを目視確認する。
-2. 更新された `artifacts/AI_SLIDE_RULES.md` を**必ずコード変更と同じコミット（PR）に含めること**。
+2. 自動同期された `artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` を**コード変更と同じコミット（PR）に含めること**（pre-commit フックまたは CI 自動コミットにより自動反映される）。

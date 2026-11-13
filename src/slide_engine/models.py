@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import copy
 import importlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Final, Literal, NoReturn
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -27,8 +26,8 @@ from slide_engine.core_base import natural_sort_key
 MAX_SLIDES_PER_DECK: Final[int] = 100
 MAX_TEXT_LEN: Final[int] = 1000
 
-SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_TEXT_LEN)]
-ThemeName = Annotated[
+type SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_TEXT_LEN)]
+type ThemeName = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
@@ -37,41 +36,21 @@ ThemeName = Annotated[
         pattern=r"^[a-zA-Z0-9_-]+$",
     ),
 ]
-SlideLayoutType = Literal["cover", "agenda", "body"]
-
-
-def _reject_mutation(*_args: object, **_kwargs: object) -> NoReturn:
-    """Raise TypeError when attempting to mutate frozen specification data."""
-    raise TypeError("TemplateSpec sample payloads are immutable.")
-
-
-class _FrozenList(list[Any]):
-    """Read-only list subclass preserving list compatibility while blocking mutation."""
-
-    __setitem__ = __delitem__ = append = clear = extend = _reject_mutation
-    insert = pop = remove = reverse = sort = __iadd__ = __imul__ = _reject_mutation
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
-        return [copy.deepcopy(item, memo) for item in self]
-
-
-class _FrozenDict(dict[str, Any]):
-    """Read-only dict subclass preserving dict compatibility while blocking mutation."""
-
-    __setitem__ = __delitem__ = clear = pop = popitem = _reject_mutation
-    setdefault = update = __ior__ = _reject_mutation
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, Any]:
-        return {k: copy.deepcopy(v, memo) for k, v in self.items()}
+type SlideLayoutType = Literal["cover", "agenda", "body"]
 
 
 def _freeze_value(value: Any) -> Any:
-    """Recursively convert dicts and lists into read-only containers."""
-    if isinstance(value, dict):
-        return _FrozenDict({k: _freeze_value(v) for k, v in value.items()})
-    if isinstance(value, (list, tuple)):
-        return _FrozenList(_freeze_value(item) for item in value)
-    return value
+    """Recursively convert mappings and sequences into standard read-only containers."""
+    match value:
+        case Mapping():
+            return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
+        case list() | tuple():
+            return tuple(_freeze_value(item) for item in value)
+        case _:
+            return value
+
+
+type FrozenSample = Annotated[Mapping[str, Any], AfterValidator(_freeze_value)]
 
 
 class StrictModel(BaseModel):
@@ -84,46 +63,46 @@ class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
 
 
-@dataclass(frozen=True, kw_only=True)
-class TemplateSpec:
+class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
 
     payload_type: type[BasePayload]
     description: str
     summary_ja: str
-    sample_payload: dict[str, Any]
+    sample_payload: FrozenSample
     supports_split: bool = True
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
-    secondary_sample_payload: dict[str, Any] | None = None
+    secondary_sample_payload: FrozenSample | None = None
     secondary_mode_label: str | None = None
-    invalid_sample_payloads: Sequence[dict[str, Any]] = ()
-
-    def __post_init__(self) -> None:
-        if not issubclass(self.payload_type, BasePayload):
-            raise TypeError("payload_type must be a BasePayload subclass.")
-        object.__setattr__(self, "sample_payload", _freeze_value(self.sample_payload))
-        if self.secondary_sample_payload is not None:
-            object.__setattr__(
-                self, "secondary_sample_payload", _freeze_value(self.secondary_sample_payload)
-            )
-        object.__setattr__(
-            self,
-            "invalid_sample_payloads",
-            tuple(_freeze_value(item) for item in self.invalid_sample_payloads),
-        )
+    invalid_sample_payloads: Annotated[Sequence[FrozenSample], AfterValidator(tuple)] = ()
 
 
-def _resolve_pane(template_id: str, raw_payload: Any, *, require_split: bool) -> BasePayload:
+_SPLIT_PAIRING_ERROR: Final[str] = (
+    "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
+)
+
+
+def _resolve_pane(template_id: str, raw_payload: Any) -> BasePayload:
     """Validate a pane's template ID and coerce its payload to the registered schema."""
     spec = get_template_registry().get(template_id)
     if spec is None:
         raise ValueError(f"Unknown template_id: '{template_id}'.")
-    if require_split and not spec.supports_split:
-        raise ValueError(f"Template '{template_id}' does not support horizontal split.")
     if isinstance(raw_payload, spec.payload_type):
         return raw_payload
     return spec.payload_type.model_validate(raw_payload)
+
+
+def _coerce_pane_field(tid_key: str, value: Any, info: ValidationInfo) -> Any:
+    """Coerce pane payload when its template_id is valid, preserving upstream field error locs."""
+    if value is None:
+        return None
+    tid = info.data.get(tid_key)
+    if not isinstance(tid, str):
+        # Upstream tid_key failed validation (absent from info.data) or right_template_id is None
+        # (caught uniformly by _validate_split_layout); return placeholder to avoid secondary errors.
+        return BasePayload()
+    return _resolve_pane(tid, value)
 
 
 class SlideDefinition(StrictModel):
@@ -150,40 +129,25 @@ class SlideDefinition(StrictModel):
     @field_validator("payload", mode="before")
     @classmethod
     def _validate_left_payload(cls, value: Any, info: ValidationInfo) -> Any:
-        """Resolve primary payload with field-scoped error locations after template_id validation."""
-        tid = info.data.get("template_id")
-        if not isinstance(tid, str):
-            return BasePayload()
-        return _resolve_pane(tid, value, require_split=False)
+        """Resolve primary payload with field-scoped error locations."""
+        return _coerce_pane_field("template_id", value, info)
 
     @field_validator("right_payload", mode="before")
     @classmethod
     def _validate_right_payload(cls, value: Any, info: ValidationInfo) -> Any:
         """Resolve optional secondary payload with field-scoped error locations."""
-        if value is None:
-            return None
-        if "right_template_id" not in info.data:
-            return BasePayload()
-        right_tid = info.data["right_template_id"]
-        if right_tid is None:
-            raise ValueError(
-                "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
-            )
-        return _resolve_pane(right_tid, value, require_split=True)
+        return _coerce_pane_field("right_template_id", value, info)
 
     @model_validator(mode="after")
-    def _validate_split_pairing(self) -> SlideDefinition:
-        """Enforce paired split fields and verify primary template split support."""
+    def _validate_split_layout(self) -> Self:
+        """Enforce paired split fields and verify split capability across both panes."""
         if (self.right_template_id is None) != (self.right_payload is None):
-            raise ValueError(
-                "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
-            )
+            raise ValueError(_SPLIT_PAIRING_ERROR)
         if self.right_template_id is not None:
-            spec = get_template_registry()[self.template_id]
-            if not spec.supports_split:
-                raise ValueError(
-                    f"Template '{self.template_id}' does not support horizontal split."
-                )
+            registry = get_template_registry()
+            for pane_tid in (self.template_id, self.right_template_id):
+                if not registry[pane_tid].supports_split:
+                    raise ValueError(f"Template '{pane_tid}' does not support horizontal split.")
         return self
 
 

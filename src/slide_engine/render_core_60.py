@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Final
 
 from pptx.util import Inches
 from pydantic import Field
@@ -55,6 +56,11 @@ SPEC = TemplateSpec(
 )
 
 MIN_KPI_COL_WIDTH = Inches(1.850)
+TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = {
+    True: "secondary",
+    False: "accent",
+    None: "text_muted",
+}
 
 
 def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
@@ -67,12 +73,8 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
     grid = box.adaptive_grid(
         len(payload.metrics), MIN_KPI_COL_WIDTH, SlideMaster.GRID_GAP, balance_rows=True
     )
-    for metric, card_box in zip(payload.metrics, grid, strict=False):
-        trend_col: ColorKey = (
-            "secondary"
-            if metric.is_positive
-            else ("accent" if metric.is_positive is False else "text_muted")
-        )
+    for metric, card_box in zip(payload.metrics, grid, strict=True):
+        trend_col = TREND_COLOR_MAP[metric.is_positive]
         ShapeBuilder.add_styled_card(
             slide,
             card_box,

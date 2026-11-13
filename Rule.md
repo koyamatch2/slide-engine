@@ -18,14 +18,14 @@
 - **`SlideMaster` (`src/slide_engine/core_base.py`):**
   スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。標準描画領域定数（`CONTENT_BOX`）も外周マージンやヘッダー高さ・ギャップ定数（`HEADER_BODY_GAP`）から計算で導出され、左右分割領域は `BoundingBox.split_horizontal` によって統一的に算出される。
 - **個別テンプレート群 (`src/slide_engine/render_core_*.py`):**
-  各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.secondary_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。なお番号体系は業務カテゴリ別の飛び番（01, 02, 10, 20...）を採用しており、将来の拡張時（CORE-100等）も含め、エンジン・開発ツール・テストにおけるテンプレートIDのソートはすべて `natural_sort_key` による自然順序（数値順）で統一する。
+  各テンプレートのデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.secondary_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。なお番号体系は業務カテゴリ別の飛び番（01, 02, 10, 20...）を採用しており、将来の拡張時（CORE-100等）も含め、エンジン・開発ツール・テストにおけるテンプレートIDのソートはすべて `natural_sort_key` による自然順序（数値順）で統一する。
 
 ### 1.2 第2層：オフライン開発ツール（Build-time: `src/slide_engine/devtools.py`）
 
 - テンプレートの新規作成・レイアウト修正・`SlideMaster` 定数変更時に実行される逆算ジェネレーター（`python -m slide_engine.devtools`）である。
 - `get_template_registry()` の全テンプレートに対し、各テンプレートの `sample_payload` / `secondary_sample_payload` をもとにフィールドマーカー（`__FIELD:...__`）を再帰注入したダミーペイロードを動的生成し、単体配置（`body_box`）および左右分割・高密度配置（`body_box.split_horizontal()[0]` 等）の2パターンで実際の `render_core_xx` を実行する。
 - 描画中に `observe_layout()` を通じて登録された observer により、`ShapeBuilder`（段落スタック・テーブル・チャート）の内部通知経路（`notify_paragraph_stack`）へ渡される実効 `BoundingBox` と `ParagraphSpec`（固定 `font_pt`、`max_lines`、`is_heading`）を傍受し、枠の実寸、固定フォントサイズ、および Pydantic フィールドメタデータから「物理限界文字数（100%）」および「生成AI向け推奨文字数（見出し安全率90%・本文/セル安全率80%）」を汎用逆算する。
-- 逆算結果に基づき、生成AI用システムプロンプト／ルール定義書（`artifacts/AI_SLIDE_RULES.md`）および人間による目視確認用スライド（`artifacts/visual_check_deck.pptx`）を自動出力する。特定テンプレートID（`CORE-XX`）やフィールド名に対するハードコード分岐は一切持たない。
+- 逆算結果および各テンプレートの `SPEC` メタデータに基づき、生成AI用システムプロンプト／ルール定義書（`artifacts/AI_SLIDE_RULES.md`）、動作確認用サンプルデッキ（`examples/sample_deck.json`）、`README.md` のテンプレートカタログ一覧、および人間による目視確認用スライド（`artifacts/visual_check_deck.pptx`）を決定論的に一括同期する。特定テンプレートID（`CORE-XX`）やフィールド名に対するハードコード分岐は一切持たない。
 
 ### 1.3 第3層：上流工程：生成AI（LLM）
 
@@ -158,8 +158,8 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - すべての関数の McCabe 循環的複雑度を **10以下（`max-complexity = 10`）** に制限する。
 3. **カプセル化の保護 (`Ruff SLF001`) と厳格型検査 (`Mypy --strict`):**
    - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスを禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
-4. **開発ツールによる `AI_SLIDE_RULES.md` の同期統制:**
-   - エンジニアまたはAIエージェントが `SlideMaster` の定数や各テンプレートのレイアウト計算を変更した場合、必ず `python -m slide_engine.devtools` を実行し、最新の `artifacts/AI_SLIDE_RULES.md` と `artifacts/visual_check_deck.pptx` を生成して検証しなければならない。
+4. **開発ツールによる派生成果物の完全同期統制:**
+   - `SlideMaster` の定数や各テンプレートの追加・修正・削除を行った場合、`python -m slide_engine.devtools`（または `.githooks/pre-commit` / GitHub Actions の自動同期）によって最新の `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ、および `artifacts/visual_check_deck.pptx` を一括同期し、`--check` およびテストスイートでゼロドリフトを保証しなければならない。
 5. **可観測性原則 (Observability) と終了コード規約:**
    - CLIエントリーポイント（`__main__.py`）は生成完了時に `STDERR` へ単一行の JSON 構造化テレメトリ（`event`, `total_slides`, `rendered_slides`, `duration_ms`, `theme_name`, `master_loaded`）を出力する。標準出力（`STDOUT`）は `.pptx` バイナリストリーム専用とし、ログや警告の混入を厳禁とする。
    - OS終了コードは `0: 成功`, `1: バリデーションエラー`, `2: エンジン致命的障害`, `3: 入出力・マスター破損エラー (I/O Error)` として厳格に区別し、配置された企業マスター `.pptx` が破損していた場合はサイレントフォールバックせず Exit Code 3 で即座にエラー停止する。

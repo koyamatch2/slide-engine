@@ -7,7 +7,13 @@ from typing import TYPE_CHECKING, Any
 from pptx.util import Inches
 from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.core_base import (
+    BoundingBox,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+    clamp_length,
+)
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -42,15 +48,28 @@ SPEC = TemplateSpec(
     layout_type="cover",
 )
 
-TITLE_BOX = BoundingBox(Inches(1.200), Inches(2.200), Inches(10.933), Inches(2.550))
-META_BOX = BoundingBox(Inches(1.200), Inches(4.900), Inches(10.933), Inches(1.200))
+COVER_PAD = Inches(0.400)
+TITLE_HEIGHT = Inches(2.550)
+TITLE_META_GAP = Inches(0.150)
+META_HEIGHT = Inches(1.200)
 
 
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
-    """Render presentation cover slide elements."""
+    """Render presentation cover slide elements within the target bounding box."""
+    inner = box.inset(COVER_PAD, COVER_PAD)
+    title_h = clamp_length(TITLE_HEIGHT, max_val=inner.height * 0.60)
+    gap = clamp_length(TITLE_META_GAP, max_val=inner.height * 0.05)
+    title_box, meta_area = inner.split_vertical_top(title_h, gap)
+    meta_box = BoundingBox(
+        meta_area.left,
+        meta_area.top,
+        meta_area.width,
+        clamp_length(META_HEIGHT, max_val=meta_area.height),
+    )
+
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
-        TITLE_BOX,
+        title_box,
         [
             ParagraphSpec(
                 payload.title,
@@ -65,7 +84,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
     if meta_parts := [p for p in (payload.presenter, payload.date_str) if p]:
         ShapeBuilder.add_styled_textbox(
             slide,
-            META_BOX,
+            meta_box,
             "  |  ".join(meta_parts),
             font_pt=SlideMaster.FONT_PT_SUBTITLE,
             color_key="text_muted",

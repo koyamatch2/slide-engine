@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
     from pptx.slide import SlideLayout
 
-RenderFunction = Callable[[Slide, Any, BoundingBox], None]
+type RenderFunction = Callable[[Slide, Any, BoundingBox], None]
 
 LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = {
     "cover": ("title", "cover", "タイトル", "表紙"),
@@ -158,7 +158,7 @@ def _get_asset_search_dirs() -> list[Path]:
     return search_dirs
 
 
-class MasterAssetError(IOError):
+class MasterAssetError(OSError):
     """Raised when a master presentation asset exists but fails to load or parse."""
 
 

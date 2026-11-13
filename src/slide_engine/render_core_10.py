@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final, Self
 
 from pptx.enum.text import PP_ALIGN
 from pydantic import Field, model_validator
@@ -28,7 +28,7 @@ class Core10Payload(BasePayload):
     )
 
     @model_validator(mode="after")
-    def validate_table_integrity(self) -> Core10Payload:
+    def validate_table_integrity(self) -> Self:
         """Validate column count consistency and highlight index."""
         col_count = len(self.headers)
         for r_idx, row in enumerate(self.rows):
@@ -61,6 +61,11 @@ SPEC = TemplateSpec(
 
 COMPACT_ROW_THRESHOLD = 8
 COMPACT_COL_THRESHOLD = 4
+HIGHLIGHT_ROW_COLORS: Final[tuple[ColorKey, ColorKey]] = ("primary", "fallback_bg")
+STRIPE_ROW_COLORS: Final[tuple[tuple[ColorKey, ColorKey], tuple[ColorKey, ColorKey]]] = (
+    ("text_dark", "bg_white"),
+    ("text_dark", "bg_light"),
+)
 
 
 def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
@@ -89,8 +94,7 @@ def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> No
     data_rows: list[list[tuple[ParagraphSpec, ColorKey]]] = []
     for r_idx, row_data in enumerate(payload.rows):
         is_hl = payload.highlight_row_index == r_idx
-        bg: ColorKey = "fallback_bg" if is_hl else ("bg_white" if r_idx % 2 == 0 else "bg_light")
-        fg: ColorKey = "primary" if is_hl else "text_dark"
+        fg, bg = HIGHLIGHT_ROW_COLORS if is_hl else STRIPE_ROW_COLORS[r_idx % 2]
         data_rows.append(
             [
                 (ParagraphSpec(val, cell_pt, fg, bold=is_hl, is_heading=False), bg)

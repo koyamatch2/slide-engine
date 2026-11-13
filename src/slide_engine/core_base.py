@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Generator, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -83,7 +83,7 @@ def natural_sort_key(value: object) -> tuple[tuple[int, int, str], ...]:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BoundingBox:
     """Represents a 2D rectangular bounding box on a slide canvas."""
 
@@ -207,7 +207,7 @@ class BoundingBox:
 # 2. Design Tokens (SSOT)
 # =============================================================================
 
-ColorKey = Literal[
+type ColorKey = Literal[
     "primary",
     "secondary",
     "accent",
@@ -297,7 +297,7 @@ class SlideMaster:
 # =============================================================================
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ParagraphSpec:
     """Specification for an individual paragraph inside a text stack."""
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, model_validator
@@ -33,7 +33,7 @@ class Core30Payload(BasePayload):
     series: list[ChartSeries] = Field(min_length=1, max_length=6, description="データ系列リスト")
 
     @model_validator(mode="after")
-    def validate_chart_integrity(self) -> Core30Payload:
+    def validate_chart_integrity(self) -> Self:
         """Validate series lengths match categories, and enforce single series for pie charts."""
         expected_len = len(self.categories)
         for s in self.series:

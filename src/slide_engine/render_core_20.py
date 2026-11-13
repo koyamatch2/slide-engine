@@ -55,7 +55,7 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
     grid = box.adaptive_grid(
         len(payload.steps), MIN_STEP_COL_WIDTH, SlideMaster.GRID_GAP, balance_rows=False
     )
-    for step, step_box in zip(payload.steps, grid, strict=False):
+    for step, step_box in zip(payload.steps, grid, strict=True):
         ShapeBuilder.add_styled_card(
             slide,
             step_box,

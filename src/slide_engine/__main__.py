@@ -10,7 +10,10 @@ import argparse
 import io
 import json
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from pydantic import ValidationError
 
 from slide_engine.controller import MasterAssetError, generate_presentation
 from slide_engine.models import PresentationDeck
@@ -22,13 +25,13 @@ if TYPE_CHECKING:
 def _load_deck(input_file: str | None) -> PresentationDeck:
     """Read and validate the PresentationDeck from file or stdin."""
     try:
-        if input_file:
-            with open(input_file, encoding="utf-8") as f:
-                json_str = f.read()
-        else:
-            json_str = sys.stdin.read()
-        return PresentationDeck.model_validate_json(json_str)
-    except Exception as exc:
+        raw_bytes = Path(input_file).read_bytes() if input_file else sys.stdin.buffer.read()
+    except OSError as exc:
+        sys.stderr.write(f"Input I/O Error: {exc}\n")
+        sys.exit(3)
+    try:
+        return PresentationDeck.model_validate_json(raw_bytes)
+    except ValidationError as exc:
         sys.stderr.write(f"Schema Validation Error: {exc}\n")
         sys.exit(1)
 

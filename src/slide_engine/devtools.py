@@ -1,23 +1,29 @@
-"""Development tool for automated rule generation and visual verification deck creation.
+"""Development tool for automated rule generation, sample synchronization, and visual deck creation.
 
 Build-time utility that hooks into template rendering pipelines, captures bounding boxes
-and fixed typography parameters, calculates safe character counts, and exports:
+and fixed typography parameters, calculates safe character counts, and synchronizes:
 1. artifacts/AI_SLIDE_RULES.md (Deterministic system prompt rules for LLM prompting)
-2. artifacts/visual_check_deck.pptx (Visual audit deck with exact recommended text lengths)
+2. examples/sample_deck.json (Deterministic E2E sample deck from template SSOT specs)
+3. README.md (Template catalog table between BEGIN/END_TEMPLATE_CATALOG markers)
+4. artifacts/visual_check_deck.pptx (Visual audit deck with exact recommended text lengths)
 """
 
 from __future__ import annotations
 
-import functools
+import argparse
+import json
 import math
 import re
+import subprocess
+import sys
 import types
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
-from typing import Annotated, Any, Literal, Union, get_args, get_origin
+from typing import Annotated, Any, Final, Literal, TypeAliasType, get_args, get_origin
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, TypeAdapter, ValidationError
 
 from slide_engine.controller import (
     add_clean_slide,
@@ -41,7 +47,10 @@ from slide_engine.models import (
     get_template_registry,
 )
 
-FIELD_MARKER_REGEX = re.compile(r"__FIELD:([a-zA-Z0-9_.\[\]]+)__")
+FIELD_MARKER_REGEX = re.compile(r"__FIELD:([a-zA-Z0-9_.\[\]]+?)__", re.IGNORECASE)
+REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
+CATALOG_START_MARKER: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
+CATALOG_END_MARKER: Final[str] = "<!-- END_TEMPLATE_CATALOG -->"
 
 SAMPLE_JAPANESE_SEED = (
     "次世代エンタープライズ統合データ基盤刷新計画の策定と段階的移行アプローチに関する戦略的提言。"
@@ -50,8 +59,22 @@ SAMPLE_JAPANESE_SEED = (
     "削減し、ミッションクリティカルな要件にも耐えうる高可用性と堅牢なセキュリティ統制を両立させる。"
 )
 
+_QUOTA_ADAPTER: Final[TypeAdapter[tuple[StrictInt, StrictInt]]] = TypeAdapter(
+    tuple[StrictInt, StrictInt]
+)
+_RATIO_QUOTA_ADAPTER: Final[TypeAdapter[StrictFloat | StrictInt]] = TypeAdapter(
+    Annotated[StrictFloat | StrictInt, Field(gt=0.0, le=1.0)]
+)
 
-@dataclass(frozen=True)
+
+class _SafeFormatDict(dict[str, Any]):
+    """Format mapping that leaves unresolved '{key}' placeholders intact."""
+
+    def __missing__(self, key: str) -> str:
+        return f"{{{key}}}"
+
+
+@dataclass(frozen=True, slots=True)
 class FieldMeta:
     """Field metadata resolved from Pydantic models for build-time calculations."""
 
@@ -64,67 +87,61 @@ class FieldMeta:
 
     def format_description(self, **kwargs: Any) -> str:
         """Format description substituting dynamic placeholders safely."""
-        return re.sub(
-            r"\{([a-zA-Z0-9_]+)\}",
-            lambda m: str(kwargs.get(m.group(1), m.group(0))),
-            self.description,
-        )
+        return self.description.format_map(_SafeFormatDict(kwargs))
+
+
+def iter_annotation_targets(annotation: Any) -> Iterator[Any]:
+    """Yield unwrapped type targets across PEP 695 TypeAliasType, Annotated, unions, and containers."""
+    if isinstance(annotation, TypeAliasType):
+        yield from iter_annotation_targets(annotation.__value__)
+        return
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin is Annotated and args:
+        yield from iter_annotation_targets(args[0])
+        return
+    if origin in (types.UnionType, list, Sequence, tuple, set) and args:
+        for arg in args:
+            if arg is not type(None):
+                yield from iter_annotation_targets(arg)
+        return
+    yield annotation
 
 
 def unwrap_model_type(annotation: Any) -> type[BasePayload] | None:
     """Extract a BasePayload subclass from an annotation if present."""
-    if isinstance(annotation, type) and issubclass(annotation, BasePayload):
-        return annotation
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-    if origin is Annotated and args:
-        return unwrap_model_type(args[0])
-    if origin in (Union, types.UnionType, list, Sequence, tuple, set) and args:
-        for arg in args:
-            if arg is not type(None) and (unwrapped := unwrap_model_type(arg)) is not None:
-                return unwrapped
+    for target in iter_annotation_targets(annotation):
+        if isinstance(target, type) and issubclass(target, BasePayload):
+            return target
     return None
 
 
 def _is_literal_annotation(annotation: Any) -> bool:
     """Return True if annotation is or contains a Literal type."""
-    origin = get_origin(annotation)
-    if origin is Literal:
-        return True
-    args = get_args(annotation)
-    if origin is Annotated and args:
-        return _is_literal_annotation(args[0])
-    if origin in (Union, types.UnionType, list, Sequence, tuple, set) and args:
-        return any(_is_literal_annotation(a) for a in args if a is not type(None))
-    return False
+    return any(get_origin(target) is Literal for target in iter_annotation_targets(annotation))
 
 
 def _parse_field_extras(
     raw_extra: Any,
 ) -> tuple[tuple[int, int] | None, float | None, str | None]:
-    """Parse quota, ratio_quota, and rule_group from field's json_schema_extra."""
-    if not isinstance(raw_extra, dict):
+    """Validate and extract quota, ratio_quota, and rule_group from field's json_schema_extra."""
+    if not isinstance(raw_extra, Mapping):
         return None, None, None
-    q = raw_extra.get("quota")
-    quota = (
-        (q[0], q[1])
-        if (
-            isinstance(q, (tuple, list))
-            and len(q) == 2
-            and isinstance(q[0], int)
-            and not isinstance(q[0], bool)
-            and isinstance(q[1], int)
-            and not isinstance(q[1], bool)
+    try:
+        quota = _QUOTA_ADAPTER.validate_python(raw_extra.get("quota"))
+    except ValidationError:
+        quota = None
+    try:
+        ratio_quota: float | None = float(
+            _RATIO_QUOTA_ADAPTER.validate_python(raw_extra.get("ratio_quota"))
         )
-        else None
-    )
-    rq = raw_extra.get("ratio_quota")
-    ratio_quota = float(rq) if isinstance(rq, (int, float)) and not isinstance(rq, bool) else None
-    g = raw_extra.get("rule_group")
-    return quota, ratio_quota, (g if isinstance(g, str) else None)
+    except ValidationError:
+        ratio_quota = None
+    rule_group = raw_extra.get("rule_group")
+    return quota, ratio_quota, (rule_group if isinstance(rule_group, str) else None)
 
 
-@functools.lru_cache
+@cache
 def extract_field_metadata(
     model_cls: type[BaseModel],
     prefix: str = "",
@@ -153,10 +170,11 @@ def extract_field_metadata(
     return results
 
 
-LayoutMode = Literal["single", "secondary"]
+type LayoutMode = Literal["single", "secondary"]
+type SecondaryVariant = Literal["none", "split", "dense"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FieldLimit:
     """Calculated character limits and styling metadata for a payload field."""
 
@@ -177,41 +195,49 @@ class FieldLimit:
 
 def _transform_payload_strings(
     data: Any,
-    metas: dict[str, FieldMeta],
+    metas: Mapping[str, FieldMeta],
     transform_fn: Callable[[str, str], str],
     path: str = "",
 ) -> Any:
     """Recursively traverse payload data and apply transform_fn to non-Literal string leaves."""
-    if isinstance(data, str):
-        meta = metas.get(path)
-        if meta is not None and meta.is_literal:
+    match data:
+        case str():
+            meta = metas.get(path)
+            if meta is not None and meta.is_literal:
+                return data
+            canonical_path = meta.field_path if meta is not None else path
+            return transform_fn(canonical_path, data)
+        case Mapping():
+            return {
+                k: _transform_payload_strings(
+                    v,
+                    metas,
+                    transform_fn,
+                    f"{path}.{k}" if path else k,
+                )
+                for k, v in data.items()
+            }
+        case list() | tuple():
+            return [_transform_payload_strings(item, metas, transform_fn, path) for item in data]
+        case _:
             return data
-        canonical_path = meta.field_path if meta is not None else path
-        return transform_fn(canonical_path, data)
 
-    if isinstance(data, dict):
-        return {
-            k: _transform_payload_strings(
-                v,
-                metas,
-                transform_fn,
-                f"{path}.{k}" if path else k,
-            )
-            for k, v in data.items()
-        }
 
-    if isinstance(data, list):
-        return [_transform_payload_strings(item, metas, transform_fn, path) for item in data]
-
-    return data
+def resolve_secondary_variant(spec: TemplateSpec) -> SecondaryVariant:
+    """Classify a template's secondary layout mode ('split', 'dense', or 'none')."""
+    if spec.supports_split:
+        return "split"
+    if spec.secondary_sample_payload is not None:
+        return "dense"
+    return "none"
 
 
 def has_secondary_layout(spec: TemplateSpec) -> bool:
     """Return True if spec supports horizontal split or defines a secondary dense sample."""
-    return spec.supports_split or spec.secondary_sample_payload is not None
+    return resolve_secondary_variant(spec) != "none"
 
 
-def effective_secondary_payload(spec: TemplateSpec) -> dict[str, Any]:
+def effective_secondary_payload(spec: TemplateSpec) -> Mapping[str, Any]:
     """Return secondary sample payload when present, falling back to sample_payload."""
     return (
         spec.secondary_sample_payload
@@ -307,6 +333,58 @@ def _compute_spec_limits(
     return max_chars, max(1, math.floor(max_chars * safety_factor))
 
 
+def _resolve_marker_names(
+    raw_markers: Sequence[str],
+    metas: Mapping[str, FieldMeta],
+) -> list[str]:
+    """Normalize extracted marker names case-insensitively against registered FieldMeta keys."""
+    lower_index = {key.lower(): key for key in metas}
+    resolved: list[str] = []
+    for raw in raw_markers:
+        if raw in metas:
+            resolved.append(raw)
+        else:
+            resolved.append(lower_index.get(raw.lower(), raw))
+    return resolved
+
+
+def _resolve_marker_cap(
+    meta: FieldMeta | None,
+    avail: int,
+    *,
+    is_rec: bool,
+) -> int | None:
+    """Compute desired upper cap for a marker from quota and/or ratio_quota, or None if main."""
+    if meta is None:
+        return None
+    bounds: list[int] = []
+    if meta.quota is not None:
+        bounds.append(meta.quota[1] if is_rec else meta.quota[0])
+    if meta.ratio_quota is not None:
+        bounds.append(max(1, math.floor(avail * meta.ratio_quota)))
+    return min(bounds) if bounds else None
+
+
+def _allocate_marker_budget(avail: int, caps: Sequence[int | None]) -> list[int]:
+    """Allocate character budget across constrained and main markers while guaranteeing >= 1 each."""
+    n = len(caps)
+    allocs = [1] * n
+    spare = max(0, avail - n)
+
+    for idx, cap in enumerate(caps):
+        if cap is not None:
+            grant = min(max(0, cap - 1), spare)
+            allocs[idx] += grant
+            spare -= grant
+
+    main_indices = [idx for idx, cap in enumerate(caps) if cap is None]
+    if main_indices:
+        share = spare // len(main_indices)
+        for idx in main_indices:
+            allocs[idx] += share
+    return allocs
+
+
 def _extract_marker_limits(
     text: str,
     max_chars: int,
@@ -317,33 +395,21 @@ def _extract_marker_limits(
     raw_markers = FIELD_MARKER_REGEX.findall(text)
     if not raw_markers:
         return []
-    markers = [m if m in metas else (m.lower() if m.lower() in metas else m) for m in raw_markers]
+    markers = _resolve_marker_names(raw_markers, metas)
 
     decor_len = len(FIELD_MARKER_REGEX.sub("", text))
     avail_max = max(len(markers), max_chars - decor_len)
     avail_rec = max(len(markers), rec_chars - decor_len)
 
-    main_count = sum(1 for m in markers if m not in metas or metas[m].quota is None)
-    quota_allocs: dict[str, tuple[int, int]] = {}
-    for m in markers:
-        if (meta := metas.get(m)) is not None and meta.quota is not None:
-            q_max, q_rec = meta.quota
-            quota_allocs[m] = (
-                min(q_max, max(1, avail_max - main_count)),
-                min(q_rec, max(1, avail_rec - main_count)),
-            )
+    max_caps = [_resolve_marker_cap(metas.get(m), avail_max, is_rec=False) for m in markers]
+    rec_caps = [_resolve_marker_cap(metas.get(m), avail_rec, is_rec=True) for m in markers]
+    max_allocs = _allocate_marker_budget(avail_max, max_caps)
+    rec_allocs = _allocate_marker_budget(avail_rec, rec_caps)
 
-    if main_count:
-        alloc_max = sum(quota_allocs[m][0] for m in markers if m in quota_allocs)
-        alloc_rec = sum(quota_allocs[m][1] for m in markers if m in quota_allocs)
-        main_alloc = (
-            max(1, max(main_count, avail_max - alloc_max) // main_count),
-            max(1, max(main_count, avail_rec - alloc_rec) // main_count),
-        )
-    else:
-        main_alloc = (0, 0)
-
-    return [(m, *(quota_allocs.get(m) or main_alloc)) for m in markers]
+    return [
+        (m, m_max, min(m_max, m_rec))
+        for m, m_max, m_rec in zip(markers, max_allocs, rec_allocs, strict=True)
+    ]
 
 
 def calculate_stack_limits(
@@ -439,6 +505,18 @@ def calculate_header_limits(prs: Any | None = None) -> list[FieldLimit]:
     return sorted(limits, key=lambda lim: lim.field_path)
 
 
+def _resolve_probe_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
+    """Resolve effective body bounding box for single, split, or dense layout probing."""
+    base_box = (
+        SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
+        if spec.renders_header
+        else SlideMaster.CONTENT_BOX
+    )
+    if layout_mode == "secondary" and resolve_secondary_variant(spec) == "split":
+        return base_box.split_horizontal(0.5)[0]
+    return base_box
+
+
 def run_template_reverse_calculation(
     template_id: str,
     spec: TemplateSpec,
@@ -447,25 +525,20 @@ def run_template_reverse_calculation(
     prs: Any | None = None,
 ) -> list[FieldLimit]:
     """Execute dummy rendering and calculate reverse character limits for a template."""
-    if is_secondary and not has_secondary_layout(spec):
+    if is_secondary and resolve_secondary_variant(spec) == "none":
         return []
     renderer = dispatch_table.get(template_id)
     if renderer is None:
         raise ValueError(f"No renderer found for template '{template_id}'.")
 
-    _, body_box = (
-        SlideMaster.get_body_box_with_lead(has_lead_text=True)
-        if spec.renders_header
-        else (None, SlideMaster.CONTENT_BOX)
-    )
-    box = body_box.split_horizontal(0.5)[0] if is_secondary and spec.supports_split else body_box
-
+    layout_mode: LayoutMode = "secondary" if is_secondary else "single"
+    box = _resolve_probe_box(spec, layout_mode)
     payload_obj = spec.payload_type.model_validate(create_marked_payload(template_id, is_secondary))
     slide = _create_dummy_slide(prs)
     return _observe_and_calculate(
         lambda: renderer(slide, payload_obj, box),
         template_id=template_id,
-        layout_mode="secondary" if is_secondary else "single",
+        layout_mode=layout_mode,
         metas=extract_field_metadata(spec.payload_type),
         format_kwargs=_extract_description_kwargs(payload_obj),
     )
@@ -497,21 +570,72 @@ def collect_all_rules(
 # ----------------------------------------------------------------------
 
 
+def _resolve_layout_label(
+    lim: FieldLimit,
+    registry: Mapping[str, TemplateSpec],
+) -> str:
+    """Resolve display label for a FieldLimit's template and layout mode."""
+    if lim.template_id == "CORE-COMMON":
+        return "全スライド共通"
+    if lim.layout_mode == "single":
+        return "単体全幅 (100%)"
+    spec = registry.get(lim.template_id)
+    if spec is not None and spec.secondary_mode_label:
+        return spec.secondary_mode_label
+    if spec is not None and resolve_secondary_variant(spec) == "dense":
+        return "高密度"
+    return "左右分割 (50%)"
+
+
 def _format_markdown_row(lim: FieldLimit, registry: Mapping[str, TemplateSpec]) -> str:
     """Format a single FieldLimit into a clean Markdown table row."""
-    if lim.layout_mode == "secondary":
-        spec = registry.get(lim.template_id)
-        layout_label = (
-            spec.secondary_mode_label if spec and spec.secondary_mode_label else "左右分割 (50%)"
-        )
-    else:
-        layout_label = "全スライド共通" if lim.template_id == "CORE-COMMON" else "単体全幅 (100%)"
-
+    layout_label = _resolve_layout_label(lim, registry)
     heading_str = "見出し" if lim.is_heading else "本文/セル"
     return (
         f"| `{lim.template_id}` | `{lim.field_path}` | {layout_label} | "
         f"**{lim.rec_chars}** 字 | {lim.max_chars} 字 | {lim.font_pt:.1f} pt | "
         f"{heading_str} | {lim.notes} |"
+    )
+
+
+def _format_catalog_table_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
+    """Format deterministic Markdown table rows summarizing all registered templates."""
+    rows: list[str] = []
+    for tid in sorted(registry.keys(), key=natural_sort_key):
+        spec = registry[tid]
+        split_mark = "対応" if spec.supports_split else "不可"
+        doc_summary = spec.summary_ja.strip().splitlines()[0].strip()
+        rows.append(f"| `{tid}` | {spec.description} | {split_mark} | {doc_summary} |")
+    return rows
+
+
+def generate_catalog_markdown_block(registry: Mapping[str, TemplateSpec]) -> str:
+    """Generate marker-delimited Markdown template catalog block for README synchronization."""
+    lines = [
+        CATALOG_START_MARKER,
+        f"登録テンプレート数: **{len(registry)}種**（`src/slide_engine/render_core_*.py` から自動同期）",
+        "",
+        "| ID | テンプレート名 | 左右分割 | 用途・構造制約 |",
+        "| :--- | :--- | :---: | :--- |",
+        *_format_catalog_table_rows(registry),
+        CATALOG_END_MARKER,
+    ]
+    return "\n".join(lines)
+
+
+def sync_markdown_catalog(markdown_text: str, registry: Mapping[str, TemplateSpec]) -> str:
+    """Replace marker-delimited catalog region in markdown_text with synchronized table."""
+    start_idx = markdown_text.find(CATALOG_START_MARKER)
+    end_idx = markdown_text.find(CATALOG_END_MARKER)
+    if start_idx == -1 or end_idx == -1 or end_idx < start_idx:
+        raise ValueError(
+            f"Markdown catalog markers '{CATALOG_START_MARKER}' .. '{CATALOG_END_MARKER}' not found."
+        )
+    end_pos = end_idx + len(CATALOG_END_MARKER)
+    return (
+        f"{markdown_text[:start_idx]}"
+        f"{generate_catalog_markdown_block(registry)}"
+        f"{markdown_text[end_pos:]}"
     )
 
 
@@ -559,13 +683,8 @@ def generate_rules_markdown(
         "",
         "| ID | テンプレート名 | 左右分割 | 概要・用途 |",
         "| :--- | :--- | :---: | :--- |",
+        *_format_catalog_table_rows(registry),
     ]
-
-    for tid in sorted(registry.keys(), key=natural_sort_key):
-        spec = registry[tid]
-        split_mark = "対応" if spec.supports_split else "不可"
-        doc_summary = spec.summary_ja.strip().splitlines()[0].strip()
-        lines.append(f"| `{tid}` | {spec.description} | {split_mark} | {doc_summary} |")
 
     lines.extend(
         [
@@ -630,27 +749,24 @@ def _build_audit_payload(
     )
 
 
-def build_visual_audit_deck(
-    limits: list[FieldLimit],
-    registry: Mapping[str, TemplateSpec] | None = None,
-) -> PresentationDeck:
-    """Construct full visual audit presentation deck containing all verification slides."""
-    target_registry = registry if registry is not None else get_template_registry()
-    limits_map = {
-        (lim.template_id, lim.layout_mode, lim.field_path): lim.rec_chars for lim in limits
-    }
-    ordered_tids = sorted(target_registry.keys(), key=natural_sort_key)
+def _build_single_and_dense_audit_slides(
+    ordered_tids: Sequence[str],
+    registry: Mapping[str, TemplateSpec],
+    limits_map: Mapping[tuple[str, LayoutMode, str], int],
+) -> list[SlideDefinition]:
+    """Build single full-width slides and non-split dense secondary verification slides."""
     slides: list[SlideDefinition] = []
-
     for tid in ordered_tids:
-        spec = target_registry[tid]
+        spec = registry[tid]
         single_payload = _build_audit_payload(tid, spec, "single", limits_map)
-        if not spec.renders_header:
+        if spec.renders_header:
+            title = f"{spec.description} 単体検証"
+            lead_text: str | None = (
+                f"{spec.description} の固定フォントおよび共通余白の視覚的境界検証。"
+            )
+        else:
             title = str(single_payload.get("title", f"{spec.description} 検証"))
             lead_text = None
-        else:
-            title = f"{spec.description} 単体検証"
-            lead_text = f"{spec.description} の固定フォントおよび共通余白の視覚的境界検証。"
 
         slides.append(
             SlideDefinition(
@@ -661,7 +777,7 @@ def build_visual_audit_deck(
             )
         )
 
-        if has_secondary_layout(spec) and not spec.supports_split:
+        if resolve_secondary_variant(spec) == "dense":
             mode_label = spec.secondary_mode_label or "高密度"
             slides.append(
                 SlideDefinition(
@@ -671,12 +787,23 @@ def build_visual_audit_deck(
                     payload=_build_audit_payload(tid, spec, "secondary", limits_map),
                 )
             )
+    return slides
 
-    split_tids = [tid for tid in ordered_tids if target_registry[tid].supports_split]
+
+def _build_split_audit_slides(
+    ordered_tids: Sequence[str],
+    registry: Mapping[str, TemplateSpec],
+    limits_map: Mapping[tuple[str, LayoutMode, str], int],
+) -> list[SlideDefinition]:
+    """Build paired horizontal split verification slides across all split-capable templates."""
+    split_tids = [
+        tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"
+    ]
+    slides: list[SlideDefinition] = []
     for i in range(0, len(split_tids), 2):
         left_tid = split_tids[i]
         right_tid = split_tids[i + 1] if i + 1 < len(split_tids) else split_tids[0]
-        left_spec, right_spec = target_registry[left_tid], target_registry[right_tid]
+        left_spec, right_spec = registry[left_tid], registry[right_tid]
         slides.append(
             SlideDefinition(
                 template_id=left_tid,
@@ -691,40 +818,274 @@ def build_visual_audit_deck(
                 split_ratio=0.5,
             )
         )
+    return slides
 
+
+def build_visual_audit_deck(
+    limits: list[FieldLimit],
+    registry: Mapping[str, TemplateSpec] | None = None,
+) -> PresentationDeck:
+    """Construct full visual audit presentation deck containing all verification slides."""
+    target_registry = registry if registry is not None else get_template_registry()
+    limits_map = {
+        (lim.template_id, lim.layout_mode, lim.field_path): lim.rec_chars for lim in limits
+    }
+    ordered_tids = sorted(target_registry.keys(), key=natural_sort_key)
+    slides = [
+        *_build_single_and_dense_audit_slides(ordered_tids, target_registry, limits_map),
+        *_build_split_audit_slides(ordered_tids, target_registry, limits_map),
+    ]
     return PresentationDeck(theme_name="corporate_blue", slides=slides)
 
 
 # ----------------------------------------------------------------------
-# 6. Main Entry Point
+# 6. Deterministic Sample Deck Generator (examples/sample_deck.json)
 # ----------------------------------------------------------------------
 
 
-def main() -> None:
-    """Execute devtools: recalculate rules, write AI_SLIDE_RULES.md, and visual_check_deck.pptx."""
-    print(">>> Slide Engine Devtools: Running reverse calculations across all templates...")
-    registry = get_template_registry()
-    limits = collect_all_rules(registry)
+def _thaw_sample(value: Any) -> Any:
+    """Recursively convert read-only mappings and tuples into JSON-ready dicts and lists."""
+    match value:
+        case Mapping():
+            return {k: _thaw_sample(v) for k, v in value.items()}
+        case list() | tuple():
+            return [_thaw_sample(item) for item in value]
+        case _:
+            return value
 
-    artifacts_dir = Path("artifacts")
-    artifacts_dir.mkdir(exist_ok=True)
 
-    # 1. Output AI_SLIDE_RULES.md
-    rules_md_path = artifacts_dir / "AI_SLIDE_RULES.md"
-    rules_content = generate_rules_markdown(registry, limits)
-    rules_md_path.write_text(rules_content, encoding="utf-8")
-    print(f"[OK] Generated deterministic rules: {rules_md_path.resolve()}")
-
-    # 2. Output visual_check_deck.pptx
-    deck = build_visual_audit_deck(limits)
-    prs, summary = generate_presentation(deck)
-    deck_path = artifacts_dir / "visual_check_deck.pptx"
-    prs.save(str(deck_path))
-    print(
-        f"[OK] Generated visual check deck: {deck_path.resolve()} "
-        f"({summary['rendered_slides']} slides, {summary['duration_ms']}ms)"
+def _build_single_sample_slide(tid: str, spec: TemplateSpec) -> SlideDefinition:
+    """Build standard single-pane sample slide from a template's SSOT sample_payload."""
+    raw_single = _thaw_sample(spec.sample_payload)
+    if not spec.renders_header:
+        title = str(raw_single.get("title", spec.description))
+        return SlideDefinition(template_id=tid, title=title, payload=raw_single)
+    summary_line = spec.summary_ja.strip().splitlines()[0].strip()
+    lead_text = summary_line if spec.layout_type == "body" else None
+    return SlideDefinition(
+        template_id=tid,
+        title=f"{spec.description} — 標準サンプル",
+        subtitle=spec.description.upper(),
+        lead_text=lead_text,
+        payload=raw_single,
     )
 
 
+def _build_single_and_dense_sample_slides(
+    ordered_tids: Sequence[str],
+    registry: Mapping[str, TemplateSpec],
+) -> list[SlideDefinition]:
+    """Build standard and dense sample slides across all registered templates."""
+    slides: list[SlideDefinition] = []
+    for tid in ordered_tids:
+        spec = registry[tid]
+        slides.append(_build_single_sample_slide(tid, spec))
+        if resolve_secondary_variant(spec) == "dense":
+            mode_label = spec.secondary_mode_label or "高密度"
+            slides.append(
+                SlideDefinition(
+                    template_id=tid,
+                    title=f"{spec.description} — {mode_label}",
+                    subtitle=spec.description.upper(),
+                    payload=_thaw_sample(effective_secondary_payload(spec)),
+                )
+            )
+    return slides
+
+
+def _build_split_sample_slides(
+    ordered_tids: Sequence[str],
+    registry: Mapping[str, TemplateSpec],
+) -> list[SlideDefinition]:
+    """Build paired horizontal split sample slides across all split-capable templates."""
+    split_tids = [
+        tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"
+    ]
+    slides: list[SlideDefinition] = []
+    for i in range(0, len(split_tids), 2):
+        left_tid = split_tids[i]
+        right_tid = split_tids[i + 1] if i + 1 < len(split_tids) else split_tids[0]
+        left_spec, right_spec = registry[left_tid], registry[right_tid]
+        slides.append(
+            SlideDefinition(
+                template_id=left_tid,
+                title=f"左右分割サンプル: {left_spec.description} × {right_spec.description}",
+                subtitle="SPLIT LAYOUT",
+                lead_text=(
+                    f"左ペインに {left_tid}（{left_spec.description}）、"
+                    f"右ペインに {right_tid}（{right_spec.description}）を並列配置。"
+                ),
+                payload=_thaw_sample(effective_secondary_payload(left_spec)),
+                right_template_id=right_tid,
+                right_payload=_thaw_sample(effective_secondary_payload(right_spec)),
+                split_ratio=0.5,
+            )
+        )
+    return slides
+
+
+def build_sample_deck(
+    registry: Mapping[str, TemplateSpec] | None = None,
+) -> PresentationDeck:
+    """Construct deterministic E2E sample deck directly from registered TemplateSpec SSOTs."""
+    target_registry = registry if registry is not None else get_template_registry()
+    ordered_tids = sorted(target_registry.keys(), key=natural_sort_key)
+    slides = [
+        *_build_single_and_dense_sample_slides(ordered_tids, target_registry),
+        *_build_split_sample_slides(ordered_tids, target_registry),
+    ]
+    return PresentationDeck(theme_name="corporate_blue", slides=slides)
+
+
+def generate_sample_deck_json(
+    registry: Mapping[str, TemplateSpec] | None = None,
+) -> str:
+    """Serialize build_sample_deck into clean, deterministic, UTF-8 JSON text."""
+    deck = build_sample_deck(registry)
+    raw_deck = deck.model_dump(mode="json", exclude_none=True)
+    for slide_dict in raw_deck["slides"]:
+        if "right_template_id" not in slide_dict:
+            slide_dict.pop("split_ratio", None)
+    return json.dumps(raw_deck, ensure_ascii=False, indent=2) + "\n"
+
+
+# ----------------------------------------------------------------------
+# 7. Artifact Synchronization, Drift Verification, and CLI Entry Point
+# ----------------------------------------------------------------------
+
+
+def _compute_expected_text_artifacts(
+    repo_root: Path,
+    registry: Mapping[str, TemplateSpec],
+    limits: list[FieldLimit],
+) -> dict[Path, str]:
+    """Compute expected UTF-8 contents for all tracked derived files."""
+    expected: dict[Path, str] = {
+        repo_root / "artifacts" / "AI_SLIDE_RULES.md": generate_rules_markdown(registry, limits),
+        repo_root / "examples" / "sample_deck.json": generate_sample_deck_json(registry),
+    }
+    readme_path = repo_root / "README.md"
+    if readme_path.is_file():
+        readme_raw = readme_path.read_text(encoding="utf-8")
+        if CATALOG_START_MARKER in readme_raw and CATALOG_END_MARKER in readme_raw:
+            expected[readme_path] = sync_markdown_catalog(readme_raw, registry)
+    return expected
+
+
+def check_artifacts_sync(
+    repo_root: Path = REPO_ROOT,
+    registry: Mapping[str, TemplateSpec] | None = None,
+) -> list[str]:
+    """Return relative POSIX paths of tracked derived files that are missing or out of sync."""
+    target_registry = registry if registry is not None else get_template_registry()
+    limits = collect_all_rules(target_registry)
+    expected_files = _compute_expected_text_artifacts(repo_root, target_registry, limits)
+    drifted: list[str] = []
+    for file_path, expected_text in expected_files.items():
+        if not file_path.is_file() or file_path.read_text(encoding="utf-8") != expected_text:
+            drifted.append(file_path.relative_to(repo_root).as_posix())
+    return drifted
+
+
+def sync_all_artifacts(
+    repo_root: Path = REPO_ROOT,
+    *,
+    write_pptx: bool = True,
+    registry: Mapping[str, TemplateSpec] | None = None,
+) -> dict[str, Path]:
+    """Synchronize all build-time rules, sample JSON, README catalog, and optional visual PPTX."""
+    target_registry = registry if registry is not None else get_template_registry()
+    limits = collect_all_rules(target_registry)
+    expected_files = _compute_expected_text_artifacts(repo_root, target_registry, limits)
+
+    written: dict[str, Path] = {}
+    for file_path, content in expected_files.items():
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text(content, encoding="utf-8", newline="\n")
+        rel_key = file_path.relative_to(repo_root).as_posix()
+        written[rel_key] = file_path
+        print(f"[OK] Synchronized: {file_path.resolve()}")
+
+    if write_pptx:
+        deck = build_visual_audit_deck(limits, registry=target_registry)
+        prs, summary = generate_presentation(deck)
+        deck_path = repo_root / "artifacts" / "visual_check_deck.pptx"
+        deck_path.parent.mkdir(parents=True, exist_ok=True)
+        prs.save(str(deck_path))
+        written["artifacts/visual_check_deck.pptx"] = deck_path
+        print(
+            f"[OK] Generated visual check deck: {deck_path.resolve()} "
+            f"({summary['rendered_slides']} slides, {summary['duration_ms']}ms)"
+        )
+    return written
+
+
+def install_git_hooks(repo_root: Path = REPO_ROOT) -> Path:
+    """Configure local Git repository core.hooksPath to .githooks and ensure executable bit."""
+    hook_path = repo_root / ".githooks" / "pre-commit"
+    if not hook_path.is_file():
+        raise FileNotFoundError(f"Pre-commit hook script not found at '{hook_path}'.")
+    hook_path.chmod(0o755)
+    subprocess.run(
+        ["git", "config", "core.hooksPath", ".githooks"],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    print(f"[OK] Configured git core.hooksPath -> .githooks ({hook_path.resolve()})")
+    return hook_path
+
+
+def _build_cli_parser() -> argparse.ArgumentParser:
+    """Build argument parser for slide_engine.devtools CLI."""
+    parser = argparse.ArgumentParser(
+        description="Slide Engine Devtools - Automated artifact & rule synchronization CLI",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify zero-drift across derived files without modifying disk (exit 1 on drift)",
+    )
+    parser.add_argument(
+        "--no-pptx",
+        action="store_true",
+        help="Skip generating artifacts/visual_check_deck.pptx",
+    )
+    parser.add_argument(
+        "--install-hooks",
+        action="store_true",
+        help="Configure local Git core.hooksPath to .githooks for automatic pre-commit sync",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Execute devtools CLI: synchronize or check rules, sample deck, README catalog, and hooks."""
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    args = _build_cli_parser().parse_args(raw_args)
+
+    if args.install_hooks:
+        install_git_hooks(REPO_ROOT)
+        if raw_args == ["--install-hooks"]:
+            return 0
+
+    if args.check:
+        drifted = check_artifacts_sync(REPO_ROOT)
+        if drifted:
+            sys.stderr.write(
+                "Out-of-sync derived files detected (run 'python -m slide_engine.devtools'): "
+                + ", ".join(drifted)
+                + "\n"
+            )
+            return 1
+        print("[OK] All derived files are synchronized (zero drift).")
+        return 0
+
+    print(">>> Slide Engine Devtools: Running reverse calculations and synchronizing artifacts...")
+    sync_all_artifacts(REPO_ROOT, write_pptx=not args.no_pptx)
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
