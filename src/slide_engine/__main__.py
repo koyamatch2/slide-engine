@@ -55,12 +55,14 @@ def main() -> None:
         description="Slide Engine - Production automated PowerPoint generation CLI",
     )
     parser.add_argument(
-        "-i", "--input",
+        "-i",
+        "--input",
         dest="input_file",
         help="Path to input JSON specification file (defaults to STDIN)",
     )
     parser.add_argument(
-        "-o", "--output",
+        "-o",
+        "--output",
         dest="output_file",
         help="Path to output .pptx file (defaults to STDOUT)",
     )
@@ -87,7 +89,6 @@ def main() -> None:
     # 3. Output PowerPoint binary
     _save_presentation(prs, args.output_file)
     sys.exit(0)
-
 
 
 if __name__ == "__main__":

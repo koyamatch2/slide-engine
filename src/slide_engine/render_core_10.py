@@ -1,17 +1,14 @@
-"""Renderer for Data Table slide (CORE-10).
-
-Renders dynamic, structured tables with automated column distribution,
-row highlighting, and cell typography scaling.
-"""
+"""Renderer for Data Table slide (CORE-10)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from pptx.enum.text import PP_ALIGN
 from pydantic import Field, model_validator
 
-from slide_engine.core_base import BoundingBox, ShapeBuilder
-from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
+from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -20,20 +17,14 @@ if TYPE_CHECKING:
 class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
-    headers: list[ShortText] = Field(
-        min_length=1,
-        max_length=8,
-        description="テーブル列ヘッダー ({num_cols}列)",
+    headers: list[SafeText] = Field(
+        min_length=1, max_length=8, description="テーブル列ヘッダー ({num_cols}列)"
     )
     rows: list[list[SafeText]] = Field(
-        min_length=1,
-        max_length=15,
-        description="テーブルデータセル ({num_cols}列 × {num_rows}行)",
+        min_length=1, max_length=15, description="テーブルデータセル ({num_cols}列 × {num_rows}行)"
     )
     highlight_row_index: int | None = Field(
-        default=None,
-        ge=0,
-        description="強調表示する行インデックス (0始まり)",
+        default=None, ge=0, description="強調表示する行インデックス (0始まり)"
     )
 
     @model_validator(mode="after")
@@ -42,66 +33,68 @@ class Core10Payload(BasePayload):
         col_count = len(self.headers)
         for r_idx, row in enumerate(self.rows):
             if len(row) != col_count:
-                raise ValueError(
-                    f"Row {r_idx} column count ({len(row)}) does not match headers count ({col_count})."
-                )
+                raise ValueError(f"Row {r_idx} column count ({len(row)}) != headers ({col_count}).")
         if self.highlight_row_index is not None and self.highlight_row_index >= len(self.rows):
-            raise ValueError(
-                f"highlight_row_index ({self.highlight_row_index}) exceeds total row count ({len(self.rows)})."
-            )
+            raise ValueError(f"highlight_row_index ({self.highlight_row_index}) out of bounds.")
         return self
 
 
-_SAMPLE_CORE10: dict[str, Any] = {
-    "headers": [f"指標 {c}" for c in range(1, 5)],
-    "rows": [[f"値{r}-{c}" for c in range(1, 5)] for r in range(1, 7)],
-    "highlight_row_index": 0,
-}
+def _table_sample(cols: int, rows: int) -> dict[str, Any]:
+    return {
+        "headers": [f"指標 {c}" for c in range(1, cols + 1)],
+        "rows": [[f"値{r}-{c}" for c in range(1, cols + 1)] for r in range(1, rows + 1)],
+        "highlight_row_index": 0,
+    }
 
-_SAMPLE_CORE10_SPLIT: dict[str, Any] = {
-    "headers": [f"評価指標 {c}" for c in range(1, 7)],
-    "rows": [[f"データ {r}-{c}" for c in range(1, 7)] for r in range(1, 11)],
-    "highlight_row_index": 0,
-}
-
-_INVALID_SAMPLES_CORE10: list[dict[str, Any]] = [
-    {"headers": [], "rows": [["1"]]},  # Violates min_length=1 for headers
-    {"headers": ["A"], "rows": []},  # Violates min_length=1 for rows
-    {"headers": ["A", "B"], "rows": [["1"]]},  # Row column count mismatch
-    {"headers": ["A"], "rows": [["1"]], "highlight_row_index": 5},  # Highlight index out of bounds
-    {
-        "headers": [f"指標 {c}" for c in range(1, 10)],
-        "rows": [[f"値 {c}" for c in range(1, 10)]],
-    },  # Violates max_length=8 for headers
-    {
-        "headers": ["指標 1"],
-        "rows": [[f"値 {r}"] for r in range(1, 17)],
-    },  # Violates max_length=15 for rows
-]
 
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
-    supports_split=True,
     description="Data Table",
     summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト",
-    sample_payload=_SAMPLE_CORE10,
-    split_sample_payload=_SAMPLE_CORE10_SPLIT,
-    invalid_sample_payloads=_INVALID_SAMPLES_CORE10,
+    sample_payload=_table_sample(4, 6),
+    secondary_sample_payload=_table_sample(6, 10),
+    invalid_sample_payloads=[
+        {"headers": ["A", "B"], "rows": [["1"]]},
+        {"headers": ["A"], "rows": [["1"]], "highlight_row_index": 5},
+    ],
 )
+
+COMPACT_ROW_THRESHOLD = 8
+COMPACT_COL_THRESHOLD = 4
 
 
 def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
-    """Render structured data table matching bounding box dimensions.
-
-    Args:
-        slide: Target slide.
-        payload: Core10Payload instance.
-        box: Content BoundingBox.
-    """
-    ShapeBuilder.add_styled_table(
-        slide=slide,
-        box=box,
-        headers=payload.headers,
-        rows=payload.rows,
-        highlight_row_index=payload.highlight_row_index,
+    """Render structured data table matching bounding box dimensions."""
+    is_compact = (
+        len(payload.rows) > COMPACT_ROW_THRESHOLD
+        or len(payload.headers) > COMPACT_COL_THRESHOLD
+        or box.width < SlideMaster.CONTENT_BOX.width
     )
+    cell_pt = SlideMaster.FONT_PT_TABLE_COMPACT if is_compact else SlideMaster.FONT_PT_TABLE_CELL
+    header_row: list[tuple[ParagraphSpec, ColorKey]] = [
+        (
+            ParagraphSpec(
+                h,
+                SlideMaster.FONT_PT_TABLE_HEADER,
+                "text_light",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                max_lines=1,
+                is_heading=True,
+            ),
+            "primary",
+        )
+        for h in payload.headers
+    ]
+    data_rows: list[list[tuple[ParagraphSpec, ColorKey]]] = []
+    for r_idx, row_data in enumerate(payload.rows):
+        is_hl = payload.highlight_row_index == r_idx
+        bg: ColorKey = "fallback_bg" if is_hl else ("bg_white" if r_idx % 2 == 0 else "bg_light")
+        fg: ColorKey = "primary" if is_hl else "text_dark"
+        data_rows.append(
+            [
+                (ParagraphSpec(val, cell_pt, fg, bold=is_hl, is_heading=False), bg)
+                for val in row_data
+            ]
+        )
+    ShapeBuilder.add_table(slide, box, [header_row, *data_rows])

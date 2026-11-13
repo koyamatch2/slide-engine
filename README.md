@@ -44,8 +44,8 @@ slide-engine/
 ├── src/slide_engine/             # 【本番レンダラー & 共有資産 (SSOT)】
 │   ├── __init__.py               # パッケージ公開API
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
-│   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、FontEngine.pt、ShapeBuilder
-│   ├── models.py                 # [SSOT] Pydantic V2 構造検証モデル (文字数超過エラーなし)、TemplateSpec
+│   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder、natural_sort_key
+│   ├── models.py                 # [SSOT] StrictModel、SafeText、TemplateSpec、Deckモデル、遅延不変レジストリ (get_template_registry)
 │   ├── controller.py             # スライド生成オーケストレーター (動的ディスパッチ・テレメトリ集計)
 │   ├── devtools.py               # [Build-time] 上限文字数の自動逆算・AIルール生成・目視確認用PPTX出力ツール
 │   └── render_core_*.py          # [SSOT] 厳選10種テンプレートプラグイン (CORE-01〜CORE-80)

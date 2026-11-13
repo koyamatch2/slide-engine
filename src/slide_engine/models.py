@@ -1,287 +1,140 @@
-"""Data contract layer defining Pydantic V2 schemas and strict boundary validation.
-
-Enforces text truncation limits, resource ceilings, and dynamically discovers
-template schemas and specifications from plugin render modules.
-"""
+"""Data contract layer defining Pydantic V2 schemas, boundary types, and plugin specifications."""
 
 from __future__ import annotations
 
-import glob
+import copy
 import importlib
-import os
-import re
-import types
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Final, Literal, Union, get_args, get_origin
+from functools import cache
+from pathlib import Path
+from types import MappingProxyType
+from typing import Annotated, Any, Final, Literal, NoReturn
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
-# Maximum limits to prevent denial of service and memory exhaustion
-MAX_SLIDES_PER_DECK = 100
-MAX_SHORT_TEXT_LEN = 1000
-MAX_SAFE_TEXT_LEN = 1000
-LONG_TEXT_PASSTHROUGH_LEN: Final[int] = 300
+from slide_engine.core_base import natural_sort_key
 
-# String type constraints
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SHORT_TEXT_LEN)]
-SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SAFE_TEXT_LEN)]
+MAX_SLIDES_PER_DECK: Final[int] = 100
+MAX_TEXT_LEN: Final[int] = 1000
+
+SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_TEXT_LEN)]
 ThemeName = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
         min_length=1,
-        max_length=MAX_SHORT_TEXT_LEN,
+        max_length=MAX_TEXT_LEN,
         pattern=r"^[a-zA-Z0-9_-]+$",
     ),
 ]
+SlideLayoutType = Literal["cover", "agenda", "body"]
 
 
-class BasePayload(BaseModel):
-    """Base model enforcing strict configuration for all template payloads."""
-
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        validate_assignment=True,
-        allow_inf_nan=False,
-    )
+def _reject_mutation(*_args: object, **_kwargs: object) -> NoReturn:
+    """Raise TypeError when attempting to mutate frozen specification data."""
+    raise TypeError("TemplateSpec sample payloads are immutable.")
 
 
-# ----------------------------------------------------------------------
-# Field Metadata & Extraction Helpers
-# ----------------------------------------------------------------------
+class _FrozenList(list[Any]):
+    """Read-only list subclass preserving list compatibility while blocking mutation."""
+
+    __setitem__ = __delitem__ = append = clear = extend = _reject_mutation
+    insert = pop = remove = reverse = sort = __iadd__ = __imul__ = _reject_mutation
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
+        return [copy.deepcopy(item, memo) for item in self]
 
 
-@dataclass(frozen=True)
-class FieldMeta:
-    """Field metadata resolved from Pydantic models for build-time calculations."""
+class _FrozenDict(dict[str, Any]):
+    """Read-only dict subclass preserving dict compatibility while blocking mutation."""
 
-    field_path: str
-    description: str = ""
-    quota: tuple[int, int] | None = None
-    ratio_quota: float | None = None
-    rule_group: str | None = None
+    __setitem__ = __delitem__ = clear = pop = popitem = _reject_mutation
+    setdefault = update = __ior__ = _reject_mutation
 
-    def format_description(self, **kwargs: Any) -> str:
-        """Format description substituting dynamic placeholders safely."""
-        if not self.description:
-            return ""
-
-        class _SafeDict(dict[str, Any]):
-            def __missing__(self, key: str) -> str:
-                return f"{{{key}}}"
-
-        try:
-            return self.description.format_map(_SafeDict(**kwargs))
-        except Exception:
-            return self.description
+    def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, Any]:
+        return {k: copy.deepcopy(v, memo) for k, v in self.items()}
 
 
-def unwrap_model_type(annotation: Any) -> type[BasePayload] | None:
-    """Extract a BasePayload subclass from an annotation if present."""
-    if annotation is None:
-        return None
-    if isinstance(annotation, type) and issubclass(annotation, BasePayload):
-        return annotation
-
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-
-    # Handle Annotated[T, ...]
-    if origin is Annotated and args:
-        return unwrap_model_type(args[0])
-
-    # Handle Union[T, None] or types.UnionType (T | None)
-    if origin in (Union, types.UnionType):
-        for arg in args:
-            if arg is not type(None):
-                unwrapped = unwrap_model_type(arg)
-                if unwrapped is not None:
-                    return unwrapped
-
-    # Handle list[T], Sequence[T], tuple[T, ...], set[T], etc.
-    if origin in (list, Sequence, tuple, set) and args:
-        return unwrap_model_type(args[0])
-
-    return None
+def _freeze_value(value: Any) -> Any:
+    """Recursively convert dicts and lists into read-only containers."""
+    if isinstance(value, dict):
+        return _FrozenDict({k: _freeze_value(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return _FrozenList(_freeze_value(item) for item in value)
+    return value
 
 
-def _parse_field_extras(
-    raw_extra: Any,
-) -> tuple[tuple[int, int] | None, float | None, str | None]:
-    """Parse quota, ratio_quota, and rule_group from field's json_schema_extra."""
-    if not isinstance(raw_extra, dict):
-        return None, None, None
+class StrictModel(BaseModel):
+    """Immutable strict base model forbidding extra fields and non-finite floats."""
 
-    quota: tuple[int, int] | None = None
-    raw_quota = raw_extra.get("quota")
-    if isinstance(raw_quota, (tuple, list)) and len(raw_quota) == 2:
-        try:
-            quota = (int(raw_quota[0]), int(raw_quota[1]))
-        except (TypeError, ValueError):
-            quota = None
-
-    ratio_quota: float | None = None
-    raw_ratio = raw_extra.get("ratio_quota")
-    if raw_ratio is not None:
-        try:
-            ratio_quota = float(raw_ratio)
-        except (TypeError, ValueError):
-            ratio_quota = None
-
-    raw_group = raw_extra.get("rule_group")
-    rule_group: str | None = str(raw_group) if raw_group is not None else None
-
-    return quota, ratio_quota, rule_group
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-def _register_sub_model_metas(
-    results: dict[str, FieldMeta],
-    sub_metas: dict[str, FieldMeta],
-    prefix: str,
-    name: str,
-    canonical_segment: str,
-    meta: FieldMeta,
-) -> None:
-    """Register child model metadata along with optional raw field aliases."""
-    child_prefix = f"{prefix}.{canonical_segment}" if prefix else canonical_segment
-    for path, child_meta in sub_metas.items():
-        results[path] = child_meta
-        if canonical_segment != name:
-            raw_segment = f"{prefix}.{name}" if prefix else name
-            suffix = path[len(child_prefix) :]
-            alias_path = f"{raw_segment}{suffix}"
-            results.setdefault(alias_path, child_meta)
-
-    results.setdefault(child_prefix, meta)
-    if canonical_segment != name:
-        raw_prefix = f"{prefix}.{name}" if prefix else name
-        results.setdefault(raw_prefix, meta)
+class BasePayload(StrictModel):
+    """Base contract for all template plugin payload schemas."""
 
 
-def extract_field_metadata(
-    model_cls: type[BasePayload],
-    prefix: str = "",
-) -> dict[str, FieldMeta]:
-    """Recursively extract field metadata from a BasePayload subclass.
-
-    Traverses Pydantic model fields, unwraps nested models or containers, and
-    builds a mapping of canonical field paths to FieldMeta objects. Supports
-    'rule_group' consolidation, 'quota' limits, and 'ratio_quota' ratios.
-
-    Args:
-        model_cls: BasePayload subclass to inspect.
-        prefix: Current field path prefix (for recursion).
-
-    Returns:
-        Mapping of field paths to FieldMeta instances.
-    """
-    results: dict[str, FieldMeta] = {}
-
-    for name, field_info in model_cls.model_fields.items():
-        description = field_info.description or ""
-        quota, ratio_quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
-        canonical_segment = rule_group or name
-        canonical_path = f"{prefix}.{canonical_segment}" if prefix else canonical_segment
-
-        field_meta = FieldMeta(
-            field_path=canonical_path,
-            description=description,
-            quota=quota,
-            ratio_quota=ratio_quota,
-            rule_group=rule_group,
-        )
-
-        sub_model = unwrap_model_type(field_info.annotation)
-        if sub_model is not None:
-            sub_metas = extract_field_metadata(sub_model, prefix=canonical_path)
-            _register_sub_model_metas(
-                results,
-                sub_metas,
-                prefix=prefix,
-                name=name,
-                canonical_segment=canonical_segment,
-                meta=field_meta,
-            )
-        else:
-            results[canonical_path] = field_meta
-            if canonical_segment != name:
-                raw_path = f"{prefix}.{name}" if prefix else name
-                results.setdefault(raw_path, field_meta)
-
-    return results
-
-
-# ----------------------------------------------------------------------
-# Template Specification Structure
-# ----------------------------------------------------------------------
-
-
-class TemplateSpec(BasePayload):
-    """Metadata specification for each template plugin."""
+@dataclass(frozen=True, kw_only=True)
+class TemplateSpec:
+    """Declarative specification and verification metadata for a template plugin."""
 
     payload_type: type[BasePayload]
-    supports_split: bool
     description: str
+    summary_ja: str
     sample_payload: dict[str, Any]
-    split_sample_payload: dict[str, Any] | None = None
-    invalid_sample_payloads: list[dict[str, Any]] = Field(default_factory=list)
+    supports_split: bool = True
     renders_header: bool = True
-    layout_type: Literal["cover", "agenda", "body", "blank"] = "body"
+    layout_type: SlideLayoutType = "body"
+    secondary_sample_payload: dict[str, Any] | None = None
     secondary_mode_label: str | None = None
-    summary_ja: str | None = None
+    invalid_sample_payloads: Sequence[dict[str, Any]] = ()
 
-    @property
-    def has_secondary_layout(self) -> bool:
-        """Whether this template has a split or high-density secondary layout mode."""
-        return self.supports_split or self.split_sample_payload is not None
+    def __post_init__(self) -> None:
+        if not issubclass(self.payload_type, BasePayload):
+            raise TypeError("payload_type must be a BasePayload subclass.")
+        object.__setattr__(self, "sample_payload", _freeze_value(self.sample_payload))
+        if self.secondary_sample_payload is not None:
+            object.__setattr__(
+                self, "secondary_sample_payload", _freeze_value(self.secondary_sample_payload)
+            )
+        object.__setattr__(
+            self,
+            "invalid_sample_payloads",
+            tuple(_freeze_value(item) for item in self.invalid_sample_payloads),
+        )
 
-    @property
-    def effective_split_payload(self) -> dict[str, Any]:
-        """Return split-optimized payload, or default sample_payload if none specified."""
-        return self.split_sample_payload if self.split_sample_payload is not None else self.sample_payload
 
-
-# ----------------------------------------------------------------------
-# Slide and Deck Definitions
-# ----------------------------------------------------------------------
-
-
-def _validate_single_pane(template_id: str, payload_data: Any, is_right: bool = False) -> BasePayload:
-    """Validate a single template payload against the registry.
-
-    Args:
-        template_id: Template identifier (e.g., 'CORE-10').
-        payload_data: Raw payload data (dict or model).
-        is_right: Whether this is validating the right-hand split pane.
-
-    Returns:
-        Validated BasePayload instance.
-    """
-    spec = TEMPLATE_REGISTRY.get(template_id)
-    if not spec:
+def _resolve_pane(template_id: str, raw_payload: Any, *, require_split: bool) -> BasePayload:
+    """Validate a pane's template ID and coerce its payload to the registered schema."""
+    spec = get_template_registry().get(template_id)
+    if spec is None:
         raise ValueError(f"Unknown template_id: '{template_id}'.")
-
-    if is_right and not spec.supports_split:
+    if require_split and not spec.supports_split:
         raise ValueError(f"Template '{template_id}' does not support horizontal split.")
+    if isinstance(raw_payload, spec.payload_type):
+        return raw_payload
+    return spec.payload_type.model_validate(raw_payload)
 
-    if isinstance(payload_data, spec.payload_type):
-        return payload_data
-    return spec.payload_type.model_validate(payload_data)
 
-
-class SlideDefinition(BaseModel):
+class SlideDefinition(StrictModel):
     """Complete specification for a single presentation slide."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    template_id: str
-    title: ShortText = Field(
+    template_id: SafeText
+    title: SafeText = Field(
         default="",
         description="スライドメインタイトル (20pt, 1〜2行、端的な結論)",
     )
-    subtitle: ShortText | None = Field(
+    subtitle: SafeText | None = Field(
         default=None,
         description="カテゴリ・トラッカー表示 (10pt, 英大文字推奨)",
     )
@@ -289,130 +142,80 @@ class SlideDefinition(BaseModel):
         default=None,
         description="要約・示唆リード文 (10.5pt, 1行厳守)",
     )
-    payload: BasePayload
-
-    # Horizontal split layout options
-    right_template_id: str | None = None
-    right_payload: BasePayload | None = None
+    payload: SerializeAsAny[BasePayload]
+    right_template_id: SafeText | None = None
+    right_payload: SerializeAsAny[BasePayload] | None = None
     split_ratio: float = Field(default=0.5, ge=0.25, le=0.75)
 
-    @model_validator(mode="before")
+    @field_validator("payload", mode="before")
     @classmethod
-    def prepare_panes(cls, data: Any) -> Any:
-        """Validate and construct pane payloads before model instantiation."""
-        if not isinstance(data, dict):
-            return data
-
-        data_dict = dict(data)
-        tid = data_dict.get("template_id")
+    def _validate_left_payload(cls, value: Any, info: ValidationInfo) -> Any:
+        """Resolve primary payload with field-scoped error locations after template_id validation."""
+        tid = info.data.get("template_id")
         if not isinstance(tid, str):
-            return data_dict
+            return BasePayload()
+        return _resolve_pane(tid, value, require_split=False)
 
-        # 1. Validate primary payload
-        raw_payload = data_dict.get("payload")
-        data_dict["payload"] = _validate_single_pane(tid, raw_payload, is_right=False)
-
-        # 2. Handle split pane
-        raw_right_payload = data_dict.get("right_payload")
-        right_tid = data_dict.get("right_template_id")
-
-        if raw_right_payload is None and right_tid is None:
-            return data_dict
-        if raw_right_payload is None or right_tid is None:
+    @field_validator("right_payload", mode="before")
+    @classmethod
+    def _validate_right_payload(cls, value: Any, info: ValidationInfo) -> Any:
+        """Resolve optional secondary payload with field-scoped error locations."""
+        if value is None:
+            return None
+        if "right_template_id" not in info.data:
+            return BasePayload()
+        right_tid = info.data["right_template_id"]
+        if right_tid is None:
             raise ValueError(
                 "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
             )
-
-        data_dict["right_template_id"] = right_tid
-        data_dict["right_payload"] = _validate_single_pane(right_tid, raw_right_payload, is_right=True)
-        return data_dict
+        return _resolve_pane(right_tid, value, require_split=True)
 
     @model_validator(mode="after")
-    def validate_split_constraints(self) -> SlideDefinition:
-        """Validate split layout rules and structural constraints."""
-        if self.right_payload is None:
-            return self
-
-        left_spec = TEMPLATE_REGISTRY.get(self.template_id)
-        if left_spec and not left_spec.supports_split:
-            raise ValueError(f"Primary template '{self.template_id}' does not support horizontal split.")
-
-        if not self.right_template_id:
-            raise ValueError("right_template_id must be specified when right_payload is present.")
-
+    def _validate_split_pairing(self) -> SlideDefinition:
+        """Enforce paired split fields and verify primary template split support."""
+        if (self.right_template_id is None) != (self.right_payload is None):
+            raise ValueError(
+                "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
+            )
+        if self.right_template_id is not None:
+            spec = get_template_registry()[self.template_id]
+            if not spec.supports_split:
+                raise ValueError(
+                    f"Template '{self.template_id}' does not support horizontal split."
+                )
         return self
 
 
-class PresentationDeck(BaseModel):
+class PresentationDeck(StrictModel):
     """Root model for an entire presentation deck."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     theme_name: ThemeName = Field(default="corporate_blue")
     slides: list[SlideDefinition] = Field(min_length=1, max_length=MAX_SLIDES_PER_DECK)
 
 
-# ----------------------------------------------------------------------
-# Dynamic Discovery and Module Initialization (At Bottom to Avoid Cycles)
-# ----------------------------------------------------------------------
-
-_LOADED_TEMPLATE_MODULES: dict[str, Any] = {}
-
-
-def get_loaded_template_modules() -> dict[str, Any]:
-    """Return cached dictionary of loaded template modules."""
-    return _LOADED_TEMPLATE_MODULES
-
-
-def natural_sort_key(s: Any) -> tuple[tuple[int, int, str], ...]:
-    """Return natural sort key handling mixed alphanumeric segments safely (e.g., CORE-2 < CORE-10 < CORE-100)."""
-    chunks: list[tuple[int, int, str]] = []
-    for part in re.split(r"(\d+)", str(s)):
-        if not part:
-            continue
-        if part.isdigit():
-            chunks.append((0, int(part), ""))
-        else:
-            chunks.append((1, 0, part.lower()))
-    return tuple(chunks)
-
-
-def discover_template_specs() -> dict[str, TemplateSpec]:
-    """Dynamically discover and register TemplateSpec instances from render_core_*.py modules.
-
-    Scans the package directory for 'render_core_*.py' files and retrieves their
-    top-level 'SPEC' attribute conforming to TemplateSpec.
-
-    Returns:
-        Mapping of template_id (e.g. 'CORE-10') to TemplateSpec.
-
-    Raises:
-        RuntimeError: If any template module fails to import.
-        ValueError: If any template module does not export a valid TemplateSpec.
-    """
+@cache
+def get_template_registry() -> Mapping[str, TemplateSpec]:
+    """Lazily discover and return an immutable mapping of all template plugin specifications."""
     registry: dict[str, TemplateSpec] = {}
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    pattern = os.path.join(current_dir, "render_core_*.py")
-
-    for file_path in sorted(glob.glob(pattern), key=natural_sort_key):
-        module_name = os.path.splitext(os.path.basename(file_path))[0]
-        suffix = module_name.replace("render_core_", "")
-        template_id = f"CORE-{suffix.upper()}"
-
+    for file_path in sorted(
+        Path(__file__).resolve().parent.glob("render_core_*.py"),
+        key=natural_sort_key,
+    ):
+        module_name = file_path.stem
+        template_id = f"CORE-{module_name.removeprefix('render_core_').upper()}"
         try:
             mod = importlib.import_module(f"slide_engine.{module_name}")
         except Exception as exc:
             raise RuntimeError(f"Failed to import template module '{module_name}': {exc}") from exc
-
         spec = getattr(mod, "SPEC", None)
         if not isinstance(spec, TemplateSpec):
-            raise ValueError(f"Module '{module_name}' must export a valid 'SPEC: TemplateSpec' attribute.")
-
-        _LOADED_TEMPLATE_MODULES[template_id] = mod
+            raise ValueError(
+                f"Module '{module_name}' must export a valid 'SPEC: TemplateSpec' attribute."
+            )
+        if spec.payload_type is BasePayload or spec.payload_type.__module__ != mod.__name__:
+            raise ValueError(
+                f"Module '{module_name}' SPEC.payload_type must be a concrete BasePayload defined in '{mod.__name__}'."
+            )
         registry[template_id] = spec
-
-    return registry
-
-
-# Initial discovery of all available template specifications
-TEMPLATE_REGISTRY: dict[str, TemplateSpec] = discover_template_specs()
+    return MappingProxyType(registry)

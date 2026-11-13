@@ -15,7 +15,7 @@
 - **文字数計算・縮小ロジック・文字数例外の記述禁止:**
   文字数のカウント、文字数や密度超過によるバリデーションエラー（旧 `validate_split_density` 等）、および実行時のフォントサイズ動的計算は一切記述してはならない。
 - **高水準描画API（`ParagraphSpec` スタック・`ShapeBuilder`）への統一:**
-  カード内の見出しと本文は別々のテキストボックスに分割せず、必ず `ParagraphSpec` と `ShapeBuilder.add_styled_paragraph_stack`（単一段落の場合は `ShapeBuilder.add_styled_textbox`、テーブルの場合は `ShapeBuilder.add_styled_table`）を用いて描画すること。これにより、開発ツール（`src/slide_engine/devtools.py`）が `observe_layout()` を通じて描画時の実寸と固定フォントサイズを自動傍受し、`artifacts/AI_SLIDE_RULES.md` の推奨文字数を自動逆算できる。
+  カード内の見出しと本文は別々のテキストボックスに分割せず、必ず `ParagraphSpec` と `ShapeBuilder.add_styled_paragraph_stack`（単一段落の場合は `ShapeBuilder.add_styled_textbox`、テーブルの場合は `ShapeBuilder.add_table`、チャートの場合は `ShapeBuilder.add_chart`）を用いて描画すること。これにより、開発ツール（`src/slide_engine/devtools.py`）が `observe_layout()` を通じて描画時の実寸と固定フォントサイズを自動傍受し、`artifacts/AI_SLIDE_RULES.md` の推奨文字数を自動逆算できる。
 
 ---
 
@@ -25,7 +25,7 @@
 
 1. **禁止APIの直接インポート禁止（Ruff `TID251`）:**
    - ❌ `from pptx.dml.color import RGBColor` は**インポート禁止**。色は必ず `SlideMaster.COLORS["primary"]` 等の辞書から取得せよ。
-   - ❌ `from pptx.util import Pt` は**インポート禁止**。線幅等のポイント指定には必ず `FontEngine.pt(...)` を使用し、段落フォントサイズには `SlideMaster.FONT_PT_*` 定数を使用せよ。
+   - ❌ `from pptx.util import Pt` は**インポート禁止**。線幅や段落後余白には `border_width_pt: float` / `space_after_pt: float` を渡し、段落フォントサイズには `SlideMaster.FONT_PT_*` 定数を使用せよ。
    - ⭕ `from pptx.util import Inches, Length` および `from pptx.enum.text import PP_ALIGN, MSO_ANCHOR` のインポートは許可されている。
 2. **座標型と二重スケーリングの厳禁（最重要バグ防止）:**
    - ❌ `Inches(box.left + Inches(0.200))` は**重大バグ**。`box.left` はすでに EMU 単位の `Length` 型であるため、加算結果を `Inches()` に渡すと 914,400 倍に巨大化してスライド外へ飛び出す。
@@ -44,11 +44,11 @@
 6. **厳格な型アノテーション（Mypy `--strict`）:**
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（ヘルパー関数含む）に完全な型ヒントを付与せよ。
 7. **文字数制限型の独自定義禁止とテスト責務の一元化:**
-   - 文字列フィールドには必ず `models.py` の `ShortText` または `SafeText`（ともに `max_length=1000`）を使用せよ。テンプレート内で `StringConstraints(max_length=20)` のような独自の短い文字数制限型を定義すると、長文素通しテストや `devtools.py` のマーカー注入（`__FIELD:...__`）がクラッシュするため厳禁とする。
-   - なお、1,000文字超過（DoS攻撃防御）の境界テストは共通テスト（`test_engine.py` の `_verify_dos_and_optional_stripping`）が一元的に網羅検証するため、各プラグイン側で `MAX_SHORT_TEXT_LEN` をインポートして `invalid_sample_payloads` に重複定義してはならない（プラグインは要素数範囲や必須キー欠落など、固有のスキーマ制約の異常系サンプルに専念せよ）。
-8. **異常系サンプルの単一責任規約（Single Violation Rule）:**
-   - 各プラグインの `SPEC.invalid_sample_payloads` に定義するサンプルは、**「正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）」**を義務付ける。
-   - 複合的なエラー（複数キーの同時欠落や、別制約との同時違反）を含むサンプルは禁止する。これにより「意図しないエラーで偶発的に通過する」偽陽性を排除し、テスト `test_plugin_schema_validation_defenses` で各境界防御が独立して機能していることを保証する。
+   - 文字列フィールドには必ず `models.py` の `SafeText`（`max_length=1000`）を使用せよ。テンプレート内で `StringConstraints(max_length=20)` のような独自の短い文字数制限型を定義すると、長文素通しテストや `devtools.py` のマーカー注入（`__FIELD:...__`）がクラッシュするため厳禁とする。
+   - なお、1,000文字超過（DoS攻撃防御）の境界テストは共通テスト（`test_engine.py` の `_verify_dos_and_optional_stripping`）が一元的に網羅検証するため、各プラグイン側で `MAX_TEXT_LEN` をインポートして `invalid_sample_payloads` に重複定義してはならない。
+8. **異常系バリデーションの完全自動合成とフェイルクローズ統制（Single Violation Rule）:**
+   - 必須キー欠落・`Literal`・`min_length` / `max_length`・`ge` / `gt` / `le` / `lt` / `multiple_of`・正規表現 `pattern`・`ascii_only`（ネスト配列・サブモデル・`Optional` 含む）の単一違反は、`test_engine.py` が Pydantic スキーマから再帰的に自動合成して全フィールド検証するため、プラグイン側での定義は不要である。
+   - `@model_validator`・`@field_validator`・`AfterValidator` 等のカスタムバリデータや未知の制約メタデータが存在する場合は、`test_engine.py` が自動検知してフェイルクローズで `SPEC.invalid_sample_payloads`（1サンプルにつき1制約違反：`len(errors()) == 1`）の定義を強制する。
 9. **`SPEC.summary_ja` の日本語定義義務付け（AI_SLIDE_RULES.md 同期）:**
    - `SPEC: TemplateSpec` には必ず `summary_ja="日本語の用途・構造制約"`（例：`summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト"`）を定義せよ。
    - `devtools.py` が生成する `artifacts/AI_SLIDE_RULES.md` の第2章カタログ一覧表およびプロンプト指示として直接利用されるため、英語ボイラープレートのまま放置してはならない（テスト `test_all_templates_define_valid_summary_ja` で日本語文字列の存在が自動検証される）。
@@ -73,7 +73,6 @@ class SlideMaster:
         width=Length(SLIDE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT),
         height=Length(SLIDE_HEIGHT - MARGIN_BOTTOM - (MARGIN_TOP + HEADER_HEIGHT + HEADER_BODY_GAP)),
     )
-    CONTENT_BOX_LEFT_HALF = split_horizontal(CONTENT_BOX)[0]
 
     # --- 共通スペーシング定数 ---
     GRID_GAP = Inches(0.200)          # カード・要素間の標準ギャップ
@@ -114,7 +113,6 @@ class SlideMaster:
   - `"bg_white"`: ピュアホワイト（白背景カード、テーブル偶数行）
   - `"border"`: ボーダーグレー（標準カードの枠線、コネクタ線）
   - `"fallback_bg"`: ソフトアンバー（テーブルハイライト行背景等）
-  - `"fallback_text"`: ダークアンバー
 
 ### 3.2 `BoundingBox`（幾何領域計算・自動レイアウト）
 
@@ -127,10 +125,15 @@ inner_box = card_box.inset(
     max_ratio_y=0.08,
 )
 
-# 2. 均等グリッド分割（例: 2×2 マトリクス）
+# 2. 固定高さ・固定幅による2領域分割（上下・左右の非対称分割）
+axis_box, quad_area = box.split_vertical_top(AXIS_LABEL_SIZE, AXIS_TOP_OFFSET)
+frame_box, caption_box = box.split_vertical_bottom(CAPTION_HEIGHT, CAPTION_GAP)
+badge_area, content_box = inner_box.split_horizontal_left(BADGE_WIDTH, SlideMaster.GRID_GAP)
+
+# 3. 均等グリッド分割（例: 2×2 マトリクス）
 cells = quad_area.sub_grid(rows=2, cols=2, gap_x=SlideMaster.GRID_GAP, gap_y=SlideMaster.GRID_GAP)
 
-# 3. アダプティブグリッド（幅が min_col_width を下回ると自動で列落ちし複数行化）
+# 4. アダプティブグリッド（幅が min_col_width を下回ると自動で列落ちし複数行化）
 grid_cells = box.adaptive_grid(
     num_items=len(payload.steps),
     min_col_width=MIN_STEP_COL_WIDTH,
@@ -176,34 +179,26 @@ class ParagraphSpec:
   - 「太字だが複数行折り返し可能なデータセル（安全率80%）」は、`ParagraphSpec(..., bold=True, max_lines=None, is_heading=False)` と指定する。
 
 ```python
-# 1. カード背景図形の追加
-ShapeBuilder.add_card(
+# 1. カード背景＋標準パディング inset＋複数段落スタックの一括描画 (最頻出プリミティブ)
+ShapeBuilder.add_styled_card(
     slide,
     card_box,
-    bg_color=SlideMaster.COLORS["bg_light"],
-    border_color=SlideMaster.COLORS["border"],
-    border_width_pt=1.0,
-)
-
-# 2. 複数段落スタックの描画 (見出し + 本文)
-ShapeBuilder.add_styled_paragraph_stack(
-    slide,
-    inner_box,
     [
         ParagraphSpec(
-            text=header_text,
-            font_pt=SlideMaster.FONT_PT_CARD_TITLE,
-            color_key="primary",
+            header_text,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            "primary",
             bold=True,
             space_after_pt=4.0,
         ),
-        ParagraphSpec(
-            text=quadrant.description,
-            font_pt=SlideMaster.FONT_PT_BODY,
-            color_key="text_dark",
-        ),
+        ParagraphSpec(quadrant.description, SlideMaster.FONT_PT_BODY, "text_dark"),
     ],
+    bg_color="bg_light",
+    border_color="border",
 )
+
+# 2. 単体のカード背景図形のみ追加する場合 (ColorKey を直接指定可能)
+ShapeBuilder.add_card(slide, card_box, bg_color="bg_light", border_color="border")
 
 # 3. 単一テキストボックスの描画 (内部で add_styled_paragraph_stack に委譲される)
 ShapeBuilder.add_styled_textbox(
@@ -217,26 +212,18 @@ ShapeBuilder.add_styled_textbox(
 )
 
 # 4. スタイル付きテーブルの描画 (CORE-10 等)
-# 内部で plan_table を呼び出し、均等配分・マージン・セルフォント・セル座標計画を行い、描画と同時に実効セルを observer へ通知
-ShapeBuilder.add_styled_table(
-    slide,
-    table_box,
-    headers=payload.headers,
-    rows=payload.rows,
-    highlight_row_index=payload.highlight_row_index,
-)
+# セルごとの (ParagraphSpec, 背景 ColorKey) 2次元グリッドを渡し、均等配分・マージン設定と同時に実効セルを observer へ自動通知
+ShapeBuilder.add_table(slide, table_box, cell_grid)
 
 # 5. ネイティブチャートの描画 (CORE-30 等)
-# build_chart_data で安全にデータを構築し、add_styled_chart で描画（軸・凡例スペックも自動通知）
-series_items = [(s.name, s.values) for s in payload.series]
-chart_data = ShapeBuilder.build_chart_data(payload.categories, series_items)
-ShapeBuilder.add_styled_chart(
+# カテゴリ列・系列データ・系列 ColorKey を直接渡して描画（軸・凡例スペックも自動通知）
+ShapeBuilder.add_chart(
     slide=slide,
     chart_type=XL_CHART_TYPE.COLUMN_CLUSTERED,
     box=chart_box,
-    chart_data=chart_data,
-    font_family=SlideMaster.FONT_FAMILY_PRIMARY,
-    series_colors=[SlideMaster.COLORS["primary"], SlideMaster.COLORS["secondary"]],
+    categories=payload.categories,
+    series=[(s.name, s.values) for s in payload.series],
+    series_colors=("primary", "secondary"),
 )
 ```
 
@@ -253,10 +240,10 @@ ShapeBuilder.add_styled_chart(
    - **`ratio_quota: float`**: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`CORE-60` の `unit` に `ratio_quota=0.30, quota=(6, 4)` を付与）。
 3. **`TemplateSpec` による高密度・分割モード宣言:**
    - `sample_payload`: 単体標準時の代表サンプルデータ。
-   - `split_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
-   - `invalid_sample_payloads`: スキーマバリデーション拒絶を検証するための異常系サンプルリスト。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）**。
+   - `secondary_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
+   - `invalid_sample_payloads`: `@model_validator` 等の複合・相関制約を検証するための異常系サンプルリスト（単一フィールド制約はテスト側でスキーマから自動合成検証される）。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）**。
    - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (8項目)"`）。
-   - `has_secondary_layout`: 高密度・分割モードの有無を表すプロパティ（`supports_split or split_sample_payload is not None`）。
+   - `has_secondary_layout(spec)`（`devtools.py`）: 高密度・分割モードの有無を判定するヘルパー関数（`spec.supports_split or spec.secondary_sample_payload is not None`）。
 
 ---
 
@@ -266,12 +253,12 @@ ShapeBuilder.add_styled_chart(
 
 ### 4.1 特例1：`CORE-10`（データテーブル）のセルフォント切替
 
-`ShapeBuilder.add_styled_table`（内部の `plan_table`）が以下の条件を自動判定し、フォントサイズを切り替える。テンプレート側で個別分岐を記述する必要はない。
+`render_core_10.py` において以下の条件でセルフォントサイズを判定し、`ShapeBuilder.add_table` に渡す。
 
 ```python
 is_compact = (
-    len(payload.rows) > SlideMaster.TABLE_COMPACT_ROW_THRESHOLD
-    or len(payload.headers) > SlideMaster.TABLE_COMPACT_COL_THRESHOLD
+    len(payload.rows) > COMPACT_ROW_THRESHOLD
+    or len(payload.headers) > COMPACT_COL_THRESHOLD
     or box.width < SlideMaster.CONTENT_BOX.width
 )
 cell_font_pt = (
@@ -302,7 +289,7 @@ val_font_pt = (
 
 ```mermaid
 flowchart TD
-    A["1. 代表サンプルのロード<br/>(SPEC.sample_payload / split_sample_payload)"] --> B["2. 汎用マーカー注入<br/>(__FIELD:path__ を再帰埋め込み)"]
+    A["1. 代表サンプルのロード<br/>(SPEC.sample_payload / secondary_sample_payload)"] --> B["2. 汎用マーカー注入<br/>(__FIELD:path__ を再帰埋め込み)"]
     B --> C["3. observe_layout による実寸傍受<br/>(ShapeBuilder.notify_paragraph_stack)"]
     C --> D["4. メタデータ駆動の汎用逆算<br/>(ParagraphSpec & Pydantic Field クォータ)"]
     D --> E["5. AI_SLIDE_RULES.md 出力<br/>(説明文・プレースホルダー置換・推奨文字数)"]
@@ -310,9 +297,9 @@ flowchart TD
 ```
 
 1. **完全SSOTによるマーカー注入:**
-   `devtools.py` 内にダミー生成関数は存在しない。各テンプレートの `SPEC.sample_payload`（単体標準）および `SPEC.split_sample_payload`（左右分割または高密度標準）から直接読み込み、Pydantic モデルの `rule_group` メタデータを解決しながら `__FIELD:<path>__` を再帰注入する。
+   `devtools.py` 内にダミー生成関数は存在しない。各テンプレートの `SPEC.sample_payload`（単体標準）および `SPEC.secondary_sample_payload`（左右分割または高密度標準）から直接読み込み、Pydantic モデルの `rule_group` メタデータを解決しながら `__FIELD:<path>__` を再帰注入する。
 2. **`observe_layout()` による統一傍受:**
-   `devtools.py` は `with observe_layout(_hook):` でレンダラーを実行する。通常のテキストスタックだけでなく、テーブル（`plan_table` 経由）の実効セル枠やチャート（`plan_chart_labels` 経由）の軸・凡例枠もすべて内部通知経路（`ShapeBuilder.notify_paragraph_stack`）を通じて一元的に傍受される。
+   `devtools.py` は `with observe_layout(_hook):` でレンダラーを実行する。通常のテキストスタックだけでなく、テーブル（`ShapeBuilder.add_table` 経由）の実効セル枠やチャート（`ShapeBuilder.add_chart` 経由）の軸・凡例枠もすべて内部通知経路（`ShapeBuilder.notify_paragraph_stack`）を通じて一元的に傍受される。
 3. **組版メタデータによる汎用逆算アルゴリズム:**
    - `spec.effective_max_lines` が設定されている段落の高さを差し引き、残余高さを本文などの可変行段落で均等配分する。
    - 見出し（`spec.effective_is_heading=True`）は **安全率90%**、本文・セル・非見出し（`spec.effective_is_heading=False`）は **安全率80%** で推奨文字数を算出する。
@@ -322,11 +309,11 @@ flowchart TD
 5. **汎用視覚検証デッキ生成 (`artifacts/visual_check_deck.pptx`):**
    逆算された `rec_chars` 文字数の自然な日本語テキスト（`generate_exact_japanese_text`）を自動生成して注入し、全テンプレートの単体スライド（10枚）＋非分割高密度スライド（1枚）＋分割ペアリングスライド（4枚）＝計15枚を完全汎用ループで構築する。
 
-### 5.2 代表要素数仕様（各テンプレートの `sample_payload` / `split_sample_payload` のSSOT値）
+### 5.2 代表要素数仕様（各テンプレートの `sample_payload` / `secondary_sample_payload` のSSOT値）
 
 各テンプレートの代表サンプルは、以下の要素数で厳密に一元定義されている。
 
-| テンプレート種別 | 単体配置時 (`box = CONTENT_BOX`) | 左右分割・高密度配置時 (`box = CONTENT_BOX_LEFT_HALF`) |
+| テンプレート種別 | 単体配置時 (`box = body_box`) | 左右分割・高密度配置時 (`box = body_box.split_horizontal()[0]`) |
 | :--- | :--- | :--- |
 | **固定要素系** (`CORE-01`, `40`, `50`) | 固定構造（単体フル幅） | 固定構造（分割ペイン幅 ※`01` は分割非対応） |
 | **`CORE-02`（アジェンダ）** | 4項目（単体標準） | 8項目（単体高密度 ※分割非対応） |
@@ -345,18 +332,14 @@ flowchart TD
 Pydantic フィールドには `description` および必要に応じて `json_schema_extra`（`rule_group`, `quota` 等）を付与する。
 
 ```python
-"""Renderer for 2x2 Matrix slide (CORE-40).
-
-Renders a four-quadrant positioning map with custom X/Y axis labels,
-distinct card backgrounds, and category badges.
-"""
+"""Renderer for 2x2 Matrix slide (CORE-40)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
 from pptx.enum.text import PP_ALIGN
-from pptx.util import Inches, Length
+from pptx.util import Inches
 from pydantic import Field
 
 from slide_engine.core_base import (
@@ -366,7 +349,7 @@ from slide_engine.core_base import (
     SlideMaster,
     clamp_length,
 )
-from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
+from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -375,132 +358,55 @@ if TYPE_CHECKING:
 class MatrixQuadrant(BasePayload):
     """Quadrant definition for 2x2 Matrix."""
 
-    title: ShortText = Field(description="象限タイトル見出し")
+    title: SafeText = Field(description="象限タイトル見出し")
     description: SafeText = Field(description="象限詳細説明文")
-    badge: ShortText | None = Field(
-        default=None,
-        description="象限識別バッジ (P0等)",
-        json_schema_extra=dict[str, Any](quota=(6, 4)),
+    badge: SafeText | None = Field(
+        default=None, description="象限識別バッジ (P0等)", json_schema_extra={"quota": [6, 4]}
     )
 
 
 class Core40Payload(BasePayload):
     """Payload for 2x2 Matrix slide (CORE-40)."""
 
-    x_axis_label: ShortText = Field(description="横軸（X軸）評価軸ラベル")
-    y_axis_label: ShortText = Field(description="縦軸（Y軸）評価軸ラベル")
+    x_axis_label: SafeText = Field(description="横軸（X軸）評価軸ラベル")
+    y_axis_label: SafeText = Field(description="縦軸（Y軸）評価軸ラベル")
     top_left: MatrixQuadrant = Field(
-        description="左上象限データ",
-        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+        description="左上象限データ", json_schema_extra={"rule_group": "quadrants"}
     )
     top_right: MatrixQuadrant = Field(
-        description="右上象限データ",
-        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+        description="右上象限データ", json_schema_extra={"rule_group": "quadrants"}
     )
     bottom_left: MatrixQuadrant = Field(
-        description="左下象限データ",
-        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+        description="左下象限データ", json_schema_extra={"rule_group": "quadrants"}
     )
     bottom_right: MatrixQuadrant = Field(
-        description="右下象限データ",
-        json_schema_extra=dict[str, Any](rule_group="quadrants"),
+        description="右下象限データ", json_schema_extra={"rule_group": "quadrants"}
     )
 
 
 _SAMPLE_CORE40: dict[str, Any] = {
-    "x_axis_label": "業務定着コスト・移行難易度",
-    "y_axis_label": "全社財務インパクト・戦略貢献度",
-    "top_left": {
-        "title": "重点投資領域",
-        "badge": "P1",
-        "description": "中長期的な競争優位性を確立するための次世代AIプラットフォーム投資。",
-    },
-    "top_right": {
-        "title": "最優先推進（コア）",
-        "badge": "P0",
-        "description": "直ちに全社展開し収益拡大を牽引するミッションクリティカル施策。",
-    },
-    "bottom_left": {
-        "title": "段階的縮退・廃止",
-        "badge": "P3",
-        "description": "保守コストが高止まりしている老朽化オンプレミス資産の計画的廃棄。",
-    },
-    "bottom_right": {
-        "title": "クイックウィン",
-        "badge": "P2",
-        "description": "既存業務プロセスの自動化により短期で投資回収が可能な改善施策。",
-    },
+    "x_axis_label": "移行難易度",
+    "y_axis_label": "戦略貢献度",
+    "top_left": {"title": "重点投資", "badge": "P1", "description": "中長期の競争優位性を確立する基盤投資"},
+    "top_right": {"title": "最優先推進", "badge": "P0", "description": "直ちに全社展開するコア施策"},
+    "bottom_left": {"title": "段階的縮退", "badge": "P3", "description": "老朽化オンプレミス資産の計画的廃棄"},
+    "bottom_right": {"title": "クイックウィン", "badge": "P2", "description": "短期で投資回収が可能な改善施策"},
 }
-
-_INVALID_SAMPLES_CORE40: list[dict[str, Any]] = [
-    {k: v for k, v in _SAMPLE_CORE40.items() if k != "top_left"},  # Missing required 'top_left' field (len(errors()) == 1)
-]
 
 SPEC = TemplateSpec(
     payload_type=Core40Payload,
-    supports_split=True,
     description="2x2 Matrix",
+    summary_ja="縦軸・横軸ラベル付き4象限ポジショニングマップ",
     sample_payload=_SAMPLE_CORE40,
-    invalid_sample_payloads=_INVALID_SAMPLES_CORE40,
 )
 
-# Matrix Geometry Constants
 AXIS_LABEL_SIZE = Inches(0.350)
 AXIS_TOP_OFFSET = Inches(0.080)
-QUAD_HEADER_SPACE_PT = 4.0
-
-
-def _render_quadrant_card(
-    slide: Slide,
-    quadrant: MatrixQuadrant,
-    box: BoundingBox,
-) -> None:
-    """Render a single quadrant card with title, badge, and description."""
-    ShapeBuilder.add_card(
-        slide,
-        box,
-        bg_color=SlideMaster.COLORS["bg_light"],
-        border_color=SlideMaster.COLORS["border"],
-        border_width_pt=1.0,
-    )
-
-    inner_box = box.inset(
-        SlideMaster.CARD_PADDING_X,
-        SlideMaster.CARD_PADDING_Y,
-        max_ratio_x=0.08,
-        max_ratio_y=0.08,
-    )
-    header_text = f"[{quadrant.badge}] {quadrant.title}" if quadrant.badge else quadrant.title
-    ShapeBuilder.add_styled_paragraph_stack(
-        slide,
-        inner_box,
-        [
-            ParagraphSpec(
-                text=header_text,
-                font_pt=SlideMaster.FONT_PT_CARD_TITLE,
-                color_key="primary",
-                bold=True,
-                space_after_pt=QUAD_HEADER_SPACE_PT,
-            ),
-            ParagraphSpec(
-                text=quadrant.description,
-                font_pt=SlideMaster.FONT_PT_BODY,
-                color_key="text_dark",
-            ),
-        ],
-    )
 
 
 def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> None:
-    """Render 2x2 matrix with axis headers.
-
-    Args:
-        slide: Target slide.
-        payload: Core40Payload instance.
-        box: Content BoundingBox.
-    """
-    axis_h = clamp_length(AXIS_LABEL_SIZE, max_val=box.height * 0.10)
-    axis_box = BoundingBox(box.left, box.top, box.width, axis_h)
+    """Render 2x2 matrix with axis headers."""
+    axis_box, quad_area = box.split_vertical_top(AXIS_LABEL_SIZE, AXIS_TOP_OFFSET)
     ShapeBuilder.add_styled_textbox(
         slide,
         axis_box,
@@ -511,18 +417,27 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         alignment=PP_ALIGN.CENTER,
     )
 
-    gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=box.width * 0.04)
     gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * 0.04)
-    top_offset = clamp_length(AXIS_TOP_OFFSET, max_val=box.height * 0.02)
-
-    quad_top = Length(box.top + axis_h + top_offset)
-    quad_area_h = Length(box.height - axis_h - top_offset)
-    quad_area = BoundingBox(box.left, quad_top, box.width, quad_area_h)
-    grid = quad_area.sub_grid(2, 2, gap_x, gap_y)
-
-    quadrants = [payload.top_left, payload.top_right, payload.bottom_left, payload.bottom_right]
-    for quad_data, cell_box in zip(quadrants, grid, strict=True):
-        _render_quadrant_card(slide, quad_data, cell_box)
+    quadrants = (payload.top_left, payload.top_right, payload.bottom_left, payload.bottom_right)
+    for quad, cell_box in zip(
+        quadrants, quad_area.sub_grid(2, 2, SlideMaster.GRID_GAP, gap_y), strict=True
+    ):
+        header_text = f"[{quad.badge}] {quad.title}" if quad.badge else quad.title
+        ShapeBuilder.add_styled_card(
+            slide,
+            cell_box,
+            [
+                ParagraphSpec(
+                    header_text,
+                    SlideMaster.FONT_PT_CARD_TITLE,
+                    "primary",
+                    bold=True,
+                    space_after_pt=4.0,
+                ),
+                ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark"),
+            ],
+            max_ratio_y=0.08,
+        )
 ```
 
 ---

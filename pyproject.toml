@@ -52,7 +52,7 @@ max-complexity = 10
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pptx.dml.color.RGBColor" = { msg = "Use SlideMaster.COLORS from slide_engine.core_base instead." }
-"pptx.util.Pt" = { msg = "Use FontEngine.pt from slide_engine.core_base instead." }
+"pptx.util.Pt" = { msg = "Use SlideMaster.FONT_PT_* tokens and ShapeBuilder primitives from slide_engine.core_base instead." }
 
 [tool.ruff.lint.per-file-ignores]
 "src/*" = ["PLR2004"]

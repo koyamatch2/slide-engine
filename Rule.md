@@ -16,14 +16,14 @@
 ### 1.1 第1層：単一情報源（SSOT: Single Source of Truth）
 
 - **`SlideMaster` (`src/slide_engine/core_base.py`):**
-  スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。標準描画領域定数（`CONTENT_BOX`、`CONTENT_BOX_LEFT_HALF`）も、外周マージンやヘッダー高さ・ギャップ定数（`HEADER_BODY_GAP` 等）および `split_horizontal` から計算で導出され、SSOTの整合性を保つ。
+  スライド寸法（16:9 / 13.333 × 7.5インチ）、外周マージン、カラーパレット（`COLORS`）、共通スペーシング定数（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、および階層別の固定フォントサイズ（`FONT_PT_*`）と行高倍率（`LINE_HEIGHT_MULTIPLIER = 1.3`）を一元管理する。標準描画領域定数（`CONTENT_BOX`）も外周マージンやヘッダー高さ・ギャップ定数（`HEADER_BODY_GAP`）から計算で導出され、左右分割領域は `BoundingBox.split_horizontal` によって統一的に算出される。
 - **個別テンプレート群 (`src/slide_engine/render_core_*.py`):**
-  各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.split_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。なお番号体系は業務カテゴリ別の飛び番（01, 02, 10, 20...）を採用しており、将来の拡張時（CORE-100等）も含め、エンジン・開発ツール・テストにおけるテンプレートIDのソートはすべて `natural_sort_key` による自然順序（数値順）で統一する。
+  各テンプレート（厳選10種：`CORE-01`〜`CORE-80`）のデータ構造（Pydanticモデル）、日本語説明・短尺クォータ定義（`Field` メタデータ）、代表サンプルデータ（`SPEC.sample_payload` / `SPEC.secondary_sample_payload`）、および与えられた描画領域（`BoundingBox`）に対する図形配置・固定フォント描画ロジック（`render_core_xx`）を1ファイル自己完結で管理する。なお番号体系は業務カテゴリ別の飛び番（01, 02, 10, 20...）を採用しており、将来の拡張時（CORE-100等）も含め、エンジン・開発ツール・テストにおけるテンプレートIDのソートはすべて `natural_sort_key` による自然順序（数値順）で統一する。
 
 ### 1.2 第2層：オフライン開発ツール（Build-time: `src/slide_engine/devtools.py`）
 
 - テンプレートの新規作成・レイアウト修正・`SlideMaster` 定数変更時に実行される逆算ジェネレーター（`python -m slide_engine.devtools`）である。
-- `TEMPLATE_REGISTRY` の全テンプレートに対し、各テンプレートの `sample_payload` / `split_sample_payload` をもとにフィールドマーカー（`__FIELD:...__`）を再帰注入したダミーペイロードを動的生成し、単体配置（`CONTENT_BOX`）および左右分割配置（`CONTENT_BOX_LEFT_HALF`）の2パターンで実際の `render_core_xx` を実行する。
+- `get_template_registry()` の全テンプレートに対し、各テンプレートの `sample_payload` / `secondary_sample_payload` をもとにフィールドマーカー（`__FIELD:...__`）を再帰注入したダミーペイロードを動的生成し、単体配置（`body_box`）および左右分割・高密度配置（`body_box.split_horizontal()[0]` 等）の2パターンで実際の `render_core_xx` を実行する。
 - 描画中に `observe_layout()` を通じて登録された observer により、`ShapeBuilder`（段落スタック・テーブル・チャート）の内部通知経路（`notify_paragraph_stack`）へ渡される実効 `BoundingBox` と `ParagraphSpec`（固定 `font_pt`、`max_lines`、`is_heading`）を傍受し、枠の実寸、固定フォントサイズ、および Pydantic フィールドメタデータから「物理限界文字数（100%）」および「生成AI向け推奨文字数（見出し安全率90%・本文/セル安全率80%）」を汎用逆算する。
 - 逆算結果に基づき、生成AI用システムプロンプト／ルール定義書（`artifacts/AI_SLIDE_RULES.md`）および人間による目視確認用スライド（`artifacts/visual_check_deck.pptx`）を自動出力する。特定テンプレートID（`CORE-XX`）やフィールド名に対するハードコード分岐は一切持たない。
 
@@ -43,14 +43,14 @@
 モジュール間の依存関係は以下の有向非巡回グラフ（DAG）を厳格に維持し、循環参照およびレイヤー違反を物理的に遮断する。
 
 ```text
-[ core_base.py ] (基盤層: SlideMaster定数・BoundingBox・FontEngine.pt・ShapeBuilder) ── 依存ゼロ
+[ core_base.py ] (基盤層: SlideMaster定数・BoundingBox・ParagraphSpec・ShapeBuilder・natural_sort_key) ── 依存ゼロ
        ▲
-[   models.py  ] (基底契約層: BasePayload, TemplateSpec, Deckモデル, 動的レジストリ) ── core_base のみ参照
+[   models.py  ] (基底契約層: StrictModel, BasePayload, SafeText, TemplateSpec, Deckモデル, 遅延レジストリ) ── core_base のみ参照
        ▲
-       │ (型継承・SPEC宣言・プラグイン間の横参照は厳禁)
+       │ (型継承・SPEC宣言・プラグイン間の横参照は厳禁・インポート時循環ゼロ)
 [ render_core_*.py ] (プラグイン層: 1テンプレート＝1ファイル自己完結。Payload・描画・サンプルを集約)
        ▲
-       ├── [ controller.py ] (統合制御層: オーケストレーション・レイアウト解決・テレメトリ集計)
+       ├── [ controller.py ] (統合制御層: プレゼン初期化・レイアウト解決・標準ヘッダー描画・ディスパッチ)
        │          ▲
        │   [  __main__.py  ] (CLI層: STDIN/STDOUT・テレメトリ出力・OS終了コード制御)
        │
@@ -76,7 +76,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 - 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`）に対する分割指定、または `right_template_id` と `right_payload` の片方のみの指定。
 - テーブル（`CORE-10`）における `headers` の列数と各 `rows` の要素数の不一致、`highlight_row_index` の範囲外指定。
 - チャート（`CORE-30`）における `categories` の要素数と各 `series.values` の要素数の不一致、円グラフ（`pie`）における複数系列の指定（`len(series) != 1`）。
-- DoS攻撃やプロンプト暴走を防ぐための絶対的な異常長文字列（1フィールドあたり `1,000文字` 超：`MAX_SHORT_TEXT_LEN = 1000`, `MAX_SAFE_TEXT_LEN = 1000`）。
+- DoS攻撃やプロンプト暴走を防ぐための絶対的な異常長文字列（1フィールドあたり `1,000文字` 超：`MAX_TEXT_LEN = 1000`）。
 - 外部画像ファイルの読み込み（パストラバーサルや画像展開爆弾のリスクを根絶するため、外部画像I/Oは一切行わず、`CORE-50` の手動貼付用ガイド枠で代替する）。
 
 ### 2.2 一切遮断してはならない「レイアウト・文字数超過（Layout / Length Overflow）」
@@ -93,8 +93,8 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 
 過去のアーキテクチャで技術的負債となった以下の仕組みは完全に廃止された。理由の如何を問わず、これらをコードベースに再実装することを固く禁じる。
 
-1. **❌ 実行時の動的フォント縮小・組版推論（旧 `FontEngine` 縮小ループ）の禁止:**
-   文字種ごとの幅係数（em）の推測、JIS X 4051 禁則処理シミュレーション、0.5pt刻みのフォント縮小ループ（旧 `calculate_font_size`）、および段落ごとの重み付け高さ予算配分（旧 `_allocate_stack_budgets` / `ParagraphSpec.weight`）は、スライド間の視覚的統一感を破壊しコードを肥大化させるため全面禁止する。`FontEngine` は `TID251`（`Pt` 直インポート禁止）を満たすための `FontEngine.pt(size)` ラッパーのみを提供する。
+1. **❌ 実行時の動的フォント縮小・組版推論（旧 `FontEngine`）の禁止:**
+   文字種ごとの幅係数（em）の推測、JIS X 4051 禁則処理シミュレーション、0.5pt刻みのフォント縮小ループ（旧 `calculate_font_size`）、および段落ごとの重み付け高さ予算配分（旧 `_allocate_stack_budgets` / `ParagraphSpec.weight`）は、スライド間の視覚的統一感を破壊しコードを肥大化させるため全面禁止する（旧 `FontEngine` クラス自体も完全に廃止され、ポイント指定は `float` トークンを `ShapeBuilder` プリミティブへ渡す方式に統一された）。
 2. **❌ エラー退避スライド（旧 `CORE-00`）およびフォールバック置換の禁止:**
    描画エラーやバリデーションエラー発生時に、スライドを強制的に「エラー退避スライド（`CORE-00`）」へ差し替える処理（旧 `_handle_slide_fallback`）、`TemplateSpec.is_fallback`、および CLI の `--fail-on-fallback` オプション（旧 Exit Code 4）は廃止された。構造エラーは即座に失敗させ、文字数超過はそのまま指定テンプレートで描画せよ。
 3. **❌ テンプレート内でのデザイントークン（フォントサイズ・標準余白）のハードコード禁止:**
@@ -123,11 +123,10 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - `effective_is_heading`: `self.bold if self.is_heading is None else self.is_heading`（見出し判定。安全率90%を適用）。
    - `effective_max_lines`: `self.max_lines if self.max_lines is not None else (1 if self.effective_is_heading else None)`（固定行数制約）。
    - これにより、「非太字だが1行制限の段落（例：`CORE-60` の `trend`）」は `ParagraphSpec(..., max_lines=1, is_heading=False)`、「太字だが複数行折り返し可能な段落（例：`CORE-10` ハイライト行セル）」は `ParagraphSpec(..., bold=True, max_lines=None, is_heading=False)` と宣言的に記述でき、開発ツール側の文字列推測ハックを完全に排除する。
-3. **描画プリミティブの高水準API集約（テーブル・チャートの統一とPlan/Render分離）:**
-   すべてのテキスト・テーブル・チャート描画は `ShapeBuilder` の共通APIへ集約され、`observe_layout()` コンテキストマネージャで登録された observer へ内部通知経路（`ShapeBuilder.notify_paragraph_stack`）を通じて一元通知される。
-   テーブルやチャートの描画は純粋な計画生成（`plan_table` / `plan_chart_labels`）と OpenXML 描画の2段構成に分離され、テスタビリティと決定論的レイアウトを担保する。
-   - **データテーブル（`CORE-10`）:** テンプレート側で独自にセル枠やテキストボックスを描画してはならない。必ず `ShapeBuilder.add_styled_table`（内部で `plan_table` を呼び出し）を使用する。セルマージン（左右3pt・上下1.5pt）を控除した実効セル `BoundingBox` と `ParagraphSpec`（ヘッダー: `max_lines=1, is_heading=True`、データセル: `is_heading=False`）が計画され、描画時に自動的に observer へ通知される。
-   - **ネイティブチャート（`CORE-30`）:** `ShapeBuilder.add_styled_chart`（内部で `plan_chart_labels` を呼び出し）を経由し、カテゴリ軸ラベルおよび系列凡例ラベルの仮想 `ParagraphSpec` スタックが計画され、描画時に自動的に observer へ通知される。
+3. **描画プリミティブ（Mechanism）とテンプレート仕様（Policy）の分離:**
+   すべてのテキスト・テーブル・チャート描画は `ShapeBuilder` の型安全な汎用プリミティブへ集約され、`observe_layout()` コンテキストマネージャで登録された observer へ内部通知経路（`ShapeBuilder.notify_paragraph_stack`）を通じて一元通知される。テンプレート固有の配色・密度判定はプラグイン側で決定し、`core_base.py` には OpenXML 操作と実効枠通知の共通機構のみを保持する。
+   - **データテーブル（`CORE-10` 等）:** テンプレート側でセル単位の `(ParagraphSpec, ColorKey)` 2次元グリッドを構築し、`ShapeBuilder.add_table` を呼び出す。`add_table` 内部でセルマージン（左右3pt・上下1.5pt）を控除した実効セル `BoundingBox` が算出され、自動的に observer へ通知される。
+   - **ネイティブチャート（`CORE-30` 等）:** `ShapeBuilder.add_chart` にカテゴリ文字列列・系列データ・系列 `ColorKey` を渡し、OpenXML チャート構築と同時にカテゴリ軸ラベルおよび系列凡例ラベルの仮想 `ParagraphSpec` スタックを自動的に observer へ通知させる。
 4. **Pydantic モデル自己記述メタデータ規約:**
    各テンプレートの Pydantic モデルは、開発ツールが外部辞書なしで完全自己完結的にルールを生成できるよう、以下の標準メタデータを記述しなければならない。
    - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）の自動置換をサポートする。
@@ -135,7 +134,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - `Field(json_schema_extra={"quota": (max_chars, rec_chars)})`: 枠幅にかかわらず意味論的な文字数上限を持つ短尺補助フィールド（例：`date_str`: `(20, 14)`、`badge` / `number` / `unit`: `(6, 4)`）の固定上限。
    - `Field(json_schema_extra={"ratio_quota": float})`: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`CORE-60` の `unit`: 30%配分かつ上限 `(6, 4)`）。
 5. **固定フォントサイズと明示的行高の刻印:**
-   `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size = FontEngine.pt(font_pt)` および `p.line_spacing = FontEngine.pt(font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)` を OpenXML に直接刻印する。
+   `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size` および `p.line_spacing`（`font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER`）を OpenXML に直接刻印する。
 6. **`devtools.py` による実寸傍受と汎用逆算アルゴリズム:**
    `devtools.py` はレンダラー実行中に `observe_layout()` コンテキストマネージャで observer を登録し（内部では `ShapeBuilder.notify_paragraph_stack` を経由）、実効 `BoundingBox` と `specs: Sequence[ParagraphSpec]` を傍受して、以下の統一式で推奨文字数を算出する：
    1. **行数・高さ予算の配分:**
@@ -154,7 +153,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 人間の注意力に依存せず、`pyproject.toml` および CI パイプライン（`.github/workflows/ci.yml`）によって以下の統制を機械的に強制する。
 
 1. **デザインの単一情報源化 (`Ruff TID251`):**
-   - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。すべての色指定は `SlideMaster.COLORS`、すべてのポイントサイズ指定は `FontEngine.pt()` を経由させる。
+   - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。すべての色指定は `ColorKey` / `SlideMaster.COLORS`、すべてのポイントサイズ指定は `SlideMaster.FONT_PT_*` 等の `float` トークンから `ShapeBuilder` プリミティブを経由させる。
 2. **認知的・循環的複雑度の制限 (`Ruff C901`):**
    - すべての関数の McCabe 循環的複雑度を **10以下（`max-complexity = 10`）** に制限する。
 3. **カプセル化の保護 (`Ruff SLF001`) と厳格型検査 (`Mypy --strict`):**
