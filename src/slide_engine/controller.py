@@ -7,6 +7,7 @@ and dynamic template dispatching.
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -110,8 +111,8 @@ def render_standard_header(
         ShapeBuilder.add_card(
             slide,
             lead_box,
-            bg_color=SlideMaster.COLORS["bg_light"],
-            border_color=SlideMaster.COLORS["border"],
+            bg_color="bg_light",
+            border_color="border",
             border_width_pt=0.75,
         )
         inner_box = lead_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
@@ -129,7 +130,7 @@ def render_standard_header(
 
 
 def build_dynamic_dispatch_table() -> dict[str, RenderFunction]:
-    """Dynamically bind render functions from registered template plugin modules."""
+    """Dynamically bind and verify render functions from registered template plugin modules."""
     dispatch_table: dict[str, RenderFunction] = {}
     for template_id, spec in get_template_registry().items():
         mod = importlib.import_module(spec.payload_type.__module__)
@@ -137,6 +138,20 @@ def build_dynamic_dispatch_table() -> dict[str, RenderFunction]:
         render_fn = getattr(mod, fn_name, None)
         if not callable(render_fn):
             raise ValueError(f"Module '{mod.__name__}' must export callable '{fn_name}'.")
+        sig = inspect.signature(render_fn)
+        if list(sig.parameters.keys()) != [
+            "slide",
+            "payload",
+            "box",
+        ] or sig.return_annotation not in (
+            None,
+            "None",
+            type(None),
+        ):
+            raise TypeError(
+                f"Renderer '{mod.__name__}.{fn_name}' must have signature "
+                "(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None."
+            )
         dispatch_table[template_id] = render_fn
     return dispatch_table
 

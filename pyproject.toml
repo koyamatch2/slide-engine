@@ -60,7 +60,7 @@ max-complexity = 10
 [tool.ruff.lint.per-file-ignores]
 "src/*" = ["PLR2004"]
 "src/slide_engine/core_base.py" = ["TID251", "SLF001"]
-"tests/*" = ["SLF001", "TID251"]
+"tests/*" = ["TID251"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -16,6 +16,7 @@ from pydantic import (
     Field,
     SerializeAsAny,
     StringConstraints,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -25,6 +26,7 @@ from slide_engine.core_base import natural_sort_key
 
 MAX_SLIDES_PER_DECK: Final[int] = 100
 MAX_TEXT_LEN: Final[int] = 1000
+_MIN_SUMMARY_JA_LEN: Final[int] = 5
 
 type SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_TEXT_LEN)]
 type ThemeName = Annotated[
@@ -63,6 +65,40 @@ class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
 
 
+def _assert_schema_strings_use_safe_text(node: Any, ctx: str) -> None:
+    """Verify every non-Literal string schema node enforces SafeText (maxLength == MAX_TEXT_LEN)."""
+    if isinstance(node, Mapping):
+        if node.get("type") == "string" and "enum" not in node and "const" not in node:
+            if node.get("maxLength") != MAX_TEXT_LEN:
+                raise ValueError(
+                    f"String field at '{ctx}' must use SafeText (maxLength={MAX_TEXT_LEN}), "
+                    f"got maxLength={node.get('maxLength')!r}."
+                )
+        for k, v in node.items():
+            _assert_schema_strings_use_safe_text(v, f"{ctx}.{k}")
+    elif isinstance(node, Sequence) and not isinstance(node, (str, bytes)):
+        for idx, item in enumerate(node):
+            _assert_schema_strings_use_safe_text(item, f"{ctx}[{idx}]")
+
+
+def _validate_spec_samples(spec: TemplateSpec) -> None:
+    """Verify sample payloads pass schema validation and invalid samples fail with a single error."""
+    spec.payload_type.model_validate(spec.sample_payload)
+    if spec.secondary_sample_payload is not None:
+        spec.payload_type.model_validate(spec.secondary_sample_payload)
+    for idx, inv in enumerate(spec.invalid_sample_payloads):
+        try:
+            spec.payload_type.model_validate(inv)
+        except ValidationError as exc:
+            if len(exc.errors()) != 1:
+                raise ValueError(
+                    f"invalid_sample_payloads[{idx}] must violate exactly 1 constraint, "
+                    f"got {len(exc.errors())}."
+                ) from exc
+        else:
+            raise ValueError(f"invalid_sample_payloads[{idx}] unexpectedly passed validation.")
+
+
 class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
 
@@ -76,6 +112,22 @@ class TemplateSpec(StrictModel):
     secondary_sample_payload: FrozenSample | None = None
     secondary_mode_label: str | None = None
     invalid_sample_payloads: Annotated[Sequence[FrozenSample], AfterValidator(tuple)] = ()
+
+    @model_validator(mode="after")
+    def _validate_spec_contracts(self) -> Self:
+        """Enforce plugin governance contracts at TemplateSpec definition time."""
+        if self.payload_type is BasePayload or not issubclass(self.payload_type, BasePayload):
+            raise ValueError("payload_type must be a concrete BasePayload subclass.")
+        ja_text = self.summary_ja.strip()
+        if len(ja_text) < _MIN_SUMMARY_JA_LEN or not any(
+            "\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff" for ch in ja_text
+        ):
+            raise ValueError("summary_ja must contain a descriptive Japanese summary.")
+        _assert_schema_strings_use_safe_text(
+            self.payload_type.model_json_schema(), self.payload_type.__name__
+        )
+        _validate_spec_samples(self)
+        return self
 
 
 _SPLIT_PAIRING_ERROR: Final[str] = (
@@ -167,7 +219,10 @@ def get_template_registry() -> Mapping[str, TemplateSpec]:
         key=natural_sort_key,
     ):
         module_name = file_path.stem
-        template_id = f"CORE-{module_name.removeprefix('render_core_').upper()}"
+        suffix = module_name.removeprefix("render_core_").upper()
+        if not suffix.isdigit() or int(suffix) <= 0:
+            raise ValueError(f"Invalid or forbidden template module number in '{module_name}'.")
+        template_id = f"CORE-{suffix}"
         try:
             mod = importlib.import_module(f"slide_engine.{module_name}")
         except Exception as exc:

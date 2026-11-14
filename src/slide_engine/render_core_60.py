@@ -18,8 +18,15 @@ if TYPE_CHECKING:
 class KpiMetric(BasePayload):
     """Metric item for KPI summary card."""
 
-    value: SafeText = Field(description="KPI実績数値 (ビッグナンバー)")
-    unit: SafeText | None = Field(default=None, description="数値単位表記 (億円, %等)")
+    value: SafeText = Field(
+        description="KPI実績数値 (ビッグナンバー・半角英数記号推奨)",
+        json_schema_extra={"quota": [10, 8]},
+    )
+    unit: SafeText | None = Field(
+        default=None,
+        description="数値単位表記 (億円, %等)",
+        json_schema_extra={"quota": [6, 4]},
+    )
     label: SafeText = Field(description="KPI指標名ラベル")
     trend: SafeText | None = Field(default=None, description="トレンド比較ラベル (前年比等)")
     is_positive: bool | None = Field(

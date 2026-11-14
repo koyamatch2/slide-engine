@@ -106,8 +106,8 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
      `len(payload.rows) > 8` または `len(payload.headers) > 4`、あるいは左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）のいずれかに該当する場合は `SlideMaster.FONT_PT_TABLE_COMPACT`（`8.5pt`）、それ以外の標準時は `SlideMaster.FONT_PT_TABLE_CELL`（`9.5pt`）を適用する。
    - **【特例2：`CORE-60`（KPIサマリー）の数値フォント切替】**
      左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）の場合は `SlideMaster.FONT_PT_KPI_SPLIT`（`24.0pt`）、単体配置時は `SlideMaster.FONT_PT_KPI_VALUE`（`32.0pt`）を適用する。
-5. **❌ テストコードにおける独自組版オラクル（物理オーバーフロー検査）の禁止:**
-   `tests/test_engine.py` において、生成された `.pptx` のテキスト枠から文字幅や折り返し行数を推定して「文字が物理的にはみ出していないか」を検査するテスト（旧 `_estimate_physical_text_lines`, `_assert_text_frame_fits_physically` 等）を実装してはならない。テストは「動的ディスパッチとシグネチャの整合性」「構造バリデーションの動作と長文（300文字等）の素通し」「サンプルデッキの完走と固定フォント・固定行高の刻印」のみをクリーンに検証せよ。
+5. **❌ テストコードにおける独自組版オラクル・1対1単体テスト・式複写（トートロジー）の禁止:**
+   `tests/test_engine.py` において、物理オーバーフロー推論（旧 `_estimate_physical_text_lines` 等）、個別メソッドと1対1対応する単体テスト、フレームワーク（Pydantic等）自体の再テスト、およびプロダクションの計算式・マジックナンバーを複写した同語反復テストを実装してはならない。規約違反（不正なトークン・座標・`TemplateSpec`・`json_schema_extra`・未捕捉マーカー等）は本体側で即座に例外送出（Fail-Fast）させ、テストは「DAG・OCP境界」「Fail-Fastガードと二元バリデーション（構造エラー遮断と長文素通し）」「1 EMU 幾何封じ込め・非重複と1文字vs300文字フォント不変性」「逆算の単調性とゼロドリフト」「CLIストリーム分離と終了コード」の5大不変条件のみを検証せよ。
 
 ---
 
@@ -131,16 +131,16 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    各テンプレートの Pydantic モデルは、開発ツールが外部辞書なしで完全自己完結的にルールを生成できるよう、以下の標準メタデータを記述しなければならない。
    - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）の自動置換をサポートする。
    - `Field(json_schema_extra={"rule_group": "..."})`: 同一のサブモデルを持つ複数フィールド（例：`CORE-40` の `top_left`〜`bottom_right` ➔ `"quadrants"`、`CORE-70` の `left_column` / `right_column` ➔ `"column"`）のマーカーパス統合用グループ名。
-   - `Field(json_schema_extra={"quota": (max_chars, rec_chars)})`: 枠幅にかかわらず意味論的な文字数上限を持つ短尺補助フィールド（例：`date_str`: `(20, 14)`、`badge` / `number` / `unit`: `(6, 4)`）の固定上限。
-   - `Field(json_schema_extra={"ratio_quota": float})`: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`CORE-60` の `unit`: 30%配分かつ上限 `(6, 4)`）。
+   - `Field(json_schema_extra={"quota": (max_chars, rec_chars)})`: 枠幅にかかわらず意味論的な文字数上限を持つ短尺・数値フィールド（例：`date_str`: `(20, 14)`、`CORE-60` の `value`: `(10, 8)`、`badge` / `number` / `unit`: `(6, 4)`）の固定上限。
+   - `Field(json_schema_extra={"ratio_quota": float})`: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`ratio_quota=0.30` で段落有効文字数の30%を上限として配分）。
 5. **固定フォントサイズと明示的行高の刻印:**
-   `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size` および `p.line_spacing`（`font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER`）を OpenXML に直接刻印する。
+   `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size` および `p.line_spacing`（`font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER`）を OpenXML に直接刻印する。箇条書き等で `hanging_indent_pt`（`SlideMaster.BULLET_HANGING_INDENT_PT`）が指定された場合は、OpenXML `<a:pPr>` の `marL` および負の `indent` に刻印してぶら下げインデントを適用する。
 6. **`devtools.py` による実寸傍受と汎用逆算アルゴリズム:**
    `devtools.py` はレンダラー実行中に `observe_layout()` コンテキストマネージャで observer を登録し（内部では `ShapeBuilder.notify_paragraph_stack` を経由）、実効 `BoundingBox` と `specs: Sequence[ParagraphSpec]` を傍受して、以下の統一式で推奨文字数を算出する：
    1. **行数・高さ予算の配分:**
       `effective_max_lines` が設定されている段落（見出しや固定行ラベル等）の所要高さを `fixed_h = sum(s.font_pt * 1.3 * s.effective_max_lines + (s.space_after_pt or 0) for s in specs if s.effective_max_lines)` として差し引き、残余高さを可変行段落（本文等）で均等配分して各段落の許容最大行数 `allowed_lines` を決定する。
    2. **文字数・安全率の計算:**
-      1行あたり文字数を `chars_per_line = floor(box.width.pt / spec.font_pt)` とし、`allowed_chars = chars_per_line * allowed_lines` を算出する。
+      1文字あたり幅 `char_width_pt`（`spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY` の場合は `spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY`、それ以外は `spec.font_pt`）から 1行あたり文字数を `chars_per_line = floor(box.width.pt / char_width_pt)` とし、`allowed_chars = chars_per_line * allowed_lines` を算出する。
       - 見出し（`spec.effective_is_heading=True`）: **安全率90%**（`floor(allowed_chars * 0.90)`）
       - 本文・セル・非見出し（`spec.effective_is_heading=False`）: **安全率80%**（`floor(allowed_chars * 0.80)`）
    3. **短尺クォータ・比率の適用:**
@@ -159,7 +159,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 3. **カプセル化の保護 (`Ruff SLF001`) と厳格型検査 (`Mypy --strict`):**
    - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスを禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
 4. **開発ツールによる派生成果物の完全同期統制:**
-   - `SlideMaster` の定数や各テンプレートの追加・修正・削除を行った場合、`python -m slide_engine.devtools`（または `.githooks/pre-commit` / GitHub Actions の自動同期）によって最新の `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ、および `artifacts/visual_check_deck.pptx` を一括同期し、`--check` およびテストスイートでゼロドリフトを保証しなければならない。
+   - `SlideMaster` の定数や各テンプレートの追加・修正・削除を行った場合、`python -m slide_engine.devtools`（または `.githooks/pre-commit`）によって最新の `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ、および `artifacts/visual_check_deck.pptx` を一括同期し、CI の `--check` およびテストスイートでゼロドリフトを保証しなければならない。
 5. **可観測性原則 (Observability) と終了コード規約:**
    - CLIエントリーポイント（`__main__.py`）は生成完了時に `STDERR` へ単一行の JSON 構造化テレメトリ（`event`, `total_slides`, `rendered_slides`, `duration_ms`, `theme_name`, `master_loaded`）を出力する。標準出力（`STDOUT`）は `.pptx` バイナリストリーム専用とし、ログや警告の混入を厳禁とする。
    - OS終了コードは `0: 成功`, `1: バリデーションエラー`, `2: エンジン致命的障害`, `3: 入出力・マスター破損エラー (I/O Error)` として厳格に区別し、配置された企業マスター `.pptx` が破損していた場合はサイレントフォールバックせず Exit Code 3 で即座にエラー停止する。

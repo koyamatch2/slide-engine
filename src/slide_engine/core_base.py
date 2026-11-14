@@ -49,6 +49,7 @@ __all__ = [
 
 DEFAULT_INSET_MIN_W: Final[Length] = Inches(0.400)
 DEFAULT_INSET_MIN_H: Final[Length] = Inches(0.300)
+_MAX_BOX_SPAN_EMU: Final[int] = int(Inches(50.0))
 _ADAPTIVE_MAX_GAP_X_RATIO: Final[float] = 0.03
 _ADAPTIVE_MAX_GAP_Y_RATIO: Final[float] = 0.04
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
@@ -91,6 +92,20 @@ class BoundingBox:
     top: Length
     width: Length
     height: Length
+
+    def __post_init__(self) -> None:
+        """Enforce positive dimensions and reject double-scaled EMU coordinates."""
+        if int(self.width) <= 0 or int(self.height) <= 0:
+            raise ValueError(
+                f"BoundingBox width ({self.width}) and height ({self.height}) must be positive."
+            )
+        if any(
+            int(v) < -_MAX_BOX_SPAN_EMU or int(v) > _MAX_BOX_SPAN_EMU
+            for v in (self.left, self.top, self.width, self.height)
+        ):
+            raise ValueError(
+                "BoundingBox coordinates out of physical bounds (possible double Inches() scaling)."
+            )
 
     @property
     def right(self) -> Length:
@@ -283,6 +298,28 @@ class SlideMaster:
     FONT_PT_KPI_VALUE: float = 32.0
     FONT_PT_KPI_SPLIT: float = 24.0
     LINE_HEIGHT_MULTIPLIER: float = 1.3
+    BULLET_HANGING_INDENT_PT: float = 14.0
+
+    ALLOWED_FONT_PTS: Final[frozenset[float]] = frozenset(
+        {
+            FONT_PT_COVER_TITLE,
+            FONT_PT_COVER_SUB,
+            FONT_PT_SLIDE_TITLE,
+            FONT_PT_SUBTITLE,
+            FONT_PT_LEAD,
+            FONT_PT_CARD_TITLE,
+            FONT_PT_BODY,
+            FONT_PT_TABLE_HEADER,
+            FONT_PT_TABLE_CELL,
+            FONT_PT_TABLE_COMPACT,
+            FONT_PT_CAPTION,
+            FONT_PT_KPI_VALUE,
+            FONT_PT_KPI_SPLIT,
+        }
+    )
+    ALLOWED_FONT_FAMILIES: Final[frozenset[str]] = frozenset(
+        {FONT_FAMILY_PRIMARY, FONT_FAMILY_SECONDARY}
+    )
 
     @classmethod
     def get_body_box_with_lead(cls, has_lead_text: bool) -> tuple[BoundingBox | None, BoundingBox]:
@@ -310,6 +347,20 @@ class ParagraphSpec:
     space_after_pt: float | None = None
     max_lines: int | None = None
     is_heading: bool | None = None
+    hanging_indent_pt: float | None = None
+
+    def __post_init__(self) -> None:
+        """Enforce SlideMaster design token contracts on paragraph construction."""
+        if float(self.font_pt) not in SlideMaster.ALLOWED_FONT_PTS:
+            raise ValueError(
+                f"Forbidden font_pt={self.font_pt}; must use a SlideMaster.FONT_PT_* token."
+            )
+        if self.font_family not in SlideMaster.ALLOWED_FONT_FAMILIES:
+            raise ValueError(f"Forbidden font_family='{self.font_family}'.")
+        if self.color_key not in SlideMaster.COLORS:
+            raise ValueError(f"Unknown color_key='{self.color_key}'.")
+        if self.max_lines is not None and self.max_lines <= 0:
+            raise ValueError(f"max_lines must be >= 1 when specified, got {self.max_lines}.")
 
     @property
     def effective_is_heading(self) -> bool:
@@ -375,26 +426,26 @@ class ShapeBuilder:
     def add_card(
         slide: Slide,
         box: BoundingBox,
-        bg_color: RGBColor | ColorKey | None = None,
-        border_color: RGBColor | ColorKey | None = None,
+        bg_color: ColorKey | None = None,
+        border_color: ColorKey | None = None,
         border_width_pt: float = 1.0,
     ) -> Shape:
-        """Add a rounded rectangular card shape accepting ColorKey or RGBColor."""
+        """Add a rounded rectangular card shape accepting only SlideMaster ColorKey tokens."""
         shape = slide.shapes.add_shape(
             MSO_SHAPE.ROUNDED_RECTANGLE, box.left, box.top, box.width, box.height
         )
         if bg_color is not None:
+            if not isinstance(bg_color, str) or bg_color not in SlideMaster.COLORS:
+                raise ValueError(f"Invalid bg_color token: {bg_color!r}")
             shape.fill.solid()
-            shape.fill.fore_color.rgb = (
-                SlideMaster.COLORS[bg_color] if isinstance(bg_color, str) else bg_color
-            )
+            shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
         else:
             shape.fill.background()
 
         if border_color is not None:
-            shape.line.color.rgb = (
-                SlideMaster.COLORS[border_color] if isinstance(border_color, str) else border_color
-            )
+            if not isinstance(border_color, str) or border_color not in SlideMaster.COLORS:
+                raise ValueError(f"Invalid border_color token: {border_color!r}")
+            shape.line.color.rgb = SlideMaster.COLORS[border_color]
             shape.line.width = _pt(border_width_pt)
         else:
             shape.line.fill.background()
@@ -438,6 +489,11 @@ class ShapeBuilder:
             p.alignment = spec.alignment
         if spec.space_after_pt is not None:
             p.space_after = _pt(spec.space_after_pt)
+        if spec.hanging_indent_pt is not None and spec.hanging_indent_pt > 0:
+            indent_emu = int(_pt(spec.hanging_indent_pt))
+            p_pr = p._p.get_or_add_pPr()
+            p_pr.set("marL", str(indent_emu))
+            p_pr.set("indent", str(-indent_emu))
         return p
 
     @classmethod
@@ -475,6 +531,7 @@ class ShapeBuilder:
         space_after_pt: float | None = None,
         max_lines: int | None = None,
         is_heading: bool | None = None,
+        hanging_indent_pt: float | None = None,
     ) -> Shape:
         """Add a complete textbox with styled single-paragraph text."""
         spec = ParagraphSpec(
@@ -487,6 +544,7 @@ class ShapeBuilder:
             space_after_pt=space_after_pt,
             max_lines=max_lines,
             is_heading=is_heading,
+            hanging_indent_pt=hanging_indent_pt,
         )
         return cls.add_styled_paragraph_stack(slide, box, [spec], vertical_anchor=vertical_anchor)
 
@@ -497,8 +555,8 @@ class ShapeBuilder:
         box: BoundingBox,
         specs: Sequence[ParagraphSpec],
         *,
-        bg_color: RGBColor | ColorKey | None = "bg_light",
-        border_color: RGBColor | ColorKey | None = "border",
+        bg_color: ColorKey | None = "bg_light",
+        border_color: ColorKey | None = "border",
         border_width_pt: float = 1.0,
         max_ratio_x: float = 1.0,
         max_ratio_y: float = 1.0,

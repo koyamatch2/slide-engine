@@ -92,6 +92,7 @@ class _NormalizedStep:
 
     label: str
     value: float
+    start_val: float
     end_val: float
     kind: StepKind
     is_upward: bool
@@ -130,6 +131,7 @@ def _normalize_steps(
             _NormalizedStep(
                 label=step.label,
                 value=step.value,
+                start_val=s_val,
                 end_val=e_val,
                 kind=kind,
                 is_upward=step.value >= 0,
@@ -140,32 +142,39 @@ def _normalize_steps(
     return normalized, max_v, min_v
 
 
+def _value_to_y(
+    val: float,
+    max_v: float,
+    scale: float,
+    origin_y: Length,
+    chart_top: Length,
+    chart_bottom: Length,
+) -> Length:
+    """Project a logical step value onto clamped vertical chart coordinates."""
+    return clamp_length(
+        origin_y + int(round((max_v - val) * scale)),
+        min_val=chart_top,
+        max_val=chart_bottom,
+    )
+
+
 def _resolve_step_geometry(
     step: _NormalizedStep,
     scale: float,
     max_v: float,
+    origin_y: Length,
     chart_top: Length,
     chart_bottom: Length,
-    y_zero: Length,
-    prev_end_y: Length,
 ) -> tuple[Length, Length, Length]:
-    """Resolve (bar_top, bar_h, curr_end_y) preserving vertical chaining topology."""
-    if step.kind == "total":
-        target_y = clamp_length(
-            chart_top + int(round((max_v - step.end_val) * scale)),
-            min_val=chart_top,
-            max_val=chart_bottom,
-        )
-        raw_h, base_y = abs(int(target_y - y_zero)), y_zero
-    else:
-        raw_h, base_y = abs(int(round(step.value * scale))), prev_end_y
-
+    """Resolve (bar_top, bar_h, conn_y) from logical value spans without cumulative pixel drift."""
+    start_y = _value_to_y(step.start_val, max_v, scale, origin_y, chart_top, chart_bottom)
+    end_y = _value_to_y(step.end_val, max_v, scale, origin_y, chart_top, chart_bottom)
+    raw_h = abs(int(end_y - start_y))
     bar_h = Length(max(int(MIN_BAR_H), raw_h))
-    if step.is_upward:
-        bar_top = Length(max(int(chart_top), int(base_y - bar_h)))
-        return bar_top, bar_h, bar_top
-    bar_top = Length(min(int(chart_bottom - bar_h), int(base_y)))
-    return bar_top, bar_h, Length(bar_top + bar_h)
+    anchor_top = int(start_y - bar_h) if step.is_upward else int(start_y)
+    bar_top = clamp_length(anchor_top, min_val=chart_top, max_val=chart_bottom - bar_h)
+    conn_y = clamp_length(end_y, min_val=chart_top, max_val=chart_bottom - CONNECTOR_THICKNESS)
+    return bar_top, bar_h, conn_y
 
 
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
@@ -177,20 +186,15 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     usable_h = Length(chart_bottom - chart_top)
 
     val_range = max_v - min_v
-    if val_range > 0.0:
-        scale = float(usable_h / val_range)
-        y_zero = Length(chart_top + int(round(max_v * scale)))
-    else:
-        scale = 1.0
-        y_zero = Length(chart_top + int(usable_h / 2))
+    scale = float(usable_h / val_range) if val_range > 0.0 else 0.0
+    origin_y = chart_top if val_range > 0.0 else Length(chart_top + int(usable_h / 2))
 
     gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=box.width * MAX_GAP_X_RATIO)
     cols = box.sub_grid(1, len(steps), gap_x)
-    prev_end_y = y_zero
 
     for idx, (col, step) in enumerate(zip(cols, steps, strict=True)):
-        bar_top, bar_h, curr_end_y = _resolve_step_geometry(
-            step, scale, max_v, chart_top, chart_bottom, y_zero, prev_end_y
+        bar_top, bar_h, conn_y = _resolve_step_geometry(
+            step, scale, max_v, origin_y, chart_top, chart_bottom
         )
         bar_box = BoundingBox(col.left, bar_top, col.width, bar_h)
         ShapeBuilder.add_card(slide, bar_box, step.bar_color, border_width_pt=0.0)
@@ -220,6 +224,5 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             alignment=PP_ALIGN.CENTER,
         )
         if idx < len(cols) - 1:
-            conn_box = BoundingBox(col.right, curr_end_y, gap_x, CONNECTOR_THICKNESS)
+            conn_box = BoundingBox(col.right, conn_y, gap_x, CONNECTOR_THICKNESS)
             ShapeBuilder.add_card(slide, conn_box, "border", border_width_pt=0.0)
-        prev_end_y = curr_end_y

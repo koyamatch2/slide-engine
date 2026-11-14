@@ -96,6 +96,8 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                         SlideMaster.FONT_PT_BODY,
                         "text_dark",
                         space_after_pt=None if idx == last_idx else 3.0,
+                        max_lines=2,
+                        hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
                     )
                     for idx, pt in enumerate(col.points)
                 ],

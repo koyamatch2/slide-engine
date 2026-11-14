@@ -97,7 +97,7 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
     """Render a native OpenXML chart within the bounding box."""
     ShapeBuilder.add_chart(
         slide=slide,
-        chart_type=CHART_TYPE_MAP.get(payload.chart_type, XL_CHART_TYPE.COLUMN_CLUSTERED),
+        chart_type=CHART_TYPE_MAP[payload.chart_type],
         box=box,
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],

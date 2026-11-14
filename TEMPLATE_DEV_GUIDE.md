@@ -9,7 +9,7 @@
 本エンジンは完全自己完結型プラグインアーキテクチャ（`SPEC: TemplateSpec` と描画関数の動的ディスカバリ）を採用している。各テンプレートファイル（`src/slide_engine/render_core_XX.py`）の責務は**「データ構造（Pydantic）の定義」と「与えられた `BoundingBox` に対する相対座標分割・固定フォント描画」のみ**である。
 
 - **1ファイル自己完結（Zero-Touch Modification）:**
-  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`--install-hooks` 有効時は `git commit` 時に自動実行、GitHub 上での直接変更時は CI が自動コミット）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
+  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`--install-hooks` 有効時は `git commit` 時に自動実行、CI では `--check` でゼロドリフトを厳格検証）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
 - **デザイントークンのハードコード禁止:**
   余白（パディング・ギャップ）、色、フォントサイズ（pt）の数値をファイル内で独自にハードコードしてはならない。必ず `SlideMaster`（`core_base.py`）の共通定数を参照すること。
 - **文字数計算・縮小ロジック・文字数例外の記述禁止:**
@@ -30,28 +30,26 @@
 2. **座標型と二重スケーリングの厳禁（最重要バグ防止）:**
    - ❌ `Inches(box.left + Inches(0.200))` は**重大バグ**。`box.left` はすでに EMU 単位の `Length` 型であるため、加算結果を `Inches()` に渡すと 914,400 倍に巨大化してスライド外へ飛び出す。
    - ⭕ EMU 同士の加算・減算・乗除算の結果は、必ず **`Length(int(...))`** でラップして `BoundingBox` に渡せ。
-3. **関数名と3引数シグネチャの完全一致（Pytest 検査対象）:**
+3. **関数名と3引数シグネチャの完全一致（ディスパッチ構築時 Fail-Fast 検証）:**
    - ファイル名は `src/slide_engine/render_core_{小文字ID}.py`（例：`render_core_40.py`）。
    - エントリーポイント関数名は `render_core_{小文字ID}`（例：`render_core_40`）。
-   - 引数名・順序・型アノテーションは **`(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None`** に完全一致させよ。引数名を `s` や `b` に変えると `TestDynamicDispatch` で即座にテストが落ちる。
+   - 引数名・順序・型アノテーションは **`(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None`** に完全一致させよ。違反すると `build_dynamic_dispatch_table()` が即座に `TypeError` を送出する。
 4. **`BoundingBox` 相対座標計算と幾何封じ込めの厳守（1 EMU 許容誤差）:**
    - スライドのヘッダー、リード文（`lead_text`）、および左右分割（`split_horizontal`）は上位の `controller.py` が処理し、描画可能な残り領域が `box: BoundingBox` として渡される。
-   - 図形やテキストを配置する際は、**必ず `box.left`, `box.top`, `box.width`, `box.height` を起点とした相対座標**で計算せよ。
+   - 図形やテキストを配置する際は、**必ず `box.left`, `box.top`, `box.width`, `box.height` を起点とした相対座標**で計算せよ。`BoundingBox` は非正寸法や二重スケーリング座標を生成時点で `ValueError` として拒否する。
    - **幾何封じ込め（1 EMU 許容誤差）の絶対遵守**: レンダラーが生成するすべての図形（Shape）は、渡された `box` の四辺から **1 EMU もはみ出してはならない**（`shape.left >= box.left - 1`, `shape.right <= box.right + 1` 等）。テストスイートの不変条件検査 `test_plugin_geometry_and_typography_invariants` で厳格に検証される。
 5. **McCabe 循環的複雑度 10以下（Ruff `C901`）とプライベート保護（`SLF001`）:**
    - 1つの関数の循環的複雑度は最大 **10**（`max-complexity = 10`）に制限されている。条件分岐やループが深くなる場合は、単一責任のヘルパー関数に分割せよ。
    - 外部モジュールのプライベートメンバ（`_` 始まり）にアクセスしてはならない。
 6. **厳格な型アノテーション（Mypy `--strict`）:**
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（ヘルパー関数含む）に完全な型ヒントを付与せよ。
-7. **文字数制限型の独自定義禁止とテスト責務の一元化:**
-   - 文字列フィールドには必ず `models.py` の `SafeText`（`max_length=1000`）を使用せよ。テンプレート内で `StringConstraints(max_length=20)` のような独自の短い文字数制限型を定義すると、長文素通しテストや `devtools.py` のマーカー注入（`__FIELD:...__`）がクラッシュするため厳禁とする。
-   - なお、1,000文字超過（DoS攻撃防御）の境界テストは共通テスト（`test_engine.py` の `_verify_dos_and_optional_stripping`）が一元的に網羅検証するため、各プラグイン側で `MAX_TEXT_LEN` をインポートして `invalid_sample_payloads` に重複定義してはならない。
-8. **異常系バリデーションの完全自動合成とフェイルクローズ統制（Single Violation Rule）:**
-   - 必須キー欠落・`Literal`・`min_length` / `max_length`・`ge` / `gt` / `le` / `lt` / `multiple_of`・正規表現 `pattern`・`ascii_only`（ネスト配列・サブモデル・`Optional` 含む）の単一違反は、`test_engine.py` が Pydantic スキーマから再帰的に自動合成して全フィールド検証するため、プラグイン側での定義は不要である。
-   - `@model_validator`・`@field_validator`・`AfterValidator` 等のカスタムバリデータや未知の制約メタデータが存在する場合は、`test_engine.py` が自動検知してフェイルクローズで `SPEC.invalid_sample_payloads`（1サンプルにつき1制約違反：`len(errors()) == 1`）の定義を強制する。
-9. **`SPEC.summary_ja` の日本語定義義務付け（AI_SLIDE_RULES.md 同期）:**
-   - `SPEC: TemplateSpec` には必ず `summary_ja="日本語の用途・構造制約"`（例：`summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト"`）を定義せよ。
-   - `devtools.py` が生成する `artifacts/AI_SLIDE_RULES.md` の第2章カタログ一覧表およびプロンプト指示として直接利用されるため、英語ボイラープレートのまま放置してはならない（テスト `test_all_templates_define_valid_summary_ja` で日本語文字列の存在が自動検証される）。
+7. **文字数制限型の独自定義禁止と `TemplateSpec` による自動検証:**
+   - 文字列フィールドには必ず `models.py` の `SafeText`（`max_length=1000`）を使用せよ。独自の短い文字数制限型や素の `str` を定義すると、`TemplateSpec` インスタンス化時に `ValidationError` で即座に拒否される。
+   - 1,000文字超過（DoS攻撃防御）の境界テストは共通不変条件テスト（`test_plugin_dual_validation_invariants`）が一元検証するため、各プラグイン側で `MAX_TEXT_LEN` をインポートしてはならない。
+8. **異常系サンプル（`SPEC.invalid_sample_payloads`）と単一制約違反契約:**
+   - `@model_validator` 等の複合・相関制約を持つテンプレートは、`SPEC.invalid_sample_payloads` に異常系サンプル（正常サンプルからの最小差分で、1サンプルにつき1つの制約違反：`len(errors()) == 1`）を定義せよ。`TemplateSpec` 生成時に全サンプルの通過・単一違反失敗が自動検証される。
+9. **`SPEC.summary_ja` の日本語定義義務付け（`TemplateSpec` 契約 & AI_SLIDE_RULES.md 同期）:**
+   - `SPEC: TemplateSpec` には必ず `summary_ja="日本語の用途・構造制約"`（例：`summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト"`）を定義せよ。日本語文字を含まない場合、`TemplateSpec` 生成時に `ValidationError` で拒否される。
 
 ---
 
@@ -96,6 +94,7 @@ class SlideMaster:
     FONT_PT_KPI_SPLIT = 24.0          # KPI ビッグナンバー (左右分割時)
 
     LINE_HEIGHT_MULTIPLIER = 1.3      # 標準行高倍率 (OpenXML <a:spcPts> 刻印用)
+    BULLET_HANGING_INDENT_PT = 14.0   # 箇条書き用ぶら下げインデント幅 (OpenXML <a:pPr> marL/indent 用)
 
     # --- フォントファミリー定数 ---
     FONT_FAMILY_PRIMARY = "Meiryo UI" # 日本語標準
@@ -159,6 +158,7 @@ class ParagraphSpec:
     space_after_pt: float | None = None
     max_lines: int | None = None
     is_heading: bool | None = None
+    hanging_indent_pt: float | None = None
 
     @property
     def effective_is_heading(self) -> bool:
@@ -236,12 +236,12 @@ ShapeBuilder.add_chart(
    - 動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）を記述すると、ペイロードの実際の行列数や系列数に展開される（例：`"テーブルデータセル ({num_cols}列 × {num_rows}行)"`）。
 2. **`json_schema_extra` 拡張メタデータ:**
    - **`rule_group: str`**: 同一のサブモデルを持つ複数フィールドのマーカーパス統合用（例：`CORE-40` の `top_left`〜`bottom_right` に `rule_group="quadrants"` を付与すると、ルール定義書で `quadrants.title`, `quadrants.description` として美しく統合される）。
-   - **`quota: tuple[int, int]`**: 物理枠幅にかかわらず意味論的な文字数上限を持つ短尺補助フィールドの `(最大文字数, 推奨文字数)` 固定値（例：`date_str` ➔ `(20, 14)`、`badge` / `number` / `unit` ➔ `(6, 4)`）。
-   - **`ratio_quota: float`**: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`CORE-60` の `unit` に `ratio_quota=0.30, quota=(6, 4)` を付与）。
+   - **`quota: tuple[int, int]`**: 物理枠幅にかかわらず意味論的な文字数上限を持つ短尺・数値フィールドの `(最大文字数, 推奨文字数)` 固定値（例：`date_str` ➔ `(20, 14)`、`CORE-60` の `value` ➔ `(10, 8)`、`badge` / `number` / `unit` ➔ `(6, 4)`）。
+   - **`ratio_quota: float`**: 同一段落内で複数のフィールドマーカーを結合描画する際に、隣接フィールドと幅を分け合う比率制限（例：`ratio_quota=0.30` で段落有効文字数の30%を上限として配分）。
 3. **`TemplateSpec` による高密度・分割モード宣言:**
    - `sample_payload`: 単体標準時の代表サンプルデータ。
    - `secondary_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
-   - `invalid_sample_payloads`: `@model_validator` 等の複合・相関制約を検証するための異常系サンプルリスト（単一フィールド制約はテスト側でスキーマから自動合成検証される）。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`）**。
+   - `invalid_sample_payloads`: `@model_validator` 等の複合・相関制約を検証するための異常系サンプルリスト。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`、`TemplateSpec` 定義時に自動検証される）**。
    - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (8項目)"`）。
    - `resolve_secondary_variant(spec)` / `has_secondary_layout(spec)`（`devtools.py`）: セカンダリ配置種別を `"split"`・`"dense"`・`"none"` の3区分に正規化・判定するヘルパー関数。
 

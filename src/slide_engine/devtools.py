@@ -121,24 +121,53 @@ def _is_literal_annotation(annotation: Any) -> bool:
     return any(get_origin(target) is Literal for target in iter_annotation_targets(annotation))
 
 
+_ALLOWED_EXTRA_KEYS: Final[frozenset[str]] = frozenset({"quota", "ratio_quota", "rule_group"})
+
+
+def _validate_quota_value(raw_quota: Any) -> tuple[int, int] | None:
+    """Validate quota tuple (max_chars, rec_chars) with 1 <= rec_chars <= max_chars."""
+    if raw_quota is None:
+        return None
+    try:
+        max_c, rec_c = _QUOTA_ADAPTER.validate_python(raw_quota)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid 'quota' metadata {raw_quota!r}: must be (int, int).") from exc
+    if rec_c <= 0 or max_c < rec_c:
+        raise ValueError(
+            f"Invalid 'quota' bounds ({max_c}, {rec_c}): require 1 <= rec_chars <= max_chars."
+        )
+    return max_c, rec_c
+
+
+def _validate_ratio_quota_value(raw_ratio: Any) -> float | None:
+    """Validate ratio_quota float in (0.0, 1.0]."""
+    if raw_ratio is None:
+        return None
+    try:
+        return float(_RATIO_QUOTA_ADAPTER.validate_python(raw_ratio))
+    except ValidationError as exc:
+        raise ValueError(
+            f"Invalid 'ratio_quota' metadata {raw_ratio!r}: must be in (0.0, 1.0]."
+        ) from exc
+
+
 def _parse_field_extras(
     raw_extra: Any,
 ) -> tuple[tuple[int, int] | None, float | None, str | None]:
-    """Validate and extract quota, ratio_quota, and rule_group from field's json_schema_extra."""
-    if not isinstance(raw_extra, Mapping):
+    """Validate and extract quota, ratio_quota, and rule_group; fail closed on invalid extras."""
+    if raw_extra is None:
         return None, None, None
-    try:
-        quota = _QUOTA_ADAPTER.validate_python(raw_extra.get("quota"))
-    except ValidationError:
-        quota = None
-    try:
-        ratio_quota: float | None = float(
-            _RATIO_QUOTA_ADAPTER.validate_python(raw_extra.get("ratio_quota"))
-        )
-    except ValidationError:
-        ratio_quota = None
+    if not isinstance(raw_extra, Mapping):
+        raise ValueError(f"json_schema_extra must be a mapping, got {type(raw_extra).__name__}.")
+    unknown_keys = set(raw_extra.keys()) - _ALLOWED_EXTRA_KEYS
+    if unknown_keys:
+        raise ValueError(f"Unknown json_schema_extra keys: {sorted(unknown_keys)}.")
+    quota = _validate_quota_value(raw_extra.get("quota"))
+    ratio_quota = _validate_ratio_quota_value(raw_extra.get("ratio_quota"))
     rule_group = raw_extra.get("rule_group")
-    return quota, ratio_quota, (rule_group if isinstance(rule_group, str) else None)
+    if rule_group is not None and (not isinstance(rule_group, str) or not rule_group.strip()):
+        raise ValueError(f"Invalid 'rule_group' metadata: {rule_group!r}.")
+    return quota, ratio_quota, rule_group
 
 
 @cache
@@ -517,6 +546,21 @@ def _resolve_probe_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingB
     return base_box
 
 
+def _collect_injected_marker_paths(data: Any) -> set[str]:
+    """Recursively collect canonical field paths from injected __FIELD:<path>__ markers."""
+    paths: set[str] = set()
+    match data:
+        case str() if data.startswith("__FIELD:") and data.endswith("__"):
+            paths.add(data[8:-2])
+        case Mapping():
+            for v in data.values():
+                paths.update(_collect_injected_marker_paths(v))
+        case list() | tuple():
+            for item in data:
+                paths.update(_collect_injected_marker_paths(item))
+    return paths
+
+
 def run_template_reverse_calculation(
     template_id: str,
     spec: TemplateSpec,
@@ -533,15 +577,25 @@ def run_template_reverse_calculation(
 
     layout_mode: LayoutMode = "secondary" if is_secondary else "single"
     box = _resolve_probe_box(spec, layout_mode)
-    payload_obj = spec.payload_type.model_validate(create_marked_payload(template_id, is_secondary))
+    marked_dict = create_marked_payload(template_id, is_secondary)
+    expected_paths = _collect_injected_marker_paths(marked_dict)
+    payload_obj = spec.payload_type.model_validate(marked_dict)
     slide = _create_dummy_slide(prs)
-    return _observe_and_calculate(
+    limits = _observe_and_calculate(
         lambda: renderer(slide, payload_obj, box),
         template_id=template_id,
         layout_mode=layout_mode,
         metas=extract_field_metadata(spec.payload_type),
         format_kwargs=_extract_description_kwargs(payload_obj),
     )
+    captured_paths = {lim.field_path for lim in limits}
+    if captured_paths != expected_paths:
+        missing = sorted(expected_paths - captured_paths)
+        raise RuntimeError(
+            f"Template '{template_id}' ({layout_mode}) failed to notify layout observer "
+            f"for field marker(s): {missing}."
+        )
+    return limits
 
 
 def collect_all_rules(

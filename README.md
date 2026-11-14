@@ -32,7 +32,7 @@
 
 ```text
 slide-engine/
-├── .github/workflows/ci.yml      # CIパイプライン定義 (Devtools自動同期/自動コミット, Ruff, Mypy, Pytest, Docker)
+├── .github/workflows/ci.yml      # CIパイプライン定義 (Ruff, Mypy, Devtoolsゼロドリフト検査, Pytest, Docker)
 ├── .githooks/
 │   └── pre-commit                # コミット時に devtools を自動実行・ステージングするローカルGitフック
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
@@ -199,9 +199,9 @@ docker compose run --rm engine \
 - 全社共通のフォントサイズや余白の変更 ➔ `src/slide_engine/core_base.py` の `SlideMaster` 定数を書き換えます。
 - 個別テンプレートの箱の割り方や比率の変更 ➔ `src/slide_engine/render_core_XX.py` の `render_core_xx` 関数を書き換えます。
 
-#### 手順2：派生ファイルの自動同期（CLI / pre-commit / CI）
+#### 手順2：派生ファイルの自動同期（CLI / pre-commit / CI検証）
 
-`python -m slide_engine.devtools --install-hooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。また、GitHub Web UI 等で直接 `render_core_XX.py` を追加・編集・削除した場合も、GitHub Actions（CI）が検証通過後に派生ファイルを自動コミットします。
+`python -m slide_engine.devtools --install-hooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。CI パイプラインでは `python -m slide_engine.devtools --check` によって派生ファイルのゼロドリフトが機械的に検査されます。
 
 手動で即時生成・確認する場合は以下のコマンドを実行します（`slide-engine-devtools` コマンドも同義です）。
 
