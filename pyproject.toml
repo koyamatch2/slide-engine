@@ -24,70 +24,29 @@ dev = [
 slide-engine = "slide_engine.__main__:main"
 slide-engine-devtools = "slide_engine.devtools:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/slide_engine"]
-
 [tool.ruff]
-target-version = "py312"
 line-length = 100
-src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = [
-    "E",       # pycodestyle errors
-    "W",       # pycodestyle warnings
-    "F",       # pyflakes
-    "I",       # isort
-    "UP",      # pyupgrade (Python 3.12+)
-    "B",       # flake8-bugbear
-    "C90",     # mccabe complexity
-    "TID251",  # banned-api
-    "SLF001",  # private member access
-    "ARG",     # flake8-unused-arguments
-    "PLR2004", # magic-value-comparison
-]
-ignore = [
-    "E501",   # line-too-long (handled by formatter)
-]
-
-[tool.ruff.lint.mccabe]
-max-complexity = 10
+select = ["E", "W", "F", "I", "UP", "B", "C90", "TID251", "SLF001", "ARG", "PLR2004"]
+ignore = ["E501"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pptx.dml.color.RGBColor" = { msg = "Use SlideMaster.COLORS from slide_engine.core_base instead." }
 "pptx.util.Pt" = { msg = "Use SlideMaster.FONT_PT_* tokens and ShapeBuilder primitives from slide_engine.core_base instead." }
 
 [tool.ruff.lint.per-file-ignores]
-"src/*" = ["PLR2004"]
 "src/slide_engine/core_base.py" = ["TID251", "SLF001"]
 "tests/*" = ["TID251"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-disallow_untyped_decorators = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_no_return = true
 
 [[tool.mypy.overrides]]
-module = "pptx.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = [
-    "slide_engine.core_base",
-]
+module = "slide_engine.core_base"
 disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-python_files = ["test_*.py"]
 pythonpath = ["src"]
-addopts = "-v --strict-markers"
