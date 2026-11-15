@@ -50,6 +50,8 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
         color_key="text_muted",
         bold=True,
         alignment=PP_ALIGN.CENTER,
+        max_lines=1,
+        is_heading=False,
     )
     if payload.caption and caption_box is not None:
         ShapeBuilder.add_styled_textbox(
@@ -59,4 +61,5 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
             font_pt=SlideMaster.FONT_PT_CAPTION,
             color_key="text_muted",
             alignment=PP_ALIGN.LEFT,
+            max_lines=2,
         )

@@ -135,6 +135,8 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
             color_key=style.badge,
             bold=True,
             alignment=PP_ALIGN.CENTER,
+            max_lines=1,
+            is_heading=False,
         )
         ShapeBuilder.add_styled_paragraph_stack(
             slide,

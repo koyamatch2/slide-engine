@@ -101,6 +101,8 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     bold=True,
                     font_family=SlideMaster.FONT_FAMILY_SECONDARY,
                     space_after_pt=2.0,
+                    max_lines=1,
+                    is_heading=False,
                 ),
                 ParagraphSpec(
                     metric.unit,
@@ -108,6 +110,8 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     "text_muted",
                     bold=True,
                     space_after_pt=4.0,
+                    max_lines=1,
+                    is_heading=False,
                 ),
                 ParagraphSpec(metric.trend, SlideMaster.FONT_PT_BODY, trend_col, max_lines=1),
             ],

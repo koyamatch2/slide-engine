@@ -98,6 +98,8 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         color_key="secondary",
         bold=True,
         alignment=PP_ALIGN.CENTER,
+        max_lines=1,
+        is_heading=False,
     )
 
     gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * 0.04)

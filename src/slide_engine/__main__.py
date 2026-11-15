@@ -47,7 +47,7 @@ def _save_presentation(prs: PresentationType, output_file: str | None) -> None:
             buffer.seek(0)
             sys.stdout.buffer.write(buffer.read())
             sys.stdout.buffer.flush()
-    except Exception as exc:
+    except OSError as exc:
         sys.stderr.write(f"Output I/O Error: {exc}\n")
         sys.exit(3)
 

@@ -3,7 +3,6 @@
   "slides": [
     {
       "template_id": "CORE-01",
-      "title": "次世代統合データ基盤刷新計画",
       "payload": {
         "title": "次世代統合データ基盤刷新計画",
         "subtitle": "中期経営計画における基幹系データベース統合設計書",

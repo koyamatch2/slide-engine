@@ -197,8 +197,7 @@ def _resolve_step_geometry(
     bar_h = Length(max(int(MIN_BAR_H), raw_h))
     anchor_top = int(start_y - bar_h) if step.is_upward else int(start_y)
     bar_top = clamp_length(anchor_top, min_val=chart_top, max_val=chart_bottom - bar_h)
-    edge_y = bar_top if step.is_upward else Length(bar_top + bar_h)
-    conn_y = clamp_length(edge_y, min_val=chart_top, max_val=chart_bottom - CONNECTOR_THICKNESS)
+    conn_y = clamp_length(end_y, min_val=chart_top, max_val=chart_bottom - CONNECTOR_THICKNESS)
     return bar_top, bar_h, conn_y
 
 
@@ -238,6 +237,8 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             bold=True,
             alignment=PP_ALIGN.CENTER,
             font_family=SlideMaster.FONT_FAMILY_SECONDARY,
+            max_lines=1,
+            is_heading=False,
         )
         ShapeBuilder.add_styled_textbox(
             slide,
@@ -247,6 +248,8 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             color_key="text_dark",
             bold=True,
             alignment=PP_ALIGN.CENTER,
+            max_lines=1,
+            is_heading=False,
         )
         if idx < len(cols) - 1:
             conn_box = BoundingBox(col.right, conn_y, gap_x, CONNECTOR_THICKNESS)

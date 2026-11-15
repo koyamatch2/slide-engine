@@ -77,8 +77,14 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 "primary",
                 bold=True,
                 space_after_pt=14.0,
+                max_lines=2,
             ),
-            ParagraphSpec(payload.subtitle, SlideMaster.FONT_PT_COVER_SUB, "secondary"),
+            ParagraphSpec(
+                payload.subtitle,
+                SlideMaster.FONT_PT_COVER_SUB,
+                "secondary",
+                max_lines=2,
+            ),
         ],
     )
     if meta_parts := [p for p in (payload.presenter, payload.date_str) if p]:
@@ -89,4 +95,6 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
             font_pt=SlideMaster.FONT_PT_SUBTITLE,
             color_key="text_muted",
             bold=True,
+            max_lines=1,
+            is_heading=False,
         )

@@ -47,9 +47,7 @@ MAX_TEXT_LEN: Final[int] = 1000
 
 
 def _normalize_line_breaks(value: Any) -> Any:
-    if isinstance(value, str) and ("\n" in value or "\r" in value):
-        return " ".join(value.splitlines())
-    return value
+    return " ".join(value.splitlines()).strip() if isinstance(value, str) else value
 
 
 def _reject_bool_float(value: Any) -> Any:
@@ -61,7 +59,7 @@ def _reject_bool_float(value: Any) -> Any:
 type SafeText = Annotated[
     str,
     BeforeValidator(_normalize_line_breaks),
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT_LEN),
+    StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
 ]
 type FiniteFloat = Annotated[float, BeforeValidator(_reject_bool_float)]
 type _SummaryJa = Annotated[
@@ -104,17 +102,19 @@ class BasePayload(StrictModel):
 
 
 def _assert_safe_text_schema(node: Any) -> None:
-    """Verify every non-Literal string schema node enforces SafeText (maxLength == MAX_TEXT_LEN)."""
+    """Verify payload schema enforces SafeText (minLength=1, maxLength=MAX_TEXT_LEN) and strict objects."""
     if isinstance(node, Mapping):
         if (
             node.get("type") == "string"
             and "enum" not in node
             and "const" not in node
-            and node.get("maxLength") != MAX_TEXT_LEN
+            and (node.get("minLength") != 1 or node.get("maxLength") != MAX_TEXT_LEN)
         ):
             raise ValueError(
-                f"Non-Literal string fields must use SafeText (maxLength={MAX_TEXT_LEN})."
+                f"Non-Literal string fields must use SafeText (minLength=1, maxLength={MAX_TEXT_LEN})."
             )
+        if node.get("type") == "object" and node.get("additionalProperties") is not False:
+            raise ValueError("Object schemas must forbid extra properties (use StrictModel).")
         for v in node.values():
             _assert_safe_text_schema(v)
     elif isinstance(node, list):
@@ -199,14 +199,21 @@ class SlideDefinition(StrictModel):
         )
 
     @model_validator(mode="after")
-    def _validate_split_layout(self) -> Self:
-        """Enforce paired split fields and verify split capability across both panes."""
+    def _validate_slide_layout(self) -> Self:
+        """Enforce header suppression, paired split fields, and split capability."""
+        registry = get_template_registry()
+        if not registry[self.template_id].renders_header and any(
+            v is not None for v in (self.title, self.subtitle, self.lead_text)
+        ):
+            raise ValueError(
+                f"Template '{self.template_id}' does not render standard headers "
+                "(title, subtitle, and lead_text must be omitted)."
+            )
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError(
                 "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
             )
         if self.right_template_id is not None:
-            registry = get_template_registry()
             for tid in (self.template_id, self.right_template_id):
                 if not registry[tid].supports_split:
                     raise ValueError(f"Template '{tid}' does not support horizontal split.")
@@ -230,7 +237,7 @@ def get_template_registry() -> Mapping[str, TemplateSpec]:
     ):
         module_name = file_path.stem
         suffix = module_name.removeprefix("render_core_")
-        if not suffix.isdigit() or int(suffix) <= 0:
+        if not (suffix.isascii() and suffix.isdigit()) or int(suffix) <= 0:
             raise ValueError(f"Invalid or forbidden template module number in '{module_name}'.")
         try:
             mod = importlib.import_module(f"slide_engine.{module_name}")

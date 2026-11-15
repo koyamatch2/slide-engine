@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal, TypeAliasType, get_args, get_origin
+from typing import Annotated, Any, Final, Literal, TypeAliasType, Union, get_args, get_origin
 
 from pydantic import BaseModel, Field, StrictFloat, StrictInt, TypeAdapter, ValidationError
 
@@ -93,22 +93,24 @@ class FieldMeta:
         return self.description.format_map(_SafeFormatDict(kwargs))
 
 
+def _iter_type_nodes(annotation: Any) -> Iterator[Any]:
+    """Traverse PEP 695 TypeAliasType, Annotated, unions, and containers, yielding nodes."""
+    if isinstance(annotation, TypeAliasType):
+        yield from _iter_type_nodes(annotation.__value__)
+    elif (origin := get_origin(annotation)) is Annotated and (args := get_args(annotation)):
+        yield annotation
+        yield from _iter_type_nodes(args[0])
+    elif origin in (types.UnionType, Union, list, Sequence, tuple, set):
+        for arg in get_args(annotation):
+            if arg is not type(None):
+                yield from _iter_type_nodes(arg)
+    else:
+        yield annotation
+
+
 def iter_annotation_targets(annotation: Any) -> Iterator[Any]:
     """Yield unwrapped type targets across PEP 695 TypeAliasType, Annotated, unions, and containers."""
-    if isinstance(annotation, TypeAliasType):
-        yield from iter_annotation_targets(annotation.__value__)
-        return
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-    if origin is Annotated and args:
-        yield from iter_annotation_targets(args[0])
-        return
-    if origin in (types.UnionType, list, Sequence, tuple, set) and args:
-        for arg in args:
-            if arg is not type(None):
-                yield from iter_annotation_targets(arg)
-        return
-    yield annotation
+    return (n for n in _iter_type_nodes(annotation) if get_origin(n) is not Annotated)
 
 
 def unwrap_model_type(annotation: Any) -> type[BasePayload] | None:
@@ -185,7 +187,15 @@ def extract_field_metadata(
         quota, ratio_quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
         canonical_path = f"{pfx}{rule_group or name}"
         raw_path = f"{pfx}{name}"
-        pats = [p for m in field_info.metadata if (p := getattr(m, "pattern", None))]
+        constraints = [
+            *field_info.metadata,
+            *(
+                m
+                for n in _iter_type_nodes(field_info.annotation)
+                if get_origin(n) is Annotated
+                for m in get_args(n)[1:]
+            ),
+        ]
         meta = FieldMeta(
             field_path=canonical_path,
             description=field_info.description or "",
@@ -193,7 +203,13 @@ def extract_field_metadata(
             ratio_quota=ratio_quota,
             rule_group=rule_group,
             is_literal=_is_literal_annotation(field_info.annotation),
-            ascii_only=any(re.fullmatch(p, "あ") is None for p in pats),
+            ascii_only=any(
+                getattr(m, "ascii_only", False) is True
+                or (
+                    (p := getattr(m, "pattern", None)) is not None and re.fullmatch(p, "あ") is None
+                )
+                for m in constraints
+            ),
         )
         if (sub_model := unwrap_model_type(field_info.annotation)) is not None:
             for path, child_meta in extract_field_metadata(sub_model, canonical_path).items():
@@ -220,7 +236,7 @@ class FieldLimit:
     rec_chars: int
     is_heading: bool
     notes: str = ""
-    is_secondary_font: bool = False
+    ascii_only: bool = False
 
 
 # ----------------------------------------------------------------------
@@ -362,7 +378,11 @@ def _compute_spec_limits(
         )
     max_chars = chars_per_line * max_lines
     safety_factor = 0.90 if spec.effective_is_heading else 0.80
-    return max_chars, max(1, math.floor(max_chars * safety_factor))
+    if (rec_chars := math.floor(max_chars * safety_factor)) < 1:
+        raise ValueError(
+            f"Box capacity ({max_chars} chars) is too small for safety factor {safety_factor:.2f}."
+        )
+    return max_chars, rec_chars
 
 
 def _resolve_marker_names(raw_markers: Sequence[str], metas: Mapping[str, FieldMeta]) -> list[str]:
@@ -384,7 +404,12 @@ def _resolve_marker_cap(
     if meta.quota is not None:
         bounds.append(meta.quota[1] if is_rec else meta.quota[0])
     if meta.ratio_quota is not None:
-        bounds.append(max(1, math.floor(avail * meta.ratio_quota)))
+        if (ratio_cap := math.floor(avail * meta.ratio_quota)) < 1:
+            raise ValueError(
+                f"Marker '{meta.field_path}' ratio_quota ({meta.ratio_quota}) yields 0 chars "
+                f"from available budget ({avail})."
+            )
+        bounds.append(ratio_cap)
     return min(bounds) if bounds else None
 
 
@@ -465,7 +490,10 @@ def calculate_stack_limits(
                     rec_chars=m_rec,
                     is_heading=spec.effective_is_heading,
                     notes=meta.format_description(**format_kwargs) if meta else m_path,
-                    is_secondary_font=(spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY),
+                    ascii_only=(
+                        spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY
+                        or bool(meta and meta.ascii_only)
+                    ),
                 )
             )
     return results
@@ -510,6 +538,7 @@ def _observe_and_calculate(
                 lim,
                 max_chars=min(prev.max_chars, lim.max_chars),
                 rec_chars=min(prev.rec_chars, lim.rec_chars),
+                ascii_only=prev.ascii_only or lim.ascii_only,
             )
     return list(grouped.values())
 
@@ -779,7 +808,7 @@ def _build_audit_payload(
         raw_sample,
         metas=extract_field_metadata(spec.payload_type),
         transform_fn=lambda cpath, val: (
-            generate_exact_japanese_text(lim.rec_chars, ascii_only=lim.is_secondary_font)
+            generate_exact_japanese_text(lim.rec_chars, ascii_only=lim.ascii_only)
             if (lim := limits_map.get((tid, layout_mode, cpath))) and lim.rec_chars > 0
             else val
         ),
@@ -809,11 +838,7 @@ def _build_deck_from_resolver(
             slides.append(
                 SlideDefinition(
                     template_id=tid,
-                    title=(
-                        f"{spec.description} — {label}"
-                        if has_hdr
-                        else str(p.get("title", spec.description))
-                    ),
+                    title=f"{spec.description} — {label}" if has_hdr else None,
                     subtitle=spec.description.upper() if has_hdr else None,
                     lead_text=lead if is_body_hdr else None,
                     payload=p,
