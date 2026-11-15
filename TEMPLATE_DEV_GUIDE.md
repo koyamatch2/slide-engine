@@ -461,7 +461,7 @@ mypy src tests
 ruff check src tests
 ruff format --check src tests
 
-# 4. Pytest テストスイート（5大不変条件・ゼロドリフト・偽装構文統制検証）
+# 4. Pytest テストスイート（6大不変条件・境界契約・ゼロドリフト・偽装構文統制検証）
 pytest tests/ -v
 ```
 

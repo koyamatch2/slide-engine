@@ -1,15 +1,17 @@
-"""Essential invariant test suite for Slide Engine.
+"""Essential invariant and boundary contract test suite for Slide Engine.
 
-Verifies only non-1-to-1, universally quantified, mutation-resistant system invariants:
+Verifies only non-tautological, mutation-resistant system invariants and foundation contracts:
 1. Architecture & Purity Invariants: 4-layer import DAG, zero hardcoded CORE-XX IDs,
    zero private/plugin coupling in tests, bijective discovery, and disguise-syntax rejection.
-2. Fail-Fast Contract & Dual Validation Invariants: Boundary validation on primitives,
-   tokens, specs, SafeText contracts, controller dispatch, devtools metadata, and 1000-char text.
-3. Physical Geometry & Metamorphic Typography Invariants: 1 EMU containment, 2D non-overlap (with
+2. Foundation Fail-Fast Boundary Contracts: Declarative parametrized boundary validation
+   on primitives, tokens, specs, SafeText contracts, controller dispatch, and devtools metadata.
+3. Plugin Dual Validation Invariants: Per-plugin structural error rejection, 1000-char text
+   passthrough, and optional field stripping across TEMPLATE_REGISTRY.
+4. Physical Geometry & Metamorphic Typography Invariants: 1 EMU containment, 2D non-overlap (with
    headers and offset split panes), token-only typography, and 1-char vs 300-char font invariance.
-4. Reverse Calculation Budget, Monotonicity & Zero-Drift Invariants: Multi-marker stack budget
+5. Reverse Calculation Budget, Monotonicity & Zero-Drift Invariants: Multi-marker stack budget
    conservation, split width monotonicity, and zero-drift across derived artifacts and audit decks.
-5. CLI Binary Pipe & Fail-Closed Exit Codes: STDIN->STDOUT binary stream purity, OpenXML
+6. CLI Binary Pipe & Fail-Closed Exit Codes: STDIN->STDOUT binary stream purity, OpenXML
    reloadability, STDERR JSON telemetry, and deterministic exit codes (0, 1, 2, 3).
 """
 
@@ -75,7 +77,7 @@ LINE_SPACING_TOL: Final[int] = 10
 LONG_TEXT_LEN: Final[int] = 300
 MIN_DENSE_COUNT: Final[int] = 2
 MIN_USABILITY_REC_CHARS: Final[int] = 5
-EXPECTED_TEST_COUNT: Final[int] = 5
+EXPECTED_TEST_COUNT: Final[int] = 6
 MICRO_NUM_SCALE: Final[float] = 0.001
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1
 CLI_EXIT_ENGINE_ERROR: Final[int] = 2
@@ -519,107 +521,201 @@ class _NonStrictHolderPayload(BasePayload):
     sub: _NonStrictSub
 
 
-def _assert_core_base_guards() -> None:
-    prs = controller.create_presentation()
-    slide = controller.add_clean_slide(prs)
+type ContractCase = tuple[str, Callable[[], None]]
+
+
+def _raise_case(
+    case_id: str,
+    exc_type: type[BaseException],
+    fn: Callable[[], object],
+    *,
+    match: str | None = None,
+) -> ContractCase:
+    def _check() -> None:
+        with pytest.raises(exc_type, match=match):
+            fn()
+
+    return (case_id, _check)
+
+
+def _fresh_slide() -> Any:
+    return controller.add_clean_slide(controller.create_presentation())
+
+
+def _probe_non_callable_observer() -> None:
+    with observe_layout(cast(Any, "not_callable")):
+        pass
+
+
+def _build_core_base_contract_cases() -> list[ContractCase]:
     cbox = SlideMaster.CONTENT_BOX
-    probes: tuple[Callable[[], object], ...] = (
-        lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
-        lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
-        lambda: BoundingBox(Length(0), Length(0), Inches(60.0), Inches(1)),
-        lambda: cbox.inset(Inches(0), Inches(0), max_ratio_y=1.5),
-        lambda: cbox.inset(Inches(0), Inches(0), max_ratio_y=-0.1),
-        lambda: cbox.split_horizontal(ratio=0.0),
-        lambda: cbox.split_horizontal(ratio=1.0),
-        lambda: cbox.split_horizontal(ratio=cast(float, True)),
-        lambda: cbox.split_horizontal(ratio=float("nan")),
-        lambda: cbox.sub_grid(0, 1, Inches(0)),
-        lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),
-        lambda: ParagraphSpec("x", font_pt=11.5),
-        lambda: ParagraphSpec("x", font_family="Comic Sans MS"),
-        lambda: ParagraphSpec("x", color_key=cast(ColorKey, "neon")),
-        lambda: ParagraphSpec("x", max_lines=0),
-        lambda: ParagraphSpec("x", space_after_pt=-1.0),
-        lambda: ShapeBuilder.add_card(slide, cbox, bg_color=cast(ColorKey, "bad")),
-        lambda: ShapeBuilder.add_card(
-            slide, cbox, bg_color="bg_light", border_color="border", border_width_pt=0.0
+    probes: tuple[tuple[str, Callable[[], object]], ...] = (
+        ("bbox_negative_left", lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1))),
+        ("bbox_zero_width", lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1))),
+        (
+            "bbox_excessive_span",
+            lambda: BoundingBox(Length(0), Length(0), Inches(60.0), Inches(1)),
         ),
-        lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
-        lambda: ShapeBuilder.add_table(slide, cbox, ()),
-        lambda: ShapeBuilder.add_chart(
-            slide, XL_CHART_TYPE.COLUMN_CLUSTERED, cbox, (), [("S", [1.0])], ("primary",)
+        ("inset_ratio_above_one", lambda: cbox.inset(Inches(0), Inches(0), max_ratio_y=1.5)),
+        ("inset_ratio_negative", lambda: cbox.inset(Inches(0), Inches(0), max_ratio_y=-0.1)),
+        ("split_horiz_ratio_zero", lambda: cbox.split_horizontal(ratio=0.0)),
+        ("split_horiz_ratio_one", lambda: cbox.split_horizontal(ratio=1.0)),
+        ("split_horiz_ratio_bool", lambda: cbox.split_horizontal(ratio=cast(float, True))),
+        ("split_horiz_ratio_nan", lambda: cbox.split_horizontal(ratio=float("nan"))),
+        ("sub_grid_zero_rows", lambda: cbox.sub_grid(0, 1, Inches(0))),
+        (
+            "clamp_length_inverted_bounds",
+            lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),
         ),
-        lambda: ShapeBuilder.add_chart(
-            slide,
-            XL_CHART_TYPE.PIE,
-            cbox,
-            ["A"],
-            [("S1", [1.0]), ("S2", [2.0])],
-            ("primary", "secondary"),
+        ("paragraph_unapproved_font_pt", lambda: ParagraphSpec("x", font_pt=11.5)),
+        (
+            "paragraph_unapproved_font_family",
+            lambda: ParagraphSpec("x", font_family="Comic Sans MS"),
+        ),
+        (
+            "paragraph_unknown_color_key",
+            lambda: ParagraphSpec("x", color_key=cast(ColorKey, "neon")),
+        ),
+        ("paragraph_zero_max_lines", lambda: ParagraphSpec("x", max_lines=0)),
+        ("paragraph_negative_space_after", lambda: ParagraphSpec("x", space_after_pt=-1.0)),
+        (
+            "card_unknown_bg_color",
+            lambda: ShapeBuilder.add_card(_fresh_slide(), cbox, bg_color=cast(ColorKey, "bad")),
+        ),
+        (
+            "card_zero_border_width",
+            lambda: ShapeBuilder.add_card(
+                _fresh_slide(),
+                cbox,
+                bg_color="bg_light",
+                border_color="border",
+                border_width_pt=0.0,
+            ),
+        ),
+        (
+            "paragraph_stack_empty",
+            lambda: ShapeBuilder.add_styled_paragraph_stack(_fresh_slide(), cbox, ()),
+        ),
+        ("table_empty_grid", lambda: ShapeBuilder.add_table(_fresh_slide(), cbox, ())),
+        (
+            "chart_empty_categories",
+            lambda: ShapeBuilder.add_chart(
+                _fresh_slide(),
+                XL_CHART_TYPE.COLUMN_CLUSTERED,
+                cbox,
+                (),
+                [("S", [1.0])],
+                ("primary",),
+            ),
+        ),
+        (
+            "chart_pie_multiple_series",
+            lambda: ShapeBuilder.add_chart(
+                _fresh_slide(),
+                XL_CHART_TYPE.PIE,
+                cbox,
+                ["A"],
+                [("S1", [1.0]), ("S2", [2.0])],
+                ("primary", "secondary"),
+            ),
+        ),
+        ("observe_layout_non_callable", _probe_non_callable_observer),
+        (
+            "resolve_unknown_slide_layout",
+            lambda: controller.resolve_slide_layout(
+                controller.create_presentation(), "unknown_layout"
+            ),
         ),
     )
-    for fn in probes:
-        with pytest.raises(ValueError):
-            fn()
-    with pytest.raises(ValueError), observe_layout(cast(Any, "not_callable")):
-        pass
-    with pytest.raises(ValueError):
-        controller.resolve_slide_layout(prs, "unknown_layout")
+    return [_raise_case(cid, ValueError, fn) for cid, fn in probes]
 
 
-def _assert_model_and_split_guards(rep_tid: str, spec: TemplateSpec) -> SlideDefinition:
+def _check_safetext_normalization() -> None:
     assert _OkPayload(title="  a\u2028b\u2029c\vd\fe\x85f\r\ng  ").title == "a b c d e f g"
     with pytest.raises(ValidationError):
         _OkPayload(title="\u2028 \u2029 \x85")
 
-    valid_slide = SlideDefinition.model_validate(
-        {"template_id": rep_tid, "payload": spec.sample_payload}
-    )
+
+def _check_valid_custom_specs(base_spec: Mapping[str, Any]) -> ContractCase:
+    def _check() -> None:
+        min_len_spec = TemplateSpec(
+            **{
+                **base_spec,
+                "payload_type": _MinLenSafePayload,
+                "sample_payload": {"title": "12345"},
+            }
+        )
+        assert min_len_spec.payload_type is _MinLenSafePayload
+        const_spec = TemplateSpec(
+            **{
+                **base_spec,
+                "payload_type": _ConstPayload,
+                "sample_payload": {"tag": "fixed"},
+                "supports_split": False,
+            }
+        )
+        assert const_spec.secondary_mode_label is None
+
+    return ("spec_valid_custom_min_len_and_literal", _check)
+
+
+def _spec_reject_case(
+    case_id: str, base_spec: Mapping[str, Any], overrides: Mapping[str, Any]
+) -> ContractCase:
+    return _raise_case(case_id, ValidationError, lambda: TemplateSpec(**{**base_spec, **overrides}))
+
+
+def _check_missing_template_id_isolation() -> None:
+    with pytest.raises(ValidationError) as exc_missing_tid:
+        SlideDefinition.model_validate({"payload": {"title": "only_payload"}})
+    assert all(err["type"] != "extra_forbidden" for err in exc_missing_tid.value.errors())
+
+
+def _slide_reject_case(case_id: str, slide_data: Mapping[str, Any]) -> ContractCase:
+    return _raise_case(case_id, ValidationError, lambda: SlideDefinition.model_validate(slide_data))
+
+
+def _frozen_immutability_case(spec: TemplateSpec) -> ContractCase:
+    def _check() -> None:
+        for target_map in (get_template_registry(), spec.sample_payload):
+            with pytest.raises(TypeError):
+                cast(Any, target_map)["__probe__"] = "x"
+
+    return ("frozen_registry_and_sample_immutability", _check)
+
+
+def _build_model_and_split_contract_cases(
+    spec: TemplateSpec, valid_slide: SlideDefinition
+) -> list[ContractCase]:
     base_spec: dict[str, Any] = {
         "payload_type": _OkPayload,
         "description": "Probe",
         "summary_ja": "検証用ダミーテンプレート仕様",
         "sample_payload": {"title": "OK"},
     }
-    min_len_spec = TemplateSpec(
-        **{
-            **base_spec,
-            "payload_type": _MinLenSafePayload,
-            "sample_payload": {"title": "12345"},
-        }
+    spec_reject_overrides: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("spec_reject_raw_str", {"payload_type": _RawStrPayload, "sample_payload": {"raw": "x"}}),
+        (
+            "spec_reject_raw_constrained_str",
+            {"payload_type": _RawConstrainedStrPayload, "sample_payload": {"raw": "x"}},
+        ),
+        (
+            "spec_reject_tight_max_safetext",
+            {"payload_type": _TightMaxSafePayload, "sample_payload": {"title": "x"}},
+        ),
+        (
+            "spec_reject_non_strict_nested_model",
+            {"payload_type": _NonStrictHolderPayload, "sample_payload": {"sub": {"x": "ok"}}},
+        ),
+        ("spec_reject_empty_base_payload", {"payload_type": BasePayload, "sample_payload": {}}),
+        ("spec_reject_identical_secondary_sample", {"secondary_sample_payload": {"title": "OK"}}),
+        (
+            "spec_reject_non_split_without_mode_label",
+            {"supports_split": False, "secondary_sample_payload": {"title": "Alt"}},
+        ),
+        ("spec_reject_english_only_summary_ja", {"summary_ja": "English Only"}),
+        ("spec_reject_valid_in_invalid_samples", {"invalid_sample_payloads": [{"title": "OK"}]}),
     )
-    assert min_len_spec.payload_type is _MinLenSafePayload
-    const_spec = TemplateSpec(
-        **{
-            **base_spec,
-            "payload_type": _ConstPayload,
-            "sample_payload": {"tag": "fixed"},
-            "supports_split": False,
-        }
-    )
-    assert const_spec.secondary_mode_label is None
-
-    for spec_kw in (
-        {"payload_type": _RawStrPayload, "sample_payload": {"raw": "x"}},
-        {"payload_type": _RawConstrainedStrPayload, "sample_payload": {"raw": "x"}},
-        {"payload_type": _TightMaxSafePayload, "sample_payload": {"title": "x"}},
-        {"payload_type": _NonStrictHolderPayload, "sample_payload": {"sub": {"x": "ok"}}},
-        {"payload_type": BasePayload, "sample_payload": {}},
-        {"secondary_sample_payload": {"title": "OK"}},
-        {"supports_split": False, "secondary_sample_payload": {"title": "Alt"}},
-        {"summary_ja": "English Only"},
-        {"invalid_sample_payloads": [{"title": "OK"}]},
-    ):
-        with pytest.raises(ValidationError):
-            TemplateSpec(**{**base_spec, **spec_kw})
-
-    with pytest.raises(ValidationError) as exc_missing_tid:
-        SlideDefinition.model_validate({"payload": {"title": "only_payload"}})
-    assert all(err["type"] != "extra_forbidden" for err in exc_missing_tid.value.errors())
-
-    with pytest.raises(ValidationError):
-        PresentationDeck(slides=[valid_slide] * (MAX_SLIDES_PER_DECK + 1))
-
     split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
     base_split = {
         "template_id": split_tids[0],
@@ -627,41 +723,38 @@ def _assert_model_and_split_guards(rep_tid: str, spec: TemplateSpec) -> SlideDef
         "right_template_id": split_tids[-1],
         "right_payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tids[-1]]),
     }
-    for bad_slide in (
-        {**base_split, "split_ratio": 0.5},
-        {"template_id": "UNKNOWN-99", "payload": {"title": "OK"}},
-        {k: v for k, v in base_split.items() if k != "right_payload"},
-        {k: v for k, v in base_split.items() if k != "right_template_id"},
-    ):
-        with pytest.raises(ValidationError):
-            SlideDefinition.model_validate(bad_slide)
-    for target_map in (get_template_registry(), spec.sample_payload):
-        with pytest.raises(TypeError):
-            cast(Any, target_map)["__probe__"] = "x"
-    return valid_slide
-
-
-def _assert_devtools_and_controller_guards(
-    rep_tid: str, spec: TemplateSpec, valid_slide: SlideDefinition
-) -> None:
-    with pytest.raises(RuntimeError):
-        devtools.run_template_reverse_calculation(
-            rep_tid,
-            spec,
-            False,
-            {rep_tid: lambda _s, _p, _b: None},
-            controller.create_presentation(),
-        )
-    bad_extras: tuple[dict[str, Any], ...] = (
-        {"unknown": 1},
-        {"quota": (True, False)},
-        {"quota": (4, 6)},
-        {"quota": (0, 0)},
-        {"ratio_quota": 1.5},
-        {"ratio_quota": True},
-        {"rule_group": "  "},
+    bad_slides: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("slide_reject_extra_split_ratio", {**base_split, "split_ratio": 0.5}),
+        (
+            "slide_reject_unknown_template_id",
+            {"template_id": "UNKNOWN-99", "payload": {"title": "OK"}},
+        ),
+        (
+            "slide_reject_missing_right_payload",
+            {k: v for k, v in base_split.items() if k != "right_payload"},
+        ),
+        (
+            "slide_reject_missing_right_template_id",
+            {k: v for k, v in base_split.items() if k != "right_template_id"},
+        ),
     )
-    for extra in bad_extras:
+    return [
+        ("safetext_line_break_normalization_and_whitespace_reject", _check_safetext_normalization),
+        _check_valid_custom_specs(base_spec),
+        *[_spec_reject_case(cid, base_spec, ov) for cid, ov in spec_reject_overrides],
+        ("slide_missing_template_id_error_isolation", _check_missing_template_id_isolation),
+        _raise_case(
+            "deck_exceed_max_slides",
+            ValidationError,
+            lambda: PresentationDeck(slides=[valid_slide] * (MAX_SLIDES_PER_DECK + 1)),
+        ),
+        *[_slide_reject_case(cid, data) for cid, data in bad_slides],
+        _frozen_immutability_case(spec),
+    ]
+
+
+def _bad_extra_case(case_id: str, extra: dict[str, Any]) -> ContractCase:
+    def _check() -> None:
         bad_cls = type(
             "_BadExtra",
             (BasePayload,),
@@ -670,22 +763,16 @@ def _assert_devtools_and_controller_guards(
         with pytest.raises(ValueError):
             devtools.extract_field_metadata(bad_cls)
 
-    for bad_md in ("no markers", devtools.CATALOG_START_MARKER):
-        with pytest.raises(ValueError):
-            devtools.sync_markdown_catalog(bad_md, TEMPLATE_REGISTRY)
+    return (case_id, _check)
 
-    tiny = Inches(0.1)
-    wide = Inches(5.0)
-    with pytest.raises(ValueError):
-        devtools.calculate_stack_limits(
-            BoundingBox(Length(0), Length(0), wide, tiny),
-            [ParagraphSpec("A", max_lines=2)],
-            rep_tid,
-            "single",
-            {},
-            {},
-        )
 
+def _bad_catalog_case(case_id: str, bad_md: str) -> ContractCase:
+    return _raise_case(
+        case_id, ValueError, lambda: devtools.sync_markdown_catalog(bad_md, TEMPLATE_REGISTRY)
+    )
+
+
+def _check_missing_render_callable() -> None:
     controller.build_dynamic_dispatch_table.cache_clear()
     probe_spec = TemplateSpec(
         payload_type=_OkPayload,
@@ -701,18 +788,104 @@ def _assert_devtools_and_controller_guards(
     finally:
         controller.build_dynamic_dispatch_table.cache_clear()
 
-    with pytest.raises(ValueError):
-        controller.generate_presentation(PresentationDeck.model_construct(slides=[]))
 
-    for inv_theme in ("../../../../etc/passwd", "/app/assets/x", "../blue", "a/b", "a\\b", ""):
+def _invalid_theme_case(case_id: str, inv_theme: str, valid_slide: SlideDefinition) -> ContractCase:
+    def _check() -> None:
         with pytest.raises(ValidationError):
             PresentationDeck.model_validate({"theme_name": inv_theme, "slides": [valid_slide]})
         bypassed = PresentationDeck.model_construct(theme_name=inv_theme, slides=[valid_slide])
         assert controller.generate_presentation(bypassed)[1]["master_loaded"] is False
 
-    with pytest.MonkeyPatch.context() as mp, pytest.raises(controller.MasterAssetError):
-        mp.setenv("SLIDE_ENGINE_ASSETS_DIR", "x" * 5000)
-        controller.generate_presentation(PresentationDeck(theme_name="any", slides=[valid_slide]))
+    return (case_id, _check)
+
+
+def _invalid_assets_env_case(valid_slide: SlideDefinition) -> ContractCase:
+    def _check() -> None:
+        with pytest.MonkeyPatch.context() as mp, pytest.raises(controller.MasterAssetError):
+            mp.setenv("SLIDE_ENGINE_ASSETS_DIR", "x" * 5000)
+            controller.generate_presentation(
+                PresentationDeck(theme_name="any", slides=[valid_slide])
+            )
+
+    return ("controller_invalid_assets_dir_env", _check)
+
+
+def _build_devtools_and_controller_contract_cases(
+    rep_tid: str, spec: TemplateSpec, valid_slide: SlideDefinition
+) -> list[ContractCase]:
+    bad_extras: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("devtools_extra_unknown_key", {"unknown": 1}),
+        ("devtools_extra_bool_quota", {"quota": (True, False)}),
+        ("devtools_extra_inverted_quota", {"quota": (4, 6)}),
+        ("devtools_extra_zero_quota", {"quota": (0, 0)}),
+        ("devtools_extra_ratio_above_one", {"ratio_quota": 1.5}),
+        ("devtools_extra_bool_ratio", {"ratio_quota": True}),
+        ("devtools_extra_blank_rule_group", {"rule_group": "  "}),
+    )
+    bad_catalogs: tuple[tuple[str, str], ...] = (
+        ("devtools_catalog_missing_markers", "no markers"),
+        ("devtools_catalog_unclosed_marker", devtools.CATALOG_START_MARKER),
+    )
+    bad_themes: tuple[tuple[str, str], ...] = (
+        ("theme_reject_parent_traversal", "../../../../etc/passwd"),
+        ("theme_reject_absolute_path", "/app/assets/x"),
+        ("theme_reject_relative_dotdot", "../blue"),
+        ("theme_reject_forward_slash", "a/b"),
+        ("theme_reject_backslash", "a\\b"),
+        ("theme_reject_empty_string", ""),
+    )
+    tiny = Inches(0.1)
+    wide = Inches(5.0)
+    return [
+        _raise_case(
+            "devtools_reject_uncaptured_field_marker",
+            RuntimeError,
+            lambda: devtools.run_template_reverse_calculation(
+                rep_tid,
+                spec,
+                False,
+                {rep_tid: lambda _s, _p, _b: None},
+                controller.create_presentation(),
+            ),
+        ),
+        *[_bad_extra_case(cid, extra) for cid, extra in bad_extras],
+        *[_bad_catalog_case(cid, md) for cid, md in bad_catalogs],
+        _raise_case(
+            "devtools_stack_height_overflow",
+            ValueError,
+            lambda: devtools.calculate_stack_limits(
+                BoundingBox(Length(0), Length(0), wide, tiny),
+                [ParagraphSpec("A", max_lines=2)],
+                rep_tid,
+                "single",
+                {},
+                {},
+            ),
+        ),
+        ("controller_reject_missing_render_callable", _check_missing_render_callable),
+        _raise_case(
+            "controller_reject_empty_deck",
+            ValueError,
+            lambda: controller.generate_presentation(PresentationDeck.model_construct(slides=[])),
+        ),
+        *[_invalid_theme_case(cid, theme, valid_slide) for cid, theme in bad_themes],
+        _invalid_assets_env_case(valid_slide),
+    ]
+
+
+def _build_foundation_contract_cases() -> tuple[ContractCase, ...]:
+    rep_tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
+    valid_slide = SlideDefinition.model_validate(
+        {"template_id": rep_tid, "payload": spec.sample_payload}
+    )
+    return (
+        *_build_core_base_contract_cases(),
+        *_build_model_and_split_contract_cases(spec, valid_slide),
+        *_build_devtools_and_controller_contract_cases(rep_tid, spec, valid_slide),
+    )
+
+
+_FOUNDATION_CONTRACT_CASES: Final[tuple[ContractCase, ...]] = _build_foundation_contract_cases()
 
 
 def _inject_bad_number(
@@ -797,12 +970,12 @@ def _assert_valid_master_and_layouts(deck: PresentationDeck, tmp_path: Path) -> 
 
 
 # ======================================================================
-# Essential System Invariant Test Suite (5 Universal Invariants)
+# Essential System Invariant & Contract Test Suite (6 Universal Domains)
 # ======================================================================
 
 
 class TestSlideEngineInvariants:
-    """Essential, universally quantified invariant test suite for Slide Engine."""
+    """Essential, universally quantified invariant and contract test suite for Slide Engine."""
 
     def test_architecture_dag_and_universal_purity(self) -> None:
         """Verify 4-layer DAG, disguise-syntax prohibition, zero CORE-XX leakage, and bijection."""
@@ -839,15 +1012,26 @@ class TestSlideEngineInvariants:
 
         _assert_test_suite_universal_purity(TESTS_DIR)
         _assert_no_disguise_syntax([*src_files, *sorted(TESTS_DIR.glob("*.py"))])
+        assert len({cid for cid, _ in _FOUNDATION_CONTRACT_CASES}) == len(
+            _FOUNDATION_CONTRACT_CASES
+        )
 
-    def test_plugin_dual_validation_invariants(self) -> None:
-        """Verify fail-fast contract guards, structural errors, and 1000-char passthrough."""
-        rep_tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
-        _assert_core_base_guards()
-        valid_slide = _assert_model_and_split_guards(rep_tid, spec)
-        _assert_devtools_and_controller_guards(rep_tid, spec, valid_slide)
-        for tid in sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key):
-            _assert_plugin_dual_validation(tid, TEMPLATE_REGISTRY[tid])
+    @pytest.mark.parametrize(
+        ("case_id", "check_fn"),
+        _FOUNDATION_CONTRACT_CASES,
+        ids=[cid for cid, _ in _FOUNDATION_CONTRACT_CASES],
+    )
+    def test_foundation_fail_fast_contracts(
+        self, case_id: str, check_fn: Callable[[], None]
+    ) -> None:
+        """Verify declarative fail-fast boundary contracts across core_base, models, devtools, and controller."""
+        assert case_id
+        check_fn()
+
+    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
+    def test_plugin_dual_validation_invariants(self, tid: str) -> None:
+        """Verify structural error rejection, 1000-char passthrough, and optional stripping per plugin."""
+        _assert_plugin_dual_validation(tid, TEMPLATE_REGISTRY[tid])
 
     @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_geometry_and_typography_invariants(self, tid: str) -> None:

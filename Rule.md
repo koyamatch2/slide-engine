@@ -107,8 +107,8 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
      `len(payload.rows) > 8` または `len(payload.headers) > 4`、あるいは左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）のいずれかに該当する場合は `SlideMaster.FONT_PT_TABLE_COMPACT`（`8.5pt`）、それ以外の標準時は `SlideMaster.FONT_PT_TABLE_CELL`（`9.5pt`）を適用する。
    - **【特例2：`CORE-60`（KPIサマリー）の数値フォント切替】**
      左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）の場合は `SlideMaster.FONT_PT_KPI_SPLIT`（`24.0pt`）、単体配置時は `SlideMaster.FONT_PT_KPI_VALUE`（`32.0pt`）を適用する。
-5. **❌ テストコードにおける独自組版オラクル・1対1単体テスト・式複写（トートロジー）の禁止:**
-   `tests/test_engine.py` において、物理オーバーフロー推論（旧 `_estimate_physical_text_lines` 等）、個別メソッドと1対1対応する単体テスト、フレームワーク（Pydantic等）自体の再テスト、およびプロダクションの計算式・マジックナンバーを複写した同語反復テストを実装してはならない。規約違反（不正なトークン・座標・`TemplateSpec`・`json_schema_extra`・未捕捉マーカー等）は本体側で即座に例外送出（Fail-Fast）させ、テストは「DAG・OCP境界」「Fail-Fastガードと二元バリデーション（構造エラー遮断と長文素通し）」「1 EMU 幾何封じ込め・非重複と1文字vs300文字フォント不変性」「逆算の単調性とゼロドリフト」「CLIストリーム分離と終了コード」の5大不変条件のみを検証せよ。
+5. **❌ テストコードにおける独自組版オラクル・実装追従の正常系単体テスト・式複写（トートロジー）・境界検証の隠蔽ループの禁止:**
+   `tests/test_engine.py` において、物理オーバーフロー推論（旧 `_estimate_physical_text_lines` 等）、本番計算式をなぞるだけの1対1正常系単体テスト、特定プラグイン固有の個別テスト、フレームワーク（Pydantic等）自体の再テスト、プロダクションの計算式・マジックナンバーを複写した同語反復テスト、および複数の独立した境界検証を匿名ラムダや直列ループで1つのテスト裏へ隠蔽して切り分け粒度を損なう実装を行ってはならない。規約違反（不正なトークン・座標・`TemplateSpec`・`json_schema_extra`・未捕捉マーカー等）は本体側で即座に例外送出（Fail-Fast）させ、テストは `@pytest.mark.parametrize` でケース粒度を分離した「① DAG・OCP境界」「② 基盤層 Fail-Fast 境界契約」「③ プラグイン二元バリデーション（構造エラー遮断と長文素通し）」「④ 1 EMU 幾何封じ込め・非重複と1文字vs300文字フォント不変性」「⑤ 逆算の単調性とゼロドリフト」「⑥ CLIストリーム分離と終了コード」の6大領域のみを検証せよ。
 
 ---
 
