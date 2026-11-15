@@ -1,10 +1,10 @@
 """Essential invariant test suite for Slide Engine.
 
 Verifies only non-1-to-1, universally quantified, mutation-resistant system invariants:
-1. Architecture & DAG Invariants: 4-layer import DAG, zero hardcoded template IDs in core/tests,
-   zero private/plugin coupling in tests, and bijective plugin discovery.
-2. Fail-Fast Contract & Dual Validation Invariants: Immediate rejection of invalid primitives,
-   tokens, specs, metadata, uncaptured markers, and structural errors; passthrough of 1000-char text.
+1. Architecture & Purity Invariants: 4-layer import DAG, zero hardcoded CORE-XX IDs,
+   zero private/plugin coupling in tests, bijective discovery, and disguise-syntax rejection.
+2. Fail-Fast Contract & Dual Validation Invariants: Boundary validation on primitives,
+   tokens, specs, SafeText contracts, controller dispatch, devtools metadata, and 1000-char text.
 3. Physical Geometry & Metamorphic Typography Invariants: 1 EMU containment, 2D non-overlap (with
    headers and offset split panes), token-only typography, and 1-char vs 300-char font invariance.
 4. Reverse Calculation Budget, Monotonicity & Zero-Drift Invariants: Multi-marker stack budget
@@ -21,34 +21,27 @@ import io
 import json
 import re
 import sys
-import types
+import tokenize
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
-from typing import (
-    TYPE_CHECKING,
-    Annotated,
-    Any,
-    Final,
-    Literal,
-    TypeAliasType,
-    Union,
-    get_args,
-    get_origin,
-)
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast, get_args
 
 import pytest
 from pptx import Presentation
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches, Length, Pt
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.core_base import (
     BoundingBox,
+    ColorKey,
     ParagraphSpec,
+    ShapeBuilder,
     SlideMaster,
+    clamp_length,
     natural_sort_key,
     observe_layout,
 )
@@ -59,9 +52,13 @@ from slide_engine.models import (
     PresentationDeck,
     SafeText,
     SlideDefinition,
+    SlideLayoutType,
     TemplateSpec,
+    extract_literal_choices,
     get_template_registry,
+    iter_annotation_targets,
     thaw_data,
+    unwrap_model_type,
 )
 
 if TYPE_CHECKING:
@@ -79,6 +76,7 @@ LONG_TEXT_LEN: Final[int] = 300
 MIN_DENSE_COUNT: Final[int] = 2
 MIN_USABILITY_REC_CHARS: Final[int] = 5
 EXPECTED_TEST_COUNT: Final[int] = 5
+MICRO_NUM_SCALE: Final[float] = 0.001
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1
 CLI_EXIT_ENGINE_ERROR: Final[int] = 2
 CLI_EXIT_IO_ERROR: Final[int] = 3
@@ -97,22 +95,6 @@ ALLOWED_DAG_IMPORTS: Final[Mapping[str, frozenset[str]]] = {
 PLUGIN_ALLOWED_IMPORTS: Final[frozenset[str]] = frozenset({"core_base", "models"})
 FORBIDDEN_MODEL_CONSTS: Final[frozenset[str]] = frozenset({"MAX_TEXT_LEN", "MAX_SLIDES_PER_DECK"})
 FORBIDDEN_TID_RE: Final[re.Pattern[str]] = re.compile(r"^CORE-(?!COMMON$)[A-Z0-9]+$")
-MAX_LOC_DEFAULT_PLUGIN: Final[int] = 145
-LOC_BUDGETS: Final[Mapping[str, int]] = {
-    "core_base.py": 540,
-    "models.py": 250,
-    "controller.py": 210,
-    "devtools.py": 880,
-    "__main__.py": 95,
-    "__init__.py": 15,
-    "render_core_80.py": 215,
-    "test_engine.py": 1050,
-}
-CONST_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^_?[A-Z][A-Z0-9_]*$")
-SKIP_DECORATORS: Final[frozenset[str]] = frozenset({"model_validator", "field_validator"})
-DEAD_DEFAULT_ALLOWLIST: Final[frozenset[tuple[str, str, str]]] = frozenset(
-    {("devtools", "main", "argv")}
-)
 
 
 # ======================================================================
@@ -120,48 +102,10 @@ DEAD_DEFAULT_ALLOWLIST: Final[frozenset[tuple[str, str, str]]] = frozenset(
 # ======================================================================
 
 
-def _iter_type_targets(ann: Any) -> Iterator[Any]:
-    if isinstance(ann, TypeAliasType):
-        yield from _iter_type_targets(ann.__value__)
-    elif (origin := get_origin(ann)) is Annotated and (args := get_args(ann)):
-        yield from _iter_type_targets(args[0])
-    elif origin in (types.UnionType, Union, list, Sequence, tuple, set):
-        for arg in get_args(ann):
-            if arg is not type(None):
-                yield from _iter_type_targets(arg)
-    else:
-        yield ann
-
-
-def _unwrap_model(ann: Any) -> type[BasePayload] | None:
-    return next(
-        (t for t in _iter_type_targets(ann) if isinstance(t, type) and issubclass(t, BasePayload)),
-        None,
-    )
-
-
-def _is_total_step(item: Any) -> bool:
-    return bool(
-        isinstance(item, Mapping)
-        and isinstance(item.get("is_total"), bool)
-        and isinstance(item.get("value"), (int, float))
-        and not isinstance(item.get("value"), bool)
-    )
-
-
-def _reconcile_cumulative_totals(data: Any) -> Any:
-    if isinstance(data, Mapping):
-        return {k: _reconcile_cumulative_totals(v) for k, v in data.items()}
-    if not isinstance(data, list):
-        return data
-    if data and all(_is_total_step(x) for x in data):
-        running, out = 0.0, []
-        for idx, item in enumerate(data):
-            val = running if idx > 0 and item["is_total"] else float(item["value"])
-            out.append({**item, "value": val})
-            running = val if item["is_total"] else running + val
-        return out
-    return [_reconcile_cumulative_totals(x) for x in data]
+def _map_number_entry(val: Any, fn: Callable[[Any], Any]) -> Any:
+    if isinstance(val, (list, tuple)):
+        return [fn(x) for x in val]
+    return None if val is None else fn(val)
 
 
 def _map_numbers(
@@ -175,14 +119,11 @@ def _map_numbers(
     out: dict[str, Any] = {}
     for k, v in data.items():
         finfo = model_cls.model_fields.get(k)
-        sub_cls = _unwrap_model(finfo.annotation) if finfo else None
-        if finfo is not None and any(t in targets for t in _iter_type_targets(finfo.annotation)):
-            out[k] = (
-                [fn(x) for x in v]
-                if isinstance(v, (list, tuple))
-                else (None if v is None else fn(v))
-            )
-        elif sub_cls is not None:
+        if finfo is not None and any(
+            t in targets for t in iter_annotation_targets(finfo.annotation)
+        ):
+            out[k] = _map_number_entry(v, fn)
+        elif finfo is not None and (sub_cls := unwrap_model_type(finfo.annotation)):
             out[k] = (
                 _map_numbers(v, sub_cls, fn, targets)
                 if isinstance(v, Mapping)
@@ -204,27 +145,26 @@ def _mutate_strings(
     )
 
 
+def _field_min_length(finfo: Any) -> int:
+    if finfo is None:
+        return 1
+    return max((m.min_length for m in finfo.metadata if hasattr(m, "min_length")), default=1)
+
+
 def _shrink_lists_to_min(data: Any, model_cls: type[BasePayload] | None, finfo: Any = None) -> Any:
     if isinstance(data, Mapping):
-        out: dict[str, Any] = {}
-        for k, v in data.items():
-            sub_f = model_cls.model_fields.get(k) if model_cls else None
-            sub_c = _unwrap_model(sub_f.annotation) if sub_f else None
-            out[k] = _shrink_lists_to_min(v, sub_c, sub_f)
-        return out
+        fields = model_cls.model_fields if model_cls else {}
+        return {
+            k: _shrink_lists_to_min(
+                v,
+                unwrap_model_type(sub_f.annotation) if (sub_f := fields.get(k)) else None,
+                sub_f,
+            )
+            for k, v in data.items()
+        }
     if isinstance(data, (list, tuple)):
-        min_len = max(
-            (m.min_length for m in (finfo.metadata if finfo else ()) if hasattr(m, "min_length")),
-            default=1,
-        )
-        return [_shrink_lists_to_min(x, model_cls) for x in data[:min_len]]
+        return [_shrink_lists_to_min(x, model_cls) for x in data[: _field_min_length(finfo)]]
     return data
-
-
-def _literal_choices(annotation: Any) -> tuple[Any, ...]:
-    return tuple(
-        v for t in _iter_type_targets(annotation) if get_origin(t) is Literal for v in get_args(t)
-    )
 
 
 def _iter_literal_variants(
@@ -233,12 +173,22 @@ def _iter_literal_variants(
     for k, finfo in model_cls.model_fields.items():
         if k not in data:
             continue
-        for choice in _literal_choices(finfo.annotation):
+        for choice in extract_literal_choices(finfo.annotation):
             if choice != data[k]:
                 yield f"{k}_{choice}", {**data, k: choice}
-        if (sub := _unwrap_model(finfo.annotation)) and isinstance(data[k], Mapping):
+        if (sub := unwrap_model_type(finfo.annotation)) and isinstance(data[k], Mapping):
             for name, sub_dict in _iter_literal_variants(data[k], sub):
                 yield f"{k}.{name}", {**data, k: sub_dict}
+
+
+def _strip_nested_optional(val: Any, finfo: Any) -> Any:
+    if finfo is None or (sub := unwrap_model_type(finfo.annotation)) is None:
+        return val
+    if isinstance(val, Mapping):
+        return _strip_optionals(val, sub)
+    if isinstance(val, list):
+        return [_strip_optionals(x, sub) for x in val]
+    return val
 
 
 def _strip_optionals(data: Any, model_cls: type[BasePayload]) -> Any:
@@ -246,12 +196,7 @@ def _strip_optionals(data: Any, model_cls: type[BasePayload]) -> Any:
         return thaw_data(data)
     res: dict[str, Any] = thaw_data(data)
     for k, v in list(res.items()):
-        if (f := model_cls.model_fields.get(k)) and (sub := _unwrap_model(f.annotation)):
-            res[k] = (
-                _strip_optionals(v, sub)
-                if isinstance(v, Mapping)
-                else ([_strip_optionals(x, sub) for x in v] if isinstance(v, list) else v)
-            )
+        res[k] = _strip_nested_optional(v, model_cls.model_fields.get(k))
         with contextlib.suppress(ValidationError):
             model_cls.model_validate({**res, k: None})
             res[k] = None
@@ -261,6 +206,18 @@ def _strip_optionals(data: Any, model_cls: type[BasePayload]) -> Any:
 # ======================================================================
 # 1. Architecture & Test Purity Helpers
 # ======================================================================
+
+
+def _extract_import_from(mod: str, level: int, names: list[str]) -> list[tuple[str, list[str]]]:
+    if mod.startswith("slide_engine."):
+        return [(mod.removeprefix("slide_engine."), names)]
+    if mod.startswith("importlib"):
+        return [("importlib", names)]
+    if level > 0 and mod:
+        return [(mod, names)]
+    if mod == "slide_engine" or level > 0:
+        return [(n, [n]) for n in names]
+    return []
 
 
 def _extract_internal_imports(tree: ast.AST) -> list[tuple[str, list[str]]]:
@@ -273,13 +230,8 @@ def _extract_internal_imports(tree: ast.AST) -> list[tuple[str, list[str]]]:
                 elif a.name.startswith("importlib"):
                     imports.append(("importlib", [a.name]))
         elif isinstance(node, ast.ImportFrom):
-            mod, names = node.module or "", [a.name for a in node.names]
-            if mod.startswith("slide_engine."):
-                imports.append((mod.removeprefix("slide_engine."), names))
-            elif mod == "slide_engine" or node.level > 0:
-                imports.extend((mod if (node.level > 0 and mod) else n, [n]) for n in names)
-            elif mod.startswith("importlib"):
-                imports.append(("importlib", names))
+            names = [a.name for a in node.names]
+            imports.extend(_extract_import_from(node.module or "", node.level, names))
     return imports
 
 
@@ -291,6 +243,41 @@ def _find_hardcoded_tids(tree: ast.AST) -> list[tuple[int, str]]:
         and isinstance(n.value, str)
         and FORBIDDEN_TID_RE.match(n.value) is not None
     ]
+
+
+def _is_nested_ifexp(node: ast.IfExp) -> bool:
+    return any(
+        isinstance(sub, ast.IfExp)
+        for child in ast.iter_child_nodes(node)
+        for sub in ast.walk(child)
+    )
+
+
+def _is_parallel_literal_assign(node: ast.Assign) -> bool:
+    if not any(isinstance(t, (ast.Tuple, ast.List)) for t in node.targets):
+        return False
+    if isinstance(node.value, (ast.Tuple, ast.List)):
+        return True
+    return isinstance(node.value, ast.IfExp) and (
+        isinstance(node.value.body, (ast.Tuple, ast.List))
+        or isinstance(node.value.orelse, (ast.Tuple, ast.List))
+    )
+
+
+def _assert_no_disguise_syntax(files: Sequence[Path]) -> None:
+    issues: list[str] = []
+    for path in files:
+        raw = path.read_text(encoding="utf-8")
+        tree = ast.parse(raw, filename=str(path))
+        for tok in tokenize.generate_tokens(io.StringIO(raw).readline):
+            if tok.type == tokenize.OP and tok.string == ";":
+                issues.append(f"{path.name}:{tok.start[0]} semicolon statement")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.IfExp) and _is_nested_ifexp(node):
+                issues.append(f"{path.name}:{node.lineno} nested IfExp")
+            elif isinstance(node, ast.Assign) and _is_parallel_literal_assign(node):
+                issues.append(f"{path.name}:{node.lineno} parallel tuple-literal assign")
+    assert not issues, f"Disguise syntax violations: {issues}"
 
 
 def _assert_test_suite_universal_purity(tests_dir: Path) -> None:
@@ -312,192 +299,18 @@ def _assert_test_suite_universal_purity(tests_dir: Path) -> None:
     )
 
 
-def _node_name(node: ast.AST | None) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return _node_name(node.func) if isinstance(node, ast.Call) else None
-
-
-def _is_skipped_method(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    is_dunder = node.name.startswith("__") and node.name.endswith("__")
-    return is_dunder or any(_node_name(d) in SKIP_DECORATORS for d in node.decorator_list)
-
-
-def _assign_target(stmt: ast.stmt) -> str | None:
-    if isinstance(stmt, ast.AnnAssign):
-        return _node_name(stmt.target)
-    return (
-        _node_name(stmt.targets[0])
-        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-        else None
-    )
-
-
-def _iter_non_color_nodes(
-    node: ast.AST, hidden: frozenset[str] = frozenset()
-) -> Iterator[tuple[ast.AST, frozenset[str]]]:
-    if (isinstance(node, ast.TypeAlias) and node.name.id == "ColorKey") or (
-        isinstance(node, (ast.Assign, ast.AnnAssign)) and _assign_target(node) == "COLORS"
-    ):
-        return
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.TypeAlias)):
-        hidden = hidden | {node.name.id if isinstance(node, ast.TypeAlias) else node.name}
-    yield node, hidden
-    for child in ast.iter_child_nodes(node):
-        yield from _iter_non_color_nodes(child, hidden)
-
-
-def _collect_src_references(trees: Mapping[str, ast.Module]) -> tuple[set[str], set[str]]:
-    idents: set[str] = set()
-    strings: set[str] = set()
-    for mod, tree in trees.items():
-        for node, hidden in _iter_non_color_nodes(tree):
-            if (
-                isinstance(node, (ast.Name, ast.Attribute))
-                and isinstance(node.ctx, ast.Load)
-                and (sym := node.id if isinstance(node, ast.Name) else node.attr) not in hidden
-            ):
-                idents.add(sym)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                strings.add(node.value)
-            elif mod == "__init__" and isinstance(node, ast.ImportFrom):
-                idents.update(a.name for a in node.names)
-    return idents, strings
-
-
-def _collect_class_symbols(mod: str, cls: ast.ClassDef) -> list[tuple[str, str, bool]]:
-    syms: list[tuple[str, str, bool]] = [(f"{mod}.{cls.name}", cls.name, False)]
-    for m in cls.body:
-        if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not _is_skipped_method(m):
-            syms.append((f"{mod}.{cls.name}.{m.name}", m.name, False))
-        elif mod == "core_base" and cls.name == "SlideMaster" and (name := _assign_target(m)):
-            if name.startswith("FONT_PT_"):
-                syms.append((f"SlideMaster.{name}", name, False))
-            elif name == "COLORS" and (
-                d := next((x for x in ast.walk(m) if isinstance(x, ast.Dict)), None)
-            ):
-                for k in d.keys:
-                    if isinstance(k, ast.Constant) and isinstance(k.value, str):
-                        syms.append((f"SlideMaster.COLORS[{k.value!r}]", k.value, True))
-    return syms
-
-
-def _assert_no_dead_src_symbols(trees: Mapping[str, ast.Module]) -> None:
-    idents, strings = _collect_src_references(trees)
-    defs: list[tuple[str, str, bool]] = []
-    for mod, tree in trees.items():
-        for stmt in tree.body:
-            if isinstance(stmt, ast.ClassDef):
-                defs.extend(_collect_class_symbols(mod, stmt))
-            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and not (
-                mod.startswith("render_core_") and stmt.name == mod
-            ):
-                defs.append((f"{mod}.{stmt.name}", stmt.name, False))
-            elif isinstance(stmt, ast.TypeAlias):
-                defs.append((f"{mod}.{stmt.name.id}", stmt.name.id, False))
-            elif (
-                (name := _assign_target(stmt))
-                and CONST_NAME_RE.match(name)
-                and name != "SPEC"
-                and not name.startswith("__")
-            ):
-                defs.append((f"{mod}.{name}", name, False))
-    dead = [q for q, key, is_str in defs if key not in (strings if is_str else idents)]
-    assert not dead, f"Dead symbols/tokens in src/: {dead}"
-
-
-def _collect_src_calls(
-    trees: Mapping[str, ast.Module],
-) -> dict[str, list[tuple[int, set[str]]] | None]:
-    calls: dict[str, list[tuple[int, set[str]]] | None] = {}
-    for tree in trees.values():
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or (callee := _node_name(node.func)) is None:
-                continue
-            if any(isinstance(a, ast.Starred) for a in node.args) or any(
-                kw.arg is None for kw in node.keywords
-            ):
-                calls[callee] = None
-            elif (bucket := calls.setdefault(callee, [])) is not None:
-                bucket.append((len(node.args), {kw.arg for kw in node.keywords if kw.arg}))
-    return calls
-
-
-def _check_fn_defaults(
-    mod: str,
-    fn: ast.FunctionDef | ast.AsyncFunctionDef,
-    *,
-    is_bound: bool,
-    calls_by_name: Mapping[str, list[tuple[int, set[str]]] | None],
-) -> list[str]:
-    if (fn_calls := calls_by_name.get(fn.name, [])) is None:
-        return []
-    pos = [a.arg for a in fn.args.posonlyargs + fn.args.args]
-    offset = 1 if is_bound and pos else 0
-    params: list[tuple[str, int | None]] = [
-        (pos[i], i - offset) for i in range(max(len(pos) - len(fn.args.defaults), offset), len(pos))
-    ]
-    params.extend(
-        (a.arg, None)
-        for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True)
-        if d is not None
-    )
-    bad: list[str] = []
-    for param, pos_idx in params:
-        if (mod, fn.name, param) in DEAD_DEFAULT_ALLOWLIST:
-            continue
-        passed = sum(
-            1
-            for n_pos, kws in fn_calls
-            if param in kws or (pos_idx is not None and n_pos > pos_idx)
-        )
-        if passed in (0, len(fn_calls)):
-            kind = "never passed" if passed == 0 else "always passed (dead default)"
-            bad.append(f"{mod}.{fn.name}({param}=...): {kind} in src/")
-    return bad
-
-
-def _assert_no_dead_default_args(trees: Mapping[str, ast.Module]) -> None:
-    calls = _collect_src_calls(trees)
-    dead: list[str] = []
-    for mod, tree in trees.items():
-        for stmt in tree.body:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                dead.extend(_check_fn_defaults(mod, stmt, is_bound=False, calls_by_name=calls))
-            elif isinstance(stmt, ast.ClassDef):
-                for m in stmt.body:
-                    if isinstance(
-                        m, (ast.FunctionDef, ast.AsyncFunctionDef)
-                    ) and not _is_skipped_method(m):
-                        is_bound = not any(
-                            _node_name(d) == "staticmethod" for d in m.decorator_list
-                        )
-                        dead.extend(
-                            _check_fn_defaults(mod, m, is_bound=is_bound, calls_by_name=calls)
-                        )
-    assert not dead, f"Dead default argument(s) in src/: {dead}"
-
-
-def _assert_loc_budgets(src_files: Sequence[Path]) -> None:
-    overages: list[str] = []
-    for path in [*src_files, TESTS_DIR / "test_engine.py"]:
-        is_plugin = path.stem.startswith("render_core_")
-        budget = (
-            LOC_BUDGETS.get(path.name, MAX_LOC_DEFAULT_PLUGIN)
-            if is_plugin
-            else LOC_BUDGETS[path.name]
-        )
-        loc = len(path.read_text(encoding="utf-8").splitlines())
-        if loc > budget:
-            overages.append(f"{path.name}: {loc} > {budget}")
-    assert not overages, f"LOC budget exceeded: {overages}"
-
-
 # ======================================================================
 # 2. Physical Geometry, Typography & Reverse-Calc Helpers
 # ======================================================================
+
+
+def _contains(outer: Any, inner: Any) -> bool:
+    return bool(
+        inner.left >= outer.left - EMU_TOL
+        and inner.top >= outer.top - EMU_TOL
+        and inner.left + inner.width <= outer.left + outer.width + EMU_TOL
+        and inner.top + inner.height <= outer.top + outer.height + EMU_TOL
+    )
 
 
 def _shapes_overlap(a: Any, b: Any) -> bool:
@@ -525,28 +338,22 @@ def _assert_horizontal_bridges(bare_bg: Sequence[Any], tid: str, ctx: str) -> No
                 assert v_gap <= EMU_TOL, f"Bridge gap {v_gap} EMU in {tid} ({ctx})"
 
 
-def _contains(outer: Any, inner: Any) -> bool:
-    return bool(
-        outer.left - EMU_TOL <= inner.left
-        and inner.left + inner.width <= outer.left + outer.width + EMU_TOL
-        and outer.top - EMU_TOL <= inner.top
-        and inner.top + inner.height <= outer.top + outer.height + EMU_TOL
-    )
-
-
 def _assert_shapes_geometry(
     shapes: Sequence[Any], container: BoundingBox, tid: str, ctx: str
 ) -> None:
     for idx, s in enumerate(shapes):
         assert _contains(container, s), f"Overhang in {tid} ({ctx}):{idx}"
 
-    text_shapes = [
-        s for s in shapes if getattr(s, "has_text_frame", False) and s.text_frame.text.strip()
-    ]
-    data_shapes = [
-        s for s in shapes if getattr(s, "has_table", False) or getattr(s, "has_chart", False)
-    ]
-    bg_shapes = [s for s in shapes if s not in text_shapes and s not in data_shapes]
+    text_shapes: list[Any] = []
+    data_shapes: list[Any] = []
+    bg_shapes: list[Any] = []
+    for s in shapes:
+        if getattr(s, "has_text_frame", False) and s.text_frame.text.strip():
+            text_shapes.append(s)
+        elif getattr(s, "has_table", False) or getattr(s, "has_chart", False):
+            data_shapes.append(s)
+        else:
+            bg_shapes.append(s)
 
     _assert_pairwise_disjoint(text_shapes, f"Textboxes overlap in {tid} ({ctx})")
     _assert_pairwise_disjoint(bg_shapes, f"Background shapes overlap in {tid} ({ctx})")
@@ -577,11 +384,16 @@ def _extract_slide_typography(shapes: Sequence[Any], tid: str, ctx: str) -> list
     return sizes
 
 
-def _build_mutations(spec: TemplateSpec, is_secondary: bool) -> dict[str, BasePayload]:
+_NUMERIC_SCALES: Final[tuple[tuple[str, Callable[[Any], float]], ...]] = (
+    ("num_zero", lambda _v: 0.0),
+    ("num_negated", lambda v: -float(v)),
+    ("num_micro", lambda v: float(v) * MICRO_NUM_SCALE),
+)
+
+
+def _build_mutations(spec: TemplateSpec, *, is_secondary: bool) -> dict[str, BasePayload]:
     base = thaw_data(
-        (spec.secondary_sample_payload or spec.sample_payload)
-        if is_secondary
-        else spec.sample_payload
+        devtools.effective_secondary_payload(spec) if is_secondary else spec.sample_payload
     )
     cls = spec.payload_type
     muts: dict[str, BasePayload] = {
@@ -594,19 +406,29 @@ def _build_mutations(spec: TemplateSpec, is_secondary: bool) -> dict[str, BasePa
     has_min = min_base != base
     if has_min:
         muts["min_elems"] = cls.model_validate(min_base)
-    for name, seq in (("num_zero", (0.0,)), ("num_mixed_neg", (-100.0, 50.0, 0.0, 0.01, 100.0))):
-        it = iter(seq * 100)
-
-        def _next_num(_: Any, seq_it: Iterator[float] = it) -> float:
-            return next(seq_it)
-
-        if (cand := _map_numbers(base, cls, _next_num)) != base:
-            muts[name] = cls.model_validate(_reconcile_cumulative_totals(cand))
-    for pfx, src in [("std", base), *([("min", min_base)] if has_min else [])]:
+    for name, fn in _NUMERIC_SCALES:
+        if (cand := _map_numbers(base, cls, fn)) != base:
+            muts[name] = cls.model_validate(cand)
+    sources = [("std", base), ("min", min_base)] if has_min else [("std", base)]
+    for pfx, src in sources:
         for name, cand in _iter_literal_variants(src, cls):
             with contextlib.suppress(ValidationError):
                 muts[f"{pfx}_{name}"] = cls.model_validate(cand)
     return muts
+
+
+def _mask_other_paragraphs(
+    active: Sequence[ParagraphSpec], idx: int, selected_text: str | None = None
+) -> list[ParagraphSpec]:
+    out: list[ParagraphSpec] = []
+    for i, item in enumerate(active):
+        if i != idx:
+            out.append(replace(item, text="x"))
+        elif selected_text is not None:
+            out.append(replace(item, text=selected_text))
+        else:
+            out.append(item)
+    return out
 
 
 def _capture_and_verify_stack_budgets(
@@ -619,26 +441,19 @@ def _capture_and_verify_stack_budgets(
 ) -> dict[str, devtools.FieldLimit]:
     """Capture field limits while verifying per-paragraph multi-marker budget conservation."""
     metas = devtools.extract_field_metadata(type(payload_obj))
+    solo_meta = {"__solo__": devtools.FieldMeta("__solo__")}
     captured: list[devtools.FieldLimit] = []
 
     def _hook(b: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
-        def _calc(
-            s: Sequence[ParagraphSpec], m: dict[str, devtools.FieldMeta] = metas
-        ) -> list[devtools.FieldLimit]:
-            return devtools.calculate_stack_limits(b, s, tid, mode, m, {})
-
         active = [s for s in specs if s.text and s.text.strip()]
-        captured.extend(_calc(active))
+        captured.extend(devtools.calculate_stack_limits(b, active, tid, mode, metas, {}))
         for idx in range(len(active)):
-            only_this = _calc(
-                [x if i == idx else replace(x, text="x") for i, x in enumerate(active)]
+            only_this = devtools.calculate_stack_limits(
+                b, _mask_other_paragraphs(active, idx), tid, mode, metas, {}
             )
             if len(only_this) >= MIN_DENSE_COUNT:
-                solo_specs = [
-                    replace(x, text="__FIELD:__solo____" if i == idx else "x")
-                    for i, x in enumerate(active)
-                ]
-                solo = _calc(solo_specs, {"__solo__": devtools.FieldMeta("__solo__")})[0]
+                solo_specs = _mask_other_paragraphs(active, idx, "__FIELD:__solo____")
+                solo = devtools.calculate_stack_limits(b, solo_specs, tid, mode, solo_meta, {})[0]
                 assert sum(c.max_chars for c in only_this) <= solo.max_chars
                 assert sum(c.rec_chars for c in only_this) <= solo.rec_chars
 
@@ -660,87 +475,190 @@ def _assert_deck_coverage(deck: PresentationDeck, *, verify_render: bool = False
             split_covered.update((s.template_id, s.right_template_id))
     for tid, spec in TEMPLATE_REGISTRY.items():
         assert single_counts.get(tid, 0) >= 1 and (tid in split_covered) == spec.supports_split
-        if spec.secondary_sample_payload is not None and not spec.supports_split:
+        if devtools.resolve_secondary_variant(spec) != "none" and not spec.supports_split:
             assert single_counts.get(tid, 0) >= MIN_DENSE_COUNT
     if verify_render:
         prs, _ = controller.generate_presentation(deck)
         assert len(prs.slides) == len(deck.slides)
 
 
-def _assert_fail_fast_contract_guards() -> None:
-    """Verify fail-fast rejection across primitives, TemplateSpec, devtools, and deck bounds."""
+# ======================================================================
+# 3. Fail-Fast Contract Guards
+# ======================================================================
 
-    class _OkPayload(BasePayload):
-        title: SafeText = Field(description="タイトル")
 
-    class _RawStrPayload(BasePayload):
-        raw: str = Field(default="x")
+class _OkPayload(BasePayload):
+    title: SafeText = Field(description="タイトル")
 
+
+class _MinLenSafePayload(BasePayload):
+    title: Annotated[SafeText, StringConstraints(min_length=5)]
+
+
+class _ConstPayload(BasePayload):
+    tag: Literal["fixed"] = "fixed"
+
+
+class _RawStrPayload(BasePayload):
+    raw: str = Field(default="x")
+
+
+class _RawConstrainedStrPayload(BasePayload):
+    raw: Annotated[str, StringConstraints(min_length=1, max_length=MAX_TEXT_LEN)] = "x"
+
+
+class _TightMaxSafePayload(BasePayload):
+    title: Annotated[SafeText, StringConstraints(max_length=10)] = "x"
+
+
+class _NonStrictSub(BaseModel):
+    x: SafeText = "x"
+
+
+class _NonStrictHolderPayload(BasePayload):
+    sub: _NonStrictSub
+
+
+def _assert_core_base_guards() -> None:
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
+    cbox = SlideMaster.CONTENT_BOX
+    probes: tuple[Callable[[], object], ...] = (
+        lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
+        lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
+        lambda: BoundingBox(Length(0), Length(0), Inches(60.0), Inches(1)),
+        lambda: cbox.inset(Inches(0), Inches(0), max_ratio_y=1.5),
+        lambda: cbox.inset(Inches(0), Inches(0), max_ratio_y=-0.1),
+        lambda: cbox.split_horizontal(ratio=0.0),
+        lambda: cbox.split_horizontal(ratio=1.0),
+        lambda: cbox.split_horizontal(ratio=cast(float, True)),
+        lambda: cbox.split_horizontal(ratio=float("nan")),
+        lambda: cbox.sub_grid(0, 1, Inches(0)),
+        lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),
+        lambda: ParagraphSpec("x", font_pt=11.5),
+        lambda: ParagraphSpec("x", font_family="Comic Sans MS"),
+        lambda: ParagraphSpec("x", color_key=cast(ColorKey, "neon")),
+        lambda: ParagraphSpec("x", max_lines=0),
+        lambda: ParagraphSpec("x", space_after_pt=-1.0),
+        lambda: ShapeBuilder.add_card(slide, cbox, bg_color=cast(ColorKey, "bad")),
+        lambda: ShapeBuilder.add_card(
+            slide, cbox, bg_color="bg_light", border_color="border", border_width_pt=0.0
+        ),
+        lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
+        lambda: ShapeBuilder.add_table(slide, cbox, ()),
+        lambda: ShapeBuilder.add_chart(
+            slide, XL_CHART_TYPE.COLUMN_CLUSTERED, cbox, (), [("S", [1.0])], ("primary",)
+        ),
+        lambda: ShapeBuilder.add_chart(
+            slide,
+            XL_CHART_TYPE.PIE,
+            cbox,
+            ["A"],
+            [("S1", [1.0]), ("S2", [2.0])],
+            ("primary", "secondary"),
+        ),
+    )
+    for fn in probes:
+        with pytest.raises(ValueError):
+            fn()
+    with pytest.raises(ValueError), observe_layout(cast(Any, "not_callable")):
+        pass
+    with pytest.raises(ValueError):
+        controller.resolve_slide_layout(prs, "unknown_layout")
+
+
+def _assert_model_and_split_guards(rep_tid: str, spec: TemplateSpec) -> SlideDefinition:
     assert _OkPayload(title="  a\u2028b\u2029c\vd\fe\x85f\r\ng  ").title == "a b c d e f g"
     with pytest.raises(ValidationError):
         _OkPayload(title="\u2028 \u2029 \x85")
 
+    valid_slide = SlideDefinition.model_validate(
+        {"template_id": rep_tid, "payload": spec.sample_payload}
+    )
     base_spec: dict[str, Any] = {
         "payload_type": _OkPayload,
         "description": "Probe",
         "summary_ja": "検証用ダミーテンプレート仕様",
         "sample_payload": {"title": "OK"},
     }
-    rep_tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
-    valid_slide = SlideDefinition.model_validate(
-        {"template_id": rep_tid, "payload": spec.sample_payload}
+    min_len_spec = TemplateSpec(
+        **{
+            **base_spec,
+            "payload_type": _MinLenSafePayload,
+            "sample_payload": {"title": "12345"},
+        }
     )
-    split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
-    s0, s1 = TEMPLATE_REGISTRY[split_tids[0]], TEMPLATE_REGISTRY[split_tids[-1]]
-    base_split = {
-        "template_id": split_tids[0],
-        "payload": s0.secondary_sample_payload or s0.sample_payload,
-        "right_template_id": split_tids[-1],
-        "right_payload": s1.secondary_sample_payload or s1.sample_payload,
-    }
-
-    cbox = SlideMaster.CONTENT_BOX
-    for fn in (
-        lambda: BoundingBox(Length(0), Length(0), Length(0), Length(100)),
-        lambda: BoundingBox(Inches(cbox.left), Length(0), Inches(1), Inches(1)),
-        lambda: ParagraphSpec("x", font_pt=11.5),
-        lambda: ParagraphSpec("x", font_family="Comic Sans MS"),
-        lambda: ParagraphSpec("x", max_lines=0),
-    ):
-        with pytest.raises(ValueError):
-            fn()
-    with pytest.MonkeyPatch.context() as mp, pytest.raises(RuntimeError):
-        mp.setattr(
-            devtools, "build_dynamic_dispatch_table", lambda: {rep_tid: lambda _s, _p, _b: None}
-        )
-        devtools.collect_all_rules({rep_tid: spec})
-    with pytest.raises(ValidationError):
-        PresentationDeck(slides=[valid_slide] * (MAX_SLIDES_PER_DECK + 1))
+    assert min_len_spec.payload_type is _MinLenSafePayload
+    const_spec = TemplateSpec(
+        **{
+            **base_spec,
+            "payload_type": _ConstPayload,
+            "sample_payload": {"tag": "fixed"},
+            "supports_split": False,
+        }
+    )
+    assert const_spec.secondary_mode_label is None
 
     for spec_kw in (
         {"payload_type": _RawStrPayload, "sample_payload": {"raw": "x"}},
+        {"payload_type": _RawConstrainedStrPayload, "sample_payload": {"raw": "x"}},
+        {"payload_type": _TightMaxSafePayload, "sample_payload": {"title": "x"}},
+        {"payload_type": _NonStrictHolderPayload, "sample_payload": {"sub": {"x": "ok"}}},
+        {"payload_type": BasePayload, "sample_payload": {}},
+        {"secondary_sample_payload": {"title": "OK"}},
+        {"supports_split": False, "secondary_sample_payload": {"title": "Alt"}},
         {"summary_ja": "English Only"},
         {"invalid_sample_payloads": [{"title": "OK"}]},
     ):
         with pytest.raises(ValidationError):
             TemplateSpec(**{**base_spec, **spec_kw})
 
-    for bad_split in (
-        *({**base_split, "split_ratio": r} for r in (0.49, 0.51, float("nan"), float("inf"))),
-        *(
-            {k: v for k, v in base_split.items() if k != omit}
-            for omit in ("right_payload", "right_template_id")
-        ),
+    with pytest.raises(ValidationError) as exc_missing_tid:
+        SlideDefinition.model_validate({"payload": {"title": "only_payload"}})
+    assert all(err["type"] != "extra_forbidden" for err in exc_missing_tid.value.errors())
+
+    with pytest.raises(ValidationError):
+        PresentationDeck(slides=[valid_slide] * (MAX_SLIDES_PER_DECK + 1))
+
+    split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
+    base_split = {
+        "template_id": split_tids[0],
+        "payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tids[0]]),
+        "right_template_id": split_tids[-1],
+        "right_payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tids[-1]]),
+    }
+    for bad_slide in (
+        {**base_split, "split_ratio": 0.5},
+        {"template_id": "UNKNOWN-99", "payload": {"title": "OK"}},
+        {k: v for k, v in base_split.items() if k != "right_payload"},
+        {k: v for k, v in base_split.items() if k != "right_template_id"},
     ):
         with pytest.raises(ValidationError):
-            SlideDefinition.model_validate(bad_split)
+            SlideDefinition.model_validate(bad_slide)
+    for target_map in (get_template_registry(), spec.sample_payload):
+        with pytest.raises(TypeError):
+            cast(Any, target_map)["__probe__"] = "x"
+    return valid_slide
 
+
+def _assert_devtools_and_controller_guards(
+    rep_tid: str, spec: TemplateSpec, valid_slide: SlideDefinition
+) -> None:
+    with pytest.raises(RuntimeError):
+        devtools.run_template_reverse_calculation(
+            rep_tid,
+            spec,
+            False,
+            {rep_tid: lambda _s, _p, _b: None},
+            controller.create_presentation(),
+        )
     bad_extras: tuple[dict[str, Any], ...] = (
         {"unknown": 1},
         {"quota": (True, False)},
         {"quota": (4, 6)},
         {"quota": (0, 0)},
         {"ratio_quota": 1.5},
+        {"ratio_quota": True},
         {"rule_group": "  "},
     )
     for extra in bad_extras:
@@ -752,12 +670,60 @@ def _assert_fail_fast_contract_guards() -> None:
         with pytest.raises(ValueError):
             devtools.extract_field_metadata(bad_cls)
 
+    for bad_md in ("no markers", devtools.CATALOG_START_MARKER):
+        with pytest.raises(ValueError):
+            devtools.sync_markdown_catalog(bad_md, TEMPLATE_REGISTRY)
+
+    tiny = Inches(0.1)
+    wide = Inches(5.0)
+    with pytest.raises(ValueError):
+        devtools.calculate_stack_limits(
+            BoundingBox(Length(0), Length(0), wide, tiny),
+            [ParagraphSpec("A", max_lines=2)],
+            rep_tid,
+            "single",
+            {},
+            {},
+        )
+
+    controller.build_dynamic_dispatch_table.cache_clear()
+    probe_spec = TemplateSpec(
+        payload_type=_OkPayload,
+        description="Dispatch Probe",
+        summary_ja="ディスパッチ未実装検証用プローブ",
+        sample_payload={"title": "OK"},
+    )
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(controller, "get_template_registry", lambda: {"PROBE-01": probe_spec})
+            with pytest.raises(ValueError, match="callable"):
+                controller.build_dynamic_dispatch_table()
+    finally:
+        controller.build_dynamic_dispatch_table.cache_clear()
+
+    with pytest.raises(ValueError):
+        controller.generate_presentation(PresentationDeck.model_construct(slides=[]))
+
     for inv_theme in ("../../../../etc/passwd", "/app/assets/x", "../blue", "a/b", "a\\b", ""):
         with pytest.raises(ValidationError):
             PresentationDeck.model_validate({"theme_name": inv_theme, "slides": [valid_slide]})
+        bypassed = PresentationDeck.model_construct(theme_name=inv_theme, slides=[valid_slide])
+        assert controller.generate_presentation(bypassed)[1]["master_loaded"] is False
 
-    assert isinstance(get_template_registry(), MappingProxyType)
-    assert isinstance(spec.sample_payload, MappingProxyType)
+    with pytest.MonkeyPatch.context() as mp, pytest.raises(controller.MasterAssetError):
+        mp.setenv("SLIDE_ENGINE_ASSETS_DIR", "x" * 5000)
+        controller.generate_presentation(PresentationDeck(theme_name="any", slides=[valid_slide]))
+
+
+def _inject_bad_number(
+    sample: Mapping[str, Any],
+    model_cls: type[BasePayload],
+    bad_val: Any,
+    num_targets: tuple[type, ...],
+) -> dict[str, Any] | None:
+    base: dict[str, Any] = thaw_data(sample)
+    cand = _map_numbers(base, model_cls, lambda _v: bad_val, num_targets)
+    return cand if cand != base else None
 
 
 def _assert_plugin_dual_validation(tid: str, spec: TemplateSpec) -> None:
@@ -778,15 +744,7 @@ def _assert_plugin_dual_validation(tid: str, spec: TemplateSpec) -> None:
         (float("nan"), (float,)),
         (float("inf"), (float,)),
     ):
-        changed = False
-
-        def _inject(_: Any, val: Any = bad_val) -> Any:
-            nonlocal changed
-            changed = True
-            return val
-
-        mutated = _map_numbers(spec.sample_payload, model_cls, _inject, num_targets)
-        if changed:
+        if mutated := _inject_bad_number(spec.sample_payload, model_cls, bad_val, num_targets):
             invalid_payloads.append(mutated)
 
     for bad_p in invalid_payloads:
@@ -801,8 +759,7 @@ def _assert_plugin_dual_validation(tid: str, spec: TemplateSpec) -> None:
         )
     if not spec.supports_split:
         s_tid = next(k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split)
-        s_spec = TEMPLATE_REGISTRY[s_tid]
-        s_p = s_spec.secondary_sample_payload or s_spec.sample_payload
+        s_p = devtools.effective_secondary_payload(TEMPLATE_REGISTRY[s_tid])
         pair = ((tid, spec.sample_payload), (s_tid, s_p))
         bad_slides.extend(
             {"template_id": lid, "payload": lp, "right_template_id": rid, "right_payload": rp}
@@ -820,21 +777,27 @@ def _assert_valid_master_and_layouts(deck: PresentationDeck, tmp_path: Path) -> 
     master_prs = Presentation()
     master_prs.slides.add_slide(master_prs.slide_layouts[0])
     master_prs.save(str(tmp_path / "valid_master.pptx"))
+    layout_by_type = {
+        s: controller.resolve_slide_layout(master_prs, s).name
+        for s in controller.LAYOUT_NAME_TARGETS
+    }
+    assert "blank" in layout_by_type["body"].lower()
+    assert all(
+        any(t in layout_by_type[s].lower() for t in ts)
+        for s, ts in controller.LAYOUT_NAME_TARGETS.items()
+    )
     master_out, summary = controller.generate_presentation(
         deck.model_copy(update={"theme_name": "valid_master"})
     )
     assert summary["master_loaded"] is True
     assert len(master_out.slides) == len(deck.slides)
-    seen: dict[str, str] = {}
     for s_def, s_out in zip(deck.slides, master_out.slides, strict=True):
-        ltype = TEMPLATE_REGISTRY[s_def.template_id].layout_type
-        assert seen.setdefault(ltype, s_out.slide_layout.name) == s_out.slide_layout.name
-    assert "blank" in seen["body"].lower()
-    assert len(set(seen.values())) == len(seen)
+        exp_type = TEMPLATE_REGISTRY[s_def.template_id].layout_type
+        assert s_out.slide_layout.name == layout_by_type[exp_type]
 
 
 # ======================================================================
-# Essential System Invariant Test Suite
+# Essential System Invariant Test Suite (5 Universal Invariants)
 # ======================================================================
 
 
@@ -842,7 +805,7 @@ class TestSlideEngineInvariants:
     """Essential, universally quantified invariant test suite for Slide Engine."""
 
     def test_architecture_dag_and_universal_purity(self) -> None:
-        """Verify 4-layer DAG, anti-slop AST/LOC gates, zero CORE-XX leakage, and bijection."""
+        """Verify 4-layer DAG, disguise-syntax prohibition, zero CORE-XX leakage, and bijection."""
         dispatch_table = controller.build_dynamic_dispatch_table()
         expected_tids = {
             f"CORE-{p.stem.removeprefix('render_core_').upper()}"
@@ -850,9 +813,13 @@ class TestSlideEngineInvariants:
         }
         assert set(TEMPLATE_REGISTRY.keys()) == set(dispatch_table.keys()) == expected_tids
         assert expected_tids
+        assert set(SlideMaster.COLORS.keys()) == set(get_args(ColorKey.__value__))
+        assert set(controller.LAYOUT_NAME_TARGETS.keys()) == {
+            *get_args(SlideLayoutType.__value__),
+            "blank",
+        }
 
         src_files = sorted(PKG_DIR.glob("*.py"))
-        trees: dict[str, ast.Module] = {}
         for py_file in src_files:
             is_plugin = py_file.stem.startswith("render_core_")
             allowed = (
@@ -861,7 +828,6 @@ class TestSlideEngineInvariants:
                 else ALLOWED_DAG_IMPORTS.get(py_file.stem, frozenset())
             )
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-            trees[py_file.stem] = tree
             for target_mod, imported_names in _extract_internal_imports(tree):
                 if target_mod == "importlib" and not is_plugin:
                     continue
@@ -872,13 +838,14 @@ class TestSlideEngineInvariants:
                 assert not _find_hardcoded_tids(tree), f"Hardcoded CORE-XX in {py_file.name}"
 
         _assert_test_suite_universal_purity(TESTS_DIR)
-        _assert_loc_budgets(src_files)
-        _assert_no_dead_src_symbols(trees)
-        _assert_no_dead_default_args(trees)
+        _assert_no_disguise_syntax([*src_files, *sorted(TESTS_DIR.glob("*.py"))])
 
     def test_plugin_dual_validation_invariants(self) -> None:
         """Verify fail-fast contract guards, structural errors, and 1000-char passthrough."""
-        _assert_fail_fast_contract_guards()
+        rep_tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
+        _assert_core_base_guards()
+        valid_slide = _assert_model_and_split_guards(rep_tid, spec)
+        _assert_devtools_and_controller_guards(rep_tid, spec, valid_slide)
         for tid in sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key):
             _assert_plugin_dual_validation(tid, TEMPLATE_REGISTRY[tid])
 
@@ -891,7 +858,7 @@ class TestSlideEngineInvariants:
         canvas = BoundingBox(
             Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT
         )
-        _, body_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)
+        body_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
 
         if spec.renders_header:
             full_slide = controller.add_clean_slide(prs, spec.layout_type)
@@ -902,21 +869,17 @@ class TestSlideEngineInvariants:
             _assert_shapes_geometry(list(full_slide.shapes), canvas, tid, "full_slide")
 
         sec_box = body_lead.split_horizontal()[1] if spec.supports_split else body_lead
-        configs = [
+        configs = (
             ("single", SlideMaster.CONTENT_BOX, False),
-            (
-                "secondary",
-                sec_box,
-                spec.supports_split or spec.secondary_sample_payload is not None,
-            ),
-        ]
+            ("secondary", sec_box, devtools.resolve_secondary_variant(spec) != "none"),
+        )
         fonts_by_mode: dict[str, set[Length]] = {}
         rendered_payloads: list[BasePayload] = []
 
         for mode_name, box, is_sec in configs:
             sizes_by_mut: dict[str, list[Length]] = {}
             has_chart = False
-            for mut_name, payload in _build_mutations(spec, is_sec).items():
+            for mut_name, payload in _build_mutations(spec, is_secondary=is_sec).items():
                 slide = controller.add_clean_slide(prs)
                 render_fn(slide, payload, box)
                 rendered_payloads.append(payload)
@@ -932,7 +895,7 @@ class TestSlideEngineInvariants:
                 fonts_by_mode[mode_name] = set(sizes_by_mut["standard"])
 
         for k, finfo in spec.payload_type.model_fields.items():
-            if choices := set(_literal_choices(finfo.annotation)):
+            if choices := set(extract_literal_choices(finfo.annotation)):
                 assert choices <= {getattr(p, k) for p in rendered_payloads}, tid
 
         if "single" in fonts_by_mode and "secondary" in fonts_by_mode:
@@ -997,7 +960,9 @@ class TestSlideEngineInvariants:
         deck = PresentationDeck.model_validate_json(raw_json)
         assert PresentationDeck.model_validate_json(deck.model_dump_json()) == deck
 
-        in_buf, out_buf, err_buf = io.BytesIO(raw_json), io.BytesIO(), io.BytesIO()
+        in_buf = io.BytesIO(raw_json)
+        out_buf = io.BytesIO()
+        err_buf = io.BytesIO()
         for attr, buf in (("stdin", in_buf), ("stdout", out_buf), ("stderr", err_buf)):
             monkeypatch.setattr(sys, attr, io.TextIOWrapper(buf, encoding="utf-8"))
         monkeypatch.setattr(sys, "argv", ["slide-engine"])

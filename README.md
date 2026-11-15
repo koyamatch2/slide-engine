@@ -52,10 +52,10 @@ slide-engine/
 │   ├── devtools.py               # [Build-time] 上限文字数の逆算・AIルール/サンプルJSON/READMEカタログ一括同期ツール
 │   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/
-│   └── test_engine.py            # ディスパッチ整合性・構造バリデーション・長文素通し・描画完走の単体テスト
+│   └── test_engine.py            # 5大システム不変条件・構造統制・ゼロドリフト検証テスト
 ├── Dockerfile                    # マルチステージ・非root実行コンテナ定義
 ├── docker-compose.yml            # ローカル実行・ボリュームマウント定義
-├── pyproject.toml                # 依存関係・Ruff (TID251, SLF001, C901)・Mypy strict 設定
+├── pyproject.toml                # 依存関係・Ruff (TID251, SLF001, C901等)・Mypy strict 設定
 ├── Rule.md                       # 最上位アーキテクチャ憲法
 ├── TEMPLATE_DEV_GUIDE.md         # テンプレート新規開発・改修リファレンス
 └── README.md                     # 本ドキュメント（運用・実行マニュアル）
@@ -88,10 +88,10 @@ python -m slide_engine.devtools
 # 2. 厳格な静的型チェック (strict mode)
 mypy src tests
 
-# 3. リンター＆複雑度チェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下)
+# 3. リンター＆静的複雑度チェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下 等)
 ruff check src tests
 
-# 4. テストスイート＆ゼロドリフト検証の実行
+# 4. テストスイート＆5大システム不変条件検証（DAG・Fail-Fast・幾何・ゼロドリフト等）の実行
 pytest tests/ -v
 ```
 

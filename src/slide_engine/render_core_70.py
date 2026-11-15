@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from pptx.util import Inches
+from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
@@ -63,14 +63,20 @@ SPEC = TemplateSpec(
     secondary_sample_payload=_comparison_sample(6),
 )
 
-MIN_SIDE_BY_SIDE_WIDTH = Inches(4.200)
+MIN_SIDE_BY_SIDE_WIDTH: Final[Length] = Inches(6.000)
+HEADER_SPACE_AFTER_PT: Final[float] = 4.0
+SUB_HEADER_SPACE_AFTER_PT: Final[float] = 2.0
+POINT_SPACE_AFTER_PT: Final[float] = 3.0
+HIGHLIGHT_BORDER_WIDTH_PT: Final[float] = 1.5
+DEFAULT_BORDER_WIDTH_PT: Final[float] = 1.0
 
 
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
-    """Render dual-column or vertically stacked comparison boxes."""
-    rows, cols = (1, 2) if box.width >= MIN_SIDE_BY_SIDE_WIDTH else (2, 1)
+    """Render side-by-side comparison boxes or stack vertically inside narrow split panes."""
     columns = (payload.left_column, payload.right_column)
-    for col, col_box in zip(columns, box.sub_grid(rows, cols, SlideMaster.GRID_GAP), strict=True):
+    is_wide = box.width >= MIN_SIDE_BY_SIDE_WIDTH
+    grid = box.sub_grid(1 if is_wide else 2, 2 if is_wide else 1, SlideMaster.GRID_GAP)
+    for col, col_box in zip(columns, grid, strict=True):
         last_idx = len(col.points) - 1
         ShapeBuilder.add_styled_card(
             slide,
@@ -81,22 +87,23 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_CARD_TITLE,
                     "accent" if col.is_highlighted else "primary",
                     bold=True,
-                    space_after_pt=2.0 if col.sub_header else 4.0,
+                    space_after_pt=(
+                        SUB_HEADER_SPACE_AFTER_PT if col.sub_header else HEADER_SPACE_AFTER_PT
+                    ),
                 ),
                 ParagraphSpec(
                     col.sub_header,
                     SlideMaster.FONT_PT_SUBTITLE,
                     "text_muted",
                     bold=True,
-                    space_after_pt=4.0,
+                    space_after_pt=HEADER_SPACE_AFTER_PT,
                 ),
                 *[
                     ParagraphSpec(
                         f"•  {pt}",
                         SlideMaster.FONT_PT_BODY,
                         "text_dark",
-                        space_after_pt=None if idx == last_idx else 3.0,
-                        max_lines=2,
+                        space_after_pt=None if idx == last_idx else POINT_SPACE_AFTER_PT,
                         hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
                     )
                     for idx, pt in enumerate(col.points)
@@ -104,5 +111,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
             ],
             bg_color="bg_white" if col.is_highlighted else "bg_light",
             border_color="accent" if col.is_highlighted else "border",
-            border_width_pt=1.5 if col.is_highlighted else 1.0,
+            border_width_pt=(
+                HIGHLIGHT_BORDER_WIDTH_PT if col.is_highlighted else DEFAULT_BORDER_WIDTH_PT
+            ),
         )

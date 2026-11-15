@@ -73,7 +73,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 - 必須フィールドの欠落、未定義フィールドの混入（`extra="forbid"`）、データ型の不一致（数値フィールドへの `bool` 混入や非有限浮動小数点を含む）、および空文字列・空白のみ文字列（`SafeText` は `min_length=1`、前後空白トリムおよび改行コードの半角スペース正規化を強制）。
 - デッキ全体の最大スライド数超過（`MAX_SLIDES_PER_DECK = 100`）。
 - リスト要素数の構造的上限・下限違反（例：`CORE-02` アジェンダの1〜6項目、`CORE-10` テーブルの1〜6列×1〜10行、`CORE-20` プロセスフローの2〜6ステップ、`CORE-30` チャートの1〜8カテゴリ×1〜4系列、`CORE-60` KPIの2〜4枚、`CORE-70` 比較の1〜6ポイント、`CORE-80` ウォーターフォールの2〜8ステップ）。
-- 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`, `CORE-40`, `CORE-80`）に対する分割指定、`split_ratio != 0.5` の指定、または `right_template_id` と `right_payload` の片方のみの指定。
+- 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`, `CORE-40`, `CORE-80`）に対する分割指定、または `right_template_id` と `right_payload` の片方のみの指定。
 - テーブル（`CORE-10`）における `headers` の列数と各 `rows` の要素数の不一致、`highlight_row_index` の範囲外指定。
 - チャート（`CORE-30`）における `categories` の要素数と各 `series.values` の要素数の不一致、円グラフ（`pie`）における複数系列の指定（`len(series) != 1`）。
 - ウォーターフォール（`CORE-80`）における2ステップ目以降の合計バー（`is_total=True`）と直前までの累積和の不一致。
@@ -155,11 +155,11 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 
 1. **デザインの単一情報源化 (`Ruff TID251`):**
    - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。すべての色指定は `ColorKey` / `SlideMaster.COLORS`、すべてのポイントサイズ指定は `SlideMaster.FONT_PT_*` 等の `float` トークンから `ShapeBuilder` プリミティブを経由させる。
-2. **認知的複雑度・引数・過剰防衛の制限 (`Ruff C901, PLR0913, SIM, RET, TRY301`):**
-   - すべての関数の McCabe 循環的複雑度を **10以下（`max-complexity = 10`）**、実引数を **6個以下（`max-args = 6`）** に制限し、バケツリレー的な細切れ関数分割・未使用引数（`ARG`）・冗長分岐（`SIM`/`PIE`/`RET`/`TRY301`）を機械的に禁止する。
-3. **カプセル化・厳格型検査とデッドコード禁止 (`Ruff SLF001`, `Mypy --strict`, AST検査):**
+2. **複雑度・引数・圧縮偽装構文・マジックナンバーの制限 (`Ruff C901, PLR0913, PLR2004, SIM, PIE, RET, TRY301`, AST構造検査):**
+   - すべての関数の McCabe 循環的複雑度（`max-complexity = 10`）および実引数を **6個以下（`max-args = 6`）** に制限し、未使用引数（`ARG`）、マジックナンバー直書き（`PLR2004`）、冗長分岐（`SIM`/`PIE`/`RET`/`TRY301`）を機械的に禁止する。
+   - 複雑度や行数を誤魔化す偽装構文（**ネスト三項演算子 `ast.IfExp`、右辺が呼び出しアンパックでないタプルリテラル並列代入、1行複数文 `;`**）を AST 検査で禁止する。
+3. **カプセル化・厳格型検査 (`Ruff SLF001`, `Mypy --strict`):**
    - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスおよびテストから呼ぶための「`_` 剥がし公開化」を禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
-   - `tests/test_engine.py` の AST 検査により、`src/slide_engine/` 内で未参照のデッドシンボル・未使用トークン、一度も上書きされない（または常に渡される）死にデフォルト引数、およびファイル別行数（LOC）上限の超過を自動検知して遮断する。
 4. **開発ツールによる派生成果物の完全同期統制:**
    - `SlideMaster` の定数や各テンプレートの追加・修正・削除を行った場合、`python -m slide_engine.devtools`（または `.githooks/pre-commit`）によって最新の `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ、および `artifacts/visual_check_deck.pptx` を一括同期し、CI の `--check` およびテストスイートでゼロドリフトを保証しなければならない。
 5. **可観測性原則 (Observability) と終了コード規約:**

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pptx.util import Inches
 from pydantic import Field, StrictInt
@@ -48,6 +48,8 @@ SPEC = TemplateSpec(
 )
 
 MIN_STEP_COL_WIDTH = Inches(1.650)
+STEP_LABEL_SPACE_AFTER_PT: Final[float] = 2.0
+TITLE_SPACE_AFTER_PT: Final[float] = 4.0
 
 
 def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
@@ -65,14 +67,14 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_CAPTION,
                     "secondary",
                     bold=True,
-                    space_after_pt=2.0,
+                    space_after_pt=STEP_LABEL_SPACE_AFTER_PT,
                 ),
                 ParagraphSpec(
                     step.title,
                     SlideMaster.FONT_PT_CARD_TITLE,
                     "primary",
                     bold=True,
-                    space_after_pt=4.0,
+                    space_after_pt=TITLE_SPACE_AFTER_PT,
                 ),
                 ParagraphSpec(step.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],

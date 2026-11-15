@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pptx.util import Inches
 from pydantic import Field
@@ -52,13 +52,16 @@ COVER_PAD = Inches(0.400)
 TITLE_HEIGHT = Inches(2.550)
 TITLE_META_GAP = Inches(0.150)
 META_HEIGHT = Inches(1.200)
+MAX_TITLE_HEIGHT_RATIO: Final[float] = 0.60
+MAX_META_GAP_RATIO: Final[float] = 0.05
+TITLE_SPACE_AFTER_PT: Final[float] = 14.0
 
 
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
     """Render presentation cover slide elements within the target bounding box."""
     inner = box.inset(COVER_PAD, COVER_PAD)
-    title_h = clamp_length(TITLE_HEIGHT, max_val=inner.height * 0.60)
-    gap = clamp_length(TITLE_META_GAP, max_val=inner.height * 0.05)
+    title_h = clamp_length(TITLE_HEIGHT, max_val=inner.height * MAX_TITLE_HEIGHT_RATIO)
+    gap = clamp_length(TITLE_META_GAP, max_val=inner.height * MAX_META_GAP_RATIO)
     title_box, meta_area = inner.split_vertical_top(title_h, gap)
     meta_box = BoundingBox(
         meta_area.left,
@@ -76,7 +79,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 SlideMaster.FONT_PT_COVER_TITLE,
                 "primary",
                 bold=True,
-                space_after_pt=14.0,
+                space_after_pt=TITLE_SPACE_AFTER_PT,
                 max_lines=2,
             ),
             ParagraphSpec(

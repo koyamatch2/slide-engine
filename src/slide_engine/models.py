@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import importlib
-from collections.abc import Mapping, Sequence
+import types
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self, TypeAliasType, Union, get_args, get_origin
 
+from annotated_types import MaxLen, MinLen
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -22,6 +24,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.fields import FieldInfo
 
 from slide_engine.core_base import natural_sort_key
 
@@ -38,8 +41,12 @@ __all__ = [
     "StrictModel",
     "TemplateSpec",
     "ThemeName",
+    "extract_literal_choices",
     "get_template_registry",
+    "iter_annotation_targets",
+    "iter_type_nodes",
     "thaw_data",
+    "unwrap_model_type",
 ]
 
 MAX_SLIDES_PER_DECK: Final[int] = 100
@@ -103,25 +110,161 @@ class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
 
 
-def _assert_safe_text_schema(node: Any) -> None:
-    """Verify payload schema enforces SafeText (minLength=1, maxLength=MAX_TEXT_LEN) and strict objects."""
-    if isinstance(node, Mapping):
-        if (
-            node.get("type") == "string"
-            and "enum" not in node
-            and "const" not in node
-            and (node.get("minLength") != 1 or node.get("maxLength") != MAX_TEXT_LEN)
-        ):
+_UNION_ORIGINS: Final[tuple[Any, ...]] = (types.UnionType, Union)
+_CONTAINER_ORIGINS: Final[tuple[Any, ...]] = (list, Sequence, tuple, set, dict, Mapping)
+
+
+def iter_type_nodes(annotation: Any) -> Iterator[Any]:
+    """Traverse PEP 695 TypeAliasType, Annotated, unions, and containers, yielding nodes."""
+    if isinstance(annotation, TypeAliasType):
+        yield from iter_type_nodes(annotation.__value__)
+    elif (origin := get_origin(annotation)) is Annotated:
+        yield annotation
+        yield from iter_type_nodes(get_args(annotation)[0])
+    elif origin in (*_UNION_ORIGINS, *_CONTAINER_ORIGINS):
+        for arg in get_args(annotation):
+            if arg is not type(None) and arg is not Ellipsis:
+                yield from iter_type_nodes(arg)
+    else:
+        yield annotation
+
+
+def iter_annotation_targets(annotation: Any) -> Iterator[Any]:
+    """Yield unwrapped type targets across PEP 695 TypeAliasType, Annotated, unions, and containers."""
+    return (n for n in iter_type_nodes(annotation) if get_origin(n) is not Annotated)
+
+
+def unwrap_model_type(annotation: Any) -> type[BasePayload] | None:
+    """Extract a BasePayload subclass from an annotation if present."""
+    return next(
+        (
+            t
+            for t in iter_annotation_targets(annotation)
+            if isinstance(t, type) and issubclass(t, BasePayload)
+        ),
+        None,
+    )
+
+
+def extract_literal_choices(annotation: Any) -> tuple[Any, ...]:
+    """Extract all Literal choice values from an annotation."""
+    return tuple(
+        val
+        for target in iter_annotation_targets(annotation)
+        if get_origin(target) is Literal
+        for val in get_args(target)
+    )
+
+
+def _flatten_metadata(items: Iterable[Any]) -> tuple[Any, ...]:
+    expanded: list[Any] = []
+    for item in items:
+        if isinstance(item, FieldInfo):
+            expanded.extend(item.metadata)
+        else:
+            expanded.append(item)
+    return tuple(expanded)
+
+
+def _collect_length_bounds(meta: Sequence[Any]) -> tuple[list[int], list[int]]:
+    mins: list[int] = []
+    maxs: list[int] = []
+    for item in meta:
+        if isinstance(item, MinLen):
+            mins.append(item.min_length)
+        elif isinstance(item, MaxLen):
+            maxs.append(item.max_length)
+        elif isinstance(item, StringConstraints):
+            if item.min_length is not None:
+                mins.append(item.min_length)
+            if item.max_length is not None:
+                maxs.append(item.max_length)
+    return mins, maxs
+
+
+def _validate_safetext_branch(meta: Sequence[Any], field_label: str) -> None:
+    has_normalizer = any(
+        isinstance(m, BeforeValidator) and m.func is _normalize_line_breaks for m in meta
+    )
+    if not has_normalizer:
+        raise ValueError(f"{field_label}: non-Literal string fields must use SafeText.")
+    mins, maxs = _collect_length_bounds(meta)
+    eff_min = max(mins, default=0)
+    eff_max = min(maxs, default=None)
+    if not (1 <= eff_min <= MAX_TEXT_LEN) or eff_max != MAX_TEXT_LEN:
+        raise ValueError(
+            f"{field_label}: SafeText requires 1 <= min_length <= {MAX_TEXT_LEN} "
+            f"and max_length == {MAX_TEXT_LEN}."
+        )
+
+
+def _validate_leaf_annotation(
+    ann: Any, branch_meta: tuple[Any, ...], field_label: str, visited: set[type[BaseModel]]
+) -> None:
+    if ann is str:
+        _validate_safetext_branch(branch_meta, field_label)
+    elif isinstance(ann, type) and issubclass(ann, BaseModel):
+        if not issubclass(ann, StrictModel):
             raise ValueError(
-                f"Non-Literal string fields must use SafeText (minLength=1, maxLength={MAX_TEXT_LEN})."
+                f"{field_label}: nested model {ann.__name__} must subclass StrictModel."
             )
-        if node.get("type") == "object" and node.get("additionalProperties") is not False:
-            raise ValueError("Object schemas must forbid extra properties (use StrictModel).")
-        for v in node.values():
-            _assert_safe_text_schema(v)
-    elif isinstance(node, list):
-        for item in node:
-            _assert_safe_text_schema(item)
+        _assert_payload_type_contracts(ann, visited)
+
+
+def _validate_annotation_branch(
+    ann: Any, branch_meta: tuple[Any, ...], field_label: str, visited: set[type[BaseModel]]
+) -> None:
+    if isinstance(ann, TypeAliasType):
+        _validate_annotation_branch(ann.__value__, branch_meta, field_label, visited)
+        return
+    origin = get_origin(ann)
+    if origin is Annotated:
+        args = get_args(ann)
+        combined = (*branch_meta, *_flatten_metadata(args[1:]))
+        _validate_annotation_branch(args[0], combined, field_label, visited)
+        return
+    if origin in (*_UNION_ORIGINS, *_CONTAINER_ORIGINS):
+        child_meta = branch_meta if origin in _UNION_ORIGINS else ()
+        for arg in get_args(ann):
+            if arg is not type(None) and arg is not Ellipsis:
+                _validate_annotation_branch(arg, child_meta, field_label, visited)
+        return
+    _validate_leaf_annotation(ann, branch_meta, field_label, visited)
+
+
+def _assert_payload_type_contracts(
+    model_cls: type[BaseModel], visited: set[type[BaseModel]] | None = None
+) -> None:
+    """Verify StrictModel inheritance and SafeText origin/bounds across reachable fields."""
+    seen = set() if visited is None else visited
+    if model_cls in seen:
+        return
+    if not issubclass(model_cls, StrictModel):
+        raise ValueError(f"Model '{model_cls.__name__}' must subclass StrictModel.")
+    seen.add(model_cls)
+    for name, field_info in model_cls.model_fields.items():
+        _validate_annotation_branch(
+            field_info.annotation,
+            _flatten_metadata(field_info.metadata),
+            f"{model_cls.__name__}.{name}",
+            seen,
+        )
+
+
+def _assert_invalid_samples(
+    payload_type: type[BasePayload], samples: Sequence[FrozenSample]
+) -> None:
+    """Verify every declared invalid sample raises ValidationError with exactly one violation."""
+    for idx, inv in enumerate(samples):
+        try:
+            payload_type.model_validate(inv)
+        except ValidationError as exc:
+            if len(exc.errors()) != 1:
+                raise ValueError(
+                    f"invalid_sample_payloads[{idx}] must violate 1 constraint, got {len(exc.errors())}."
+                ) from exc
+        else:
+            raise ValueError(f"invalid_sample_payloads[{idx}] unexpectedly passed validation.")
 
 
 class TemplateSpec(StrictModel):
@@ -145,20 +288,19 @@ class TemplateSpec(StrictModel):
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
             raise ValueError("secondary_sample_payload must differ from sample_payload.")
-        _assert_safe_text_schema(self.payload_type.model_json_schema())
+        if (
+            not self.supports_split
+            and self.secondary_sample_payload is not None
+            and not self.secondary_mode_label
+        ):
+            raise ValueError(
+                "Non-split templates with secondary_sample_payload require secondary_mode_label."
+            )
+        _assert_payload_type_contracts(self.payload_type)
         for sample in (self.sample_payload, self.secondary_sample_payload):
             if sample is not None:
                 self.payload_type.model_validate(sample)
-        for idx, inv in enumerate(self.invalid_sample_payloads):
-            try:
-                self.payload_type.model_validate(inv)
-            except ValidationError as exc:
-                if len(exc.errors()) != 1:
-                    raise ValueError(
-                        f"invalid_sample_payloads[{idx}] must violate 1 constraint, got {len(exc.errors())}."
-                    ) from exc
-            else:
-                raise ValueError(f"invalid_sample_payloads[{idx}] unexpectedly passed validation.")
+        _assert_invalid_samples(self.payload_type, self.invalid_sample_payloads)
         return self
 
 
@@ -178,7 +320,6 @@ class SlideDefinition(StrictModel):
     payload: SerializeAsAny[BasePayload]
     right_template_id: SafeText | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None
-    split_ratio: FiniteFloat = Field(default=0.5, ge=0.5, le=0.5)
 
     @field_validator("payload", "right_payload", mode="before")
     @classmethod
@@ -188,7 +329,7 @@ class SlideDefinition(StrictModel):
             return None
         tid_key = "template_id" if info.field_name == "payload" else "right_template_id"
         if not isinstance(tid := info.data.get(tid_key), str):
-            return BasePayload()
+            raise ValueError(f"Missing or invalid string '{tid_key}' for '{info.field_name}'.")
         if (spec := get_template_registry().get(tid)) is None:
             raise ValueError(f"Unknown template_id: '{tid}'.")
         return (
@@ -223,25 +364,29 @@ class PresentationDeck(StrictModel):
 
 @cache
 def get_template_registry() -> Mapping[str, TemplateSpec]:
-    """Lazily discover and return an immutable mapping of all template plugin specifications."""
+    """Lazily discover, verify, and return an immutable mapping of template specifications."""
     registry: dict[str, TemplateSpec] = {}
     for file_path in sorted(
         Path(__file__).resolve().parent.glob("render_core_*.py"), key=natural_sort_key
     ):
-        module_name = file_path.stem
-        suffix = module_name.removeprefix("render_core_")
+        suffix = file_path.stem.removeprefix("render_core_")
         if not (suffix.isascii() and suffix.isdigit()) or int(suffix) <= 0:
-            raise ValueError(f"Invalid template module number in '{module_name}'.")
+            raise ValueError(
+                f"Invalid template module filename '{file_path.name}': expected positive numeric suffix."
+            )
+        mod_name = f"slide_engine.{file_path.stem}"
         try:
-            mod = importlib.import_module(f"slide_engine.{module_name}")
+            mod = importlib.import_module(mod_name)
         except Exception as exc:
-            raise RuntimeError(f"Failed to import template module '{module_name}': {exc}") from exc
-        spec = getattr(mod, "SPEC", None)
+            raise RuntimeError(f"Failed to import template module '{mod_name}': {exc}") from exc
+        spec = vars(mod).get("SPEC")
         if not isinstance(spec, TemplateSpec):
-            raise ValueError(f"Module '{module_name}' must export 'SPEC: TemplateSpec'.")
+            raise ValueError(f"Module '{mod_name}' must export 'SPEC' as a TemplateSpec instance.")
         if spec.payload_type.__module__ != mod.__name__:
-            raise ValueError(f"'{module_name}' SPEC.payload_type must be in '{mod.__name__}'.")
+            raise ValueError(
+                f"Template '{mod_name}' SPEC.payload_type must be defined inside '{mod_name}'."
+            )
         registry[f"CORE-{suffix}"] = spec
     if not registry:
-        raise RuntimeError("No template plugins discovered.")
+        raise RuntimeError("No template plugins (render_core_*.py) discovered.")
     return MappingProxyType(registry)

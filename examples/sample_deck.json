@@ -526,8 +526,7 @@
             "description": "第6群の自動デプロイと監視確立"
           }
         ]
-      },
-      "split_ratio": 0.5
+      }
     },
     {
       "template_id": "CORE-30",
@@ -584,8 +583,7 @@
       "right_payload": {
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
         "caption": "東西リージョン間アクティブ・アクティブ構成"
-      },
-      "split_ratio": 0.5
+      }
     },
     {
       "template_id": "CORE-60",
@@ -652,8 +650,7 @@
           ],
           "is_highlighted": true
         }
-      },
-      "split_ratio": 0.5
+      }
     }
   ]
 }

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
@@ -22,6 +23,9 @@ from slide_engine.models import BasePayload, FiniteFloat, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
+
+
+_TOTAL_TOL: Final[float] = 1e-6
 
 
 class WaterfallStep(BasePayload):
@@ -49,7 +53,11 @@ class Core80Payload(BasePayload):
         """Ensure non-initial total steps match the cumulative sum of preceding steps."""
         running = 0.0
         for idx, step in enumerate(self.steps):
-            if idx > 0 and step.is_total and not math.isclose(step.value, running, abs_tol=1e-6):
+            if (
+                idx > 0
+                and step.is_total
+                and not math.isclose(step.value, running, abs_tol=_TOTAL_TOL)
+            ):
                 raise ValueError(
                     f"Total step '{step.label}' ({step.value:g}) != cumulative sum ({running:g})."
                 )
@@ -106,6 +114,14 @@ CHART_GAP_Y = Inches(0.080)
 MAX_GAP_X_RATIO = 0.03
 CONNECTOR_THICKNESS = Inches(0.020)
 
+type StepKind = Literal["total", "positive", "negative"]
+
+STEP_BAR_COLORS: Final[Mapping[StepKind, ColorKey]] = {
+    "total": "primary",
+    "positive": "secondary",
+    "negative": "accent",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class _NormalizedStep:
@@ -119,23 +135,66 @@ class _NormalizedStep:
     value_text: str
 
 
+def _classify_step_kind(step: WaterfallStep) -> StepKind:
+    """Classify a waterfall step into total, positive delta, or negative delta."""
+    if step.is_total:
+        return "total"
+    return "positive" if step.value >= 0 else "negative"
+
+
+def _format_step_value(value: float, kind: StepKind, unit: str | None) -> str:
+    """Format step value as signed string with unit without precision loss."""
+    num = f"{int(value)}" if value.is_integer() else f"{value:g}"
+    val_str = f"{num}{unit}" if unit else num
+    return f"+{val_str}" if (kind == "positive" and value > 0) else val_str
+
+
 def _normalize_steps(
     steps: list[WaterfallStep], unit: str | None
 ) -> tuple[list[_NormalizedStep], float, float]:
     """Normalize steps into classified spans and compute min/max scaling bounds."""
-    current, max_v, min_v = 0.0, 0.0, 0.0
+    current = 0.0
+    max_v = 0.0
+    min_v = 0.0
     normalized: list[_NormalizedStep] = []
     for step in steps:
-        val = step.value
-        s_val, e_val = (0.0, val) if step.is_total else (current, current + val)
+        kind = _classify_step_kind(step)
+        if kind == "total":
+            s_val = 0.0
+            e_val = step.value
+        else:
+            s_val = current
+            e_val = current + step.value
         current = e_val
-        max_v, min_v = max(max_v, s_val, e_val), min(min_v, s_val, e_val)
-        color: ColorKey = "primary" if step.is_total else ("secondary" if val >= 0 else "accent")
-        num = f"{int(val)}" if val.is_integer() else f"{val:g}"
-        prefix = "+" if not step.is_total and val > 0 else ""
-        val_text = f"{prefix}{num}{unit or ''}"
-        normalized.append(_NormalizedStep(step.label, s_val, e_val, val >= 0, color, val_text))
+        max_v = max(max_v, s_val, e_val)
+        min_v = min(min_v, s_val, e_val)
+        normalized.append(
+            _NormalizedStep(
+                label=step.label,
+                start_val=s_val,
+                end_val=e_val,
+                is_upward=step.value >= 0,
+                bar_color=STEP_BAR_COLORS[kind],
+                value_text=_format_step_value(step.value, kind, unit),
+            )
+        )
     return normalized, max_v, min_v
+
+
+def _value_to_y(
+    val: float,
+    max_v: float,
+    scale: float,
+    origin_y: Length,
+    bounds: tuple[Length, Length],
+) -> Length:
+    """Project a logical step value onto clamped vertical chart coordinates."""
+    lo, hi = bounds
+    return clamp_length(
+        origin_y + int(round((max_v - val) * scale)),
+        min_val=lo,
+        max_val=hi,
+    )
 
 
 def _resolve_step_geometry(
@@ -147,10 +206,8 @@ def _resolve_step_geometry(
 ) -> tuple[Length, Length, Length]:
     """Resolve (bar_top, bar_h, conn_y) from logical value spans without cumulative pixel drift."""
     lo, hi = bounds
-    start_y, end_y = (
-        clamp_length(origin_y + int(round((max_v - v) * scale)), min_val=lo, max_val=hi)
-        for v in (step.start_val, step.end_val)
-    )
+    start_y = _value_to_y(step.start_val, max_v, scale, origin_y, bounds)
+    end_y = _value_to_y(step.end_val, max_v, scale, origin_y, bounds)
     bar_h = Length(max(int(MIN_BAR_H), abs(int(end_y - start_y))))
     anchor_top = int(start_y - bar_h) if step.is_upward else int(start_y)
     bar_top = clamp_length(anchor_top, min_val=lo, max_val=hi - bar_h)
@@ -178,7 +235,7 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             step, scale, max_v, origin_y, (chart_top, chart_bottom)
         )
         bar_box = BoundingBox(col.left, bar_top, col.width, bar_h)
-        ShapeBuilder.add_card(slide, bar_box, step.bar_color, border_width_pt=0.0)
+        ShapeBuilder.add_card(slide, bar_box, step.bar_color)
 
         val_y = (
             clamp_length(bar_box.top - VAL_H, min_val=box.top)
@@ -208,5 +265,4 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
                 slide,
                 BoundingBox(col.right, conn_y, gap_x, CONNECTOR_THICKNESS),
                 "border",
-                border_width_pt=0.0,
             )

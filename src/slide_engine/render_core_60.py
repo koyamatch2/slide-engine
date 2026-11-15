@@ -64,6 +64,9 @@ SPEC = TemplateSpec(
 )
 
 MIN_KPI_COL_WIDTH = Inches(1.850)
+LABEL_SPACE_AFTER_PT: Final[float] = 2.0
+VALUE_SPACE_AFTER_PT: Final[float] = 2.0
+UNIT_SPACE_AFTER_PT: Final[float] = 4.0
 TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = {
     True: "secondary",
     False: "accent",
@@ -92,7 +95,7 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_CAPTION,
                     "text_muted",
                     bold=True,
-                    space_after_pt=2.0,
+                    space_after_pt=LABEL_SPACE_AFTER_PT,
                 ),
                 ParagraphSpec(
                     metric.value,
@@ -100,7 +103,7 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     "primary",
                     bold=True,
                     font_family=SlideMaster.FONT_FAMILY_SECONDARY,
-                    space_after_pt=2.0,
+                    space_after_pt=VALUE_SPACE_AFTER_PT,
                     max_lines=1,
                     is_heading=False,
                 ),
@@ -109,7 +112,7 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_BODY,
                     "text_muted",
                     bold=True,
-                    space_after_pt=4.0,
+                    space_after_pt=UNIT_SPACE_AFTER_PT,
                     max_lines=1,
                     is_heading=False,
                 ),

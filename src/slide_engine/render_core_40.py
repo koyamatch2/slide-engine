@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches
@@ -85,6 +85,8 @@ SPEC = TemplateSpec(
 
 AXIS_LABEL_SIZE = Inches(0.350)
 AXIS_TOP_OFFSET = Inches(0.080)
+MAX_GAP_Y_RATIO: Final[float] = 0.04
+TITLE_SPACE_AFTER_PT: Final[float] = 4.0
 
 
 def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> None:
@@ -104,7 +106,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         ),
     )
 
-    gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * 0.04)
+    gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * MAX_GAP_Y_RATIO)
     quadrants = (payload.top_left, payload.top_right, payload.bottom_left, payload.bottom_right)
     for quad, cell_box in zip(
         quadrants, quad_area.sub_grid(2, 2, SlideMaster.GRID_GAP, gap_y), strict=True
@@ -119,7 +121,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_CARD_TITLE,
                     "primary",
                     bold=True,
-                    space_after_pt=4.0,
+                    space_after_pt=TITLE_SPACE_AFTER_PT,
                 ),
                 ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],

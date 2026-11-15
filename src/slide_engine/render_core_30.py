@@ -48,12 +48,18 @@ class Core30Payload(BasePayload):
         return self
 
 
+SAMPLE_SERIES_MULTIPLIER: Final[int] = 10
+
+
 def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
     return {
         "chart_type": "column",
         "categories": [f"Q{q}" for q in range(1, num_q + 1)],
         "series": [
-            {"name": f"事業部 {s}", "values": [float(s * 10 + q) for q in range(1, num_q + 1)]}
+            {
+                "name": f"事業部 {s}",
+                "values": [float(s * SAMPLE_SERIES_MULTIPLIER + q) for q in range(1, num_q + 1)],
+            }
             for s in range(1, num_s + 1)
         ],
     }

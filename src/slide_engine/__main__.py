@@ -11,7 +11,7 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from pydantic import ValidationError
 
@@ -21,6 +21,13 @@ from slide_engine.models import PresentationDeck
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
 
+__all__ = ["main"]
+
+_EXIT_SUCCESS: Final[int] = 0
+_EXIT_VALIDATION_ERROR: Final[int] = 1
+_EXIT_ENGINE_ERROR: Final[int] = 2
+_EXIT_IO_ERROR: Final[int] = 3
+
 
 def _load_deck(input_file: str | None) -> PresentationDeck:
     """Read and validate the PresentationDeck from file or stdin."""
@@ -28,12 +35,12 @@ def _load_deck(input_file: str | None) -> PresentationDeck:
         raw_bytes = Path(input_file).read_bytes() if input_file else sys.stdin.buffer.read()
     except OSError as exc:
         sys.stderr.write(f"Input I/O Error: {exc}\n")
-        sys.exit(3)
+        sys.exit(_EXIT_IO_ERROR)
     try:
         return PresentationDeck.model_validate_json(raw_bytes)
     except ValidationError as exc:
         sys.stderr.write(f"Schema Validation Error: {exc}\n")
-        sys.exit(1)
+        sys.exit(_EXIT_VALIDATION_ERROR)
 
 
 def _save_presentation(prs: PresentationType, output_file: str | None) -> None:
@@ -49,7 +56,7 @@ def _save_presentation(prs: PresentationType, output_file: str | None) -> None:
             sys.stdout.buffer.flush()
     except OSError as exc:
         sys.stderr.write(f"Output I/O Error: {exc}\n")
-        sys.exit(3)
+        sys.exit(_EXIT_IO_ERROR)
 
 
 def main() -> None:
@@ -69,15 +76,15 @@ def main() -> None:
         prs, summary = generate_presentation(deck)
     except MasterAssetError as exc:
         sys.stderr.write(f"Master Asset I/O Error: {exc}\n")
-        sys.exit(3)
+        sys.exit(_EXIT_IO_ERROR)
     except Exception as exc:
         sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
-        sys.exit(2)
+        sys.exit(_EXIT_ENGINE_ERROR)
 
     sys.stderr.write(json.dumps(summary) + "\n")
     sys.stderr.flush()
     _save_presentation(prs, args.output_file)
-    sys.exit(0)
+    sys.exit(_EXIT_SUCCESS)
 
 
 if __name__ == "__main__":

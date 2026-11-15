@@ -69,6 +69,7 @@ BADGE_HEIGHT = Inches(0.420)
 DEFAULT_MAX_GAP_RATIO: Final[float] = 0.03
 DENSE_GAP_THRESHOLD: Final[int] = 5
 DENSE_MAX_GAP_RATIO: Final[float] = 0.015
+CARD_MAX_RATIO_Y: Final[float] = 0.15
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,11 +92,8 @@ AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = {
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
     """Render numbered agenda items with active highlighting."""
     num_items = len(payload.items)
-    gap = clamp_length(
-        SlideMaster.GRID_GAP,
-        max_val=box.height
-        * (DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO),
-    )
+    gap_ratio = DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO
+    gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * gap_ratio)
 
     for item, row_box in zip(
         payload.items, box.sub_grid(num_items, 1, Inches(0), gap), strict=True
@@ -103,7 +101,7 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
         style = AGENDA_ROW_STYLES[item.is_active]
         ShapeBuilder.add_card(slide, row_box, style.card_bg, style.card_border)
         inner = row_box.inset(
-            SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y, max_ratio_y=0.15
+            SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y, max_ratio_y=CARD_MAX_RATIO_Y
         )
         badge_area, content_box = inner.split_horizontal_left(BADGE_WIDTH, SlideMaster.GRID_GAP)
         badge_h = clamp_length(BADGE_HEIGHT, max_val=inner.height)

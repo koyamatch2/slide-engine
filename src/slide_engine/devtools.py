@@ -16,8 +16,7 @@ import math
 import re
 import subprocess
 import sys
-import types
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -27,8 +26,6 @@ from typing import (
     Any,
     Final,
     Literal,
-    TypeAliasType,
-    Union,
     get_args,
     get_origin,
 )
@@ -54,8 +51,11 @@ from slide_engine.models import (
     PresentationDeck,
     SlideDefinition,
     TemplateSpec,
+    extract_literal_choices,
     get_template_registry,
+    iter_type_nodes,
     thaw_data,
+    unwrap_model_type,
 )
 
 if TYPE_CHECKING:
@@ -65,6 +65,10 @@ FIELD_MARKER_REGEX = re.compile(r"__FIELD:([a-zA-Z0-9_.\[\]]+?)__", re.IGNORECAS
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
 CATALOG_START_MARKER: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
 CATALOG_END_MARKER: Final[str] = "<!-- END_TEMPLATE_CATALOG -->"
+_HEIGHT_TOL_PT: Final[float] = 1e-6
+_HEADING_SAFETY_FACTOR: Final[float] = 0.90
+_BODY_SAFETY_FACTOR: Final[float] = 0.80
+_HOOK_FILE_MODE: Final[int] = 0o755
 
 SAMPLE_JAPANESE_SEED = (
     "次世代エンタープライズ統合データ基盤刷新計画の策定と段階的移行アプローチに関する戦略的提言。"
@@ -99,21 +103,6 @@ class FieldMeta:
         return self.description.format_map(_SafeFormatDict(kwargs))
 
 
-def _iter_type_nodes(annotation: Any) -> Iterator[Any]:
-    """Traverse PEP 695 TypeAliasType, Annotated, unions, and containers, yielding nodes."""
-    if isinstance(annotation, TypeAliasType):
-        yield from _iter_type_nodes(annotation.__value__)
-    elif (origin := get_origin(annotation)) is Annotated and (args := get_args(annotation)):
-        yield annotation
-        yield from _iter_type_nodes(args[0])
-    elif origin in (types.UnionType, Union, list, Sequence, tuple, set):
-        for arg in get_args(annotation):
-            if arg is not type(None):
-                yield from _iter_type_nodes(arg)
-    else:
-        yield annotation
-
-
 _ALLOWED_EXTRA_KEYS: Final[frozenset[str]] = frozenset({"quota", "ratio_quota", "rule_group"})
 
 
@@ -138,13 +127,30 @@ def _parse_field_extras(
                 raise ValueError(f"Invalid 'quota' metadata {q!r}: must be (int, int).")
     ratio_quota: float | None = None
     if (r := raw_extra.get("ratio_quota")) is not None:
-        if type(r) not in (int, float) or not (0.0 < float(r) <= 1.0):
+        if (
+            isinstance(r, bool)
+            or not isinstance(r, int | float)
+            or not math.isfinite(r)
+            or not (0.0 < float(r) <= 1.0)
+        ):
             raise ValueError(f"Invalid 'ratio_quota' metadata {r!r}: must be in (0.0, 1.0].")
         ratio_quota = float(r)
     rule_group = raw_extra.get("rule_group")
     if rule_group is not None and (not isinstance(rule_group, str) or not rule_group.strip()):
         raise ValueError(f"Invalid 'rule_group' metadata: {rule_group!r}.")
     return quota, ratio_quota, rule_group
+
+
+def _has_ascii_constraint(nodes: Sequence[Any], field_metadata: Sequence[Any]) -> bool:
+    """Determine whether field metadata or Annotated constraints restrict text to ASCII."""
+    constraints = [
+        *field_metadata,
+        *(m for n in nodes if get_origin(n) is Annotated for m in get_args(n)[1:]),
+    ]
+    return any(
+        (p := getattr(m, "pattern", None)) is not None and re.fullmatch(p, "あ") is None
+        for m in constraints
+    )
 
 
 @cache
@@ -154,32 +160,19 @@ def extract_field_metadata(model_cls: type[BaseModel], prefix: str = "") -> dict
     pfx = f"{prefix}." if prefix else ""
     for name, field_info in model_cls.model_fields.items():
         quota, ratio_quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
-        canonical_path, raw_path = f"{pfx}{rule_group or name}", f"{pfx}{name}"
-        nodes = tuple(_iter_type_nodes(field_info.annotation))
-        targets = [n for n in nodes if get_origin(n) is not Annotated]
-        constraints = [
-            *field_info.metadata,
-            *(m for n in nodes if get_origin(n) is Annotated for m in get_args(n)[1:]),
-        ]
+        canonical_path = f"{pfx}{rule_group or name}"
+        raw_path = f"{pfx}{name}"
+        nodes = tuple(iter_type_nodes(field_info.annotation))
         meta = FieldMeta(
             field_path=canonical_path,
             description=field_info.description or "",
             quota=quota,
             ratio_quota=ratio_quota,
             rule_group=rule_group,
-            is_literal=any(get_origin(t) is Literal for t in targets),
-            ascii_only=any(
-                getattr(m, "ascii_only", False) is True
-                or (
-                    (p := getattr(m, "pattern", None)) is not None and re.fullmatch(p, "あ") is None
-                )
-                for m in constraints
-            ),
+            is_literal=bool(extract_literal_choices(field_info.annotation)),
+            ascii_only=_has_ascii_constraint(nodes, field_info.metadata),
         )
-        sub_model = next(
-            (t for t in targets if isinstance(t, type) and issubclass(t, BasePayload)), None
-        )
-        if sub_model is not None:
+        if (sub_model := unwrap_model_type(field_info.annotation)) is not None:
             for path, child_meta in extract_field_metadata(sub_model, canonical_path).items():
                 results[path] = child_meta
                 results.setdefault(f"{raw_path}{path[len(canonical_path) :]}", child_meta)
@@ -221,13 +214,12 @@ def transform_payload_strings(
     """Recursively traverse payload data and apply transform_fn to non-Literal string leaves."""
     match data:
         case str():
-            meta = metas.get(path)
-            if meta is not None and meta.is_literal:
-                return data
-            return transform_fn(meta.field_path if meta is not None else path, data)
+            meta = metas[path]
+            return data if meta.is_literal else transform_fn(meta.field_path, data)
         case Mapping():
+            prefix = f"{path}." if path else ""
             return {
-                k: transform_payload_strings(v, metas, transform_fn, f"{path}.{k}" if path else k)
+                k: transform_payload_strings(v, metas, transform_fn, f"{prefix}{k}")
                 for k, v in data.items()
             }
         case list() | tuple():
@@ -257,15 +249,11 @@ def create_marked_payload(template_id: str, is_secondary: bool) -> dict[str, Any
     if (spec := get_template_registry().get(template_id)) is None:
         raise ValueError(f"Unknown template ID: '{template_id}'.")
     base_sample = effective_secondary_payload(spec) if is_secondary else spec.sample_payload
-    marked = transform_payload_strings(
+    marked: dict[str, Any] = transform_payload_strings(
         base_sample,
         extract_field_metadata(spec.payload_type),
-        lambda cpath, val: (
-            f"__FIELD:{cpath}__" if cpath and not val.startswith("__FIELD:") else val
-        ),
+        lambda cpath, _val: f"__FIELD:{cpath}__",
     )
-    if not isinstance(marked, dict):
-        raise TypeError(f"Payload for template '{template_id}' must be a dictionary.")
     return marked
 
 
@@ -301,7 +289,7 @@ def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> fl
         for spec in specs
         if spec.effective_max_lines is not None
     )
-    if fixed_h_pt > box.height.pt + 1e-6:
+    if fixed_h_pt > box.height.pt + _HEIGHT_TOL_PT:
         raise ValueError(
             f"Fixed-line height ({fixed_h_pt:.1f}pt) exceeds box height ({box.height.pt:.1f}pt)."
         )
@@ -329,7 +317,7 @@ def _compute_spec_limits(
             f"Remaining body height ({body_h_pt:.1f}pt) cannot fit 1 line ({line_height:.1f}pt)."
         )
     max_chars = chars_per_line * max_lines
-    safety_factor = 0.90 if spec.effective_is_heading else 0.80
+    safety_factor = _HEADING_SAFETY_FACTOR if spec.effective_is_heading else _BODY_SAFETY_FACTOR
     if (rec_chars := math.floor(max_chars * safety_factor)) < 1:
         raise ValueError(
             f"Box capacity ({max_chars} chars) is too small for safety factor {safety_factor:.2f}."
@@ -341,7 +329,9 @@ def _resolve_marker_cap(meta: FieldMeta | None, avail: int, *, is_rec: bool) -> 
     """Compute desired upper cap for a marker from quota and/or ratio_quota, or None if main."""
     if meta is None:
         return None
-    bounds = [meta.quota[1] if is_rec else meta.quota[0]] if meta.quota is not None else []
+    bounds: list[int] = []
+    if meta.quota is not None:
+        bounds.append(meta.quota[1] if is_rec else meta.quota[0])
     if meta.ratio_quota is not None:
         if (ratio_cap := math.floor(avail * meta.ratio_quota)) < 1:
             raise ValueError(
@@ -354,7 +344,8 @@ def _resolve_marker_cap(meta: FieldMeta | None, avail: int, *, is_rec: bool) -> 
 def _allocate_marker_budget(avail: int, caps: Sequence[int | None]) -> list[int]:
     """Allocate character budget across constrained and main markers while guaranteeing >= 1 each."""
     n = len(caps)
-    allocs, spare = [1] * n, max(0, avail - n)
+    allocs = [1] * n
+    spare = max(0, avail - n)
     for idx, cap in enumerate(caps):
         if cap is not None:
             grant = min(max(0, cap - 1), spare)
@@ -376,7 +367,8 @@ def _extract_marker_limits(
     lower_index = {key.lower(): key for key in metas}
     markers = [raw if raw in metas else lower_index.get(raw.lower(), raw) for raw in raw_markers]
     decor_len = len(FIELD_MARKER_REGEX.sub("", text))
-    avail_max, avail_rec = max_chars - decor_len, rec_chars - decor_len
+    avail_max = max_chars - decor_len
+    avail_rec = rec_chars - decor_len
     if avail_max < len(markers) or avail_rec < len(markers):
         raise ValueError(
             f"Decor ({decor_len} chars) leaves insufficient room for {len(markers)} marker(s)."
@@ -402,13 +394,12 @@ def calculate_stack_limits(
     format_kwargs: dict[str, Any],
 ) -> list[FieldLimit]:
     """Calculate character limits for each marked field in a paragraph stack."""
-    active_specs = [s for s in specs if s.text and s.text.strip()]
-    body_h_pt = _compute_body_budget(box, active_specs)
+    active_pairs = [(s, s.text) for s in specs if s.text]
+    body_h_pt = _compute_body_budget(box, [s for s, _ in active_pairs])
     results: list[FieldLimit] = []
-    for spec in active_specs:
-        assert spec.text is not None
+    for spec, text in active_pairs:
         max_c, rec_c = _compute_spec_limits(box, spec, body_h_pt)
-        for m_path, m_max, m_rec in _extract_marker_limits(spec.text, max_c, rec_c, metas):
+        for m_path, m_max, m_rec in _extract_marker_limits(text, max_c, rec_c, metas):
             meta = metas.get(m_path)
             notes = meta.format_description(**format_kwargs) if meta else m_path
             ascii_flag = spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY or bool(
@@ -505,11 +496,7 @@ def run_template_reverse_calculation(
     prs: PresentationType,
 ) -> list[FieldLimit]:
     """Execute dummy rendering and calculate reverse character limits for a template."""
-    if is_secondary and resolve_secondary_variant(spec) == "none":
-        return []
-    if (renderer := dispatch_table.get(template_id)) is None:
-        raise ValueError(f"No renderer found for template '{template_id}'.")
-
+    renderer = dispatch_table[template_id]
     layout_mode: LayoutMode = "secondary" if is_secondary else "single"
     box = _resolve_probe_box(spec, layout_mode)
     marked_dict = create_marked_payload(template_id, is_secondary)
@@ -517,8 +504,7 @@ def run_template_reverse_calculation(
     expected_paths: set[str] = set()
 
     def _record_marker(_path: str, val: str) -> str:
-        if val.startswith("__FIELD:") and val.endswith("__"):
-            expected_paths.add(val.removeprefix("__FIELD:").removesuffix("__"))
+        expected_paths.add(val.removeprefix("__FIELD:").removesuffix("__"))
         return val
 
     transform_payload_strings(marked_dict, metas, _record_marker)
@@ -542,7 +528,8 @@ def run_template_reverse_calculation(
 
 def collect_all_rules(registry: Mapping[str, TemplateSpec]) -> list[FieldLimit]:
     """Run reverse calculations for all registered templates across single and split layouts."""
-    dispatch_table, scratch_prs = build_dynamic_dispatch_table(), create_presentation()
+    dispatch_table = build_dynamic_dispatch_table()
+    scratch_prs = create_presentation()
     all_limits = calculate_header_limits(scratch_prs)
     for tid in sorted(registry.keys(), key=natural_sort_key):
         spec = registry[tid]
@@ -565,14 +552,8 @@ def _resolve_layout_label(lim: FieldLimit, registry: Mapping[str, TemplateSpec])
         return "全スライド共通"
     if lim.layout_mode == "single":
         return "単体全幅 (100%)"
-    spec = registry.get(lim.template_id)
-    if spec is not None and spec.secondary_mode_label:
-        return spec.secondary_mode_label
-    return (
-        "高密度"
-        if spec is not None and resolve_secondary_variant(spec) == "dense"
-        else "左右分割 (50%)"
-    )
+    spec = registry[lim.template_id]
+    return spec.secondary_mode_label or "左右分割 (50%)"
 
 
 def _format_catalog_table_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
@@ -614,7 +595,9 @@ def generate_rules_markdown(
 ) -> str:
     """Generate deterministic, timestamp-independent AI_SLIDE_RULES.md content."""
     header_map = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
-    t_lim, s_lim, l_lim = header_map["title"], header_map["subtitle"], header_map["lead_text"]
+    t_lim = header_map["title"]
+    s_lim = header_map["subtitle"]
+    l_lim = header_map["lead_text"]
     body_h_in = SlideMaster.get_body_box_with_lead(has_lead_text=True)[1].height.inches
 
     lines: list[str] = [
@@ -670,8 +653,6 @@ def generate_rules_markdown(
 
 def generate_exact_japanese_text(target_len: int, *, ascii_only: bool) -> str:
     """Generate Japanese or ASCII dummy text of exactly target_len characters."""
-    if target_len <= 0:
-        return ""
     seed = SAMPLE_ASCII_SEED if ascii_only else SAMPLE_JAPANESE_SEED
     return (seed * ((target_len // len(seed)) + 1))[:target_len]
 
@@ -711,7 +692,8 @@ def _build_deck_from_resolver(
     for i in range(0, len(split_tids), 2):
         left_tid = split_tids[i]
         right_tid = split_tids[i + 1] if i + 1 < len(split_tids) else split_tids[0]
-        left_spec, right_spec = registry[left_tid], registry[right_tid]
+        left_spec = registry[left_tid]
+        right_spec = registry[right_tid]
         slides.append(
             SlideDefinition(
                 template_id=left_tid,
@@ -721,7 +703,6 @@ def _build_deck_from_resolver(
                 payload=payload_fn(left_tid, left_spec, "secondary"),
                 right_template_id=right_tid,
                 right_payload=payload_fn(right_tid, right_spec, "secondary"),
-                split_ratio=0.5,
             )
         )
     return PresentationDeck(theme_name="corporate_blue", slides=slides)
@@ -738,10 +719,9 @@ def build_visual_audit_deck(limits: list[FieldLimit]) -> PresentationDeck:
         return transform_payload_strings(
             raw_sample,
             extract_field_metadata(spec.payload_type),
-            lambda cpath, val: (
-                generate_exact_japanese_text(lim.rec_chars, ascii_only=lim.ascii_only)
-                if (lim := limits_map.get((tid, mode, cpath))) and lim.rec_chars > 0
-                else val
+            lambda cpath, _val: generate_exact_japanese_text(
+                limits_map[(tid, mode, cpath)].rec_chars,
+                ascii_only=limits_map[(tid, mode, cpath)].ascii_only,
             ),
         )
 
@@ -769,9 +749,6 @@ def _compute_expected_text_artifacts() -> tuple[list[FieldLimit], dict[Path, str
     registry = get_template_registry()
     limits = collect_all_rules(registry)
     raw_deck = build_sample_deck(registry).model_dump(mode="json", exclude_none=True)
-    for slide_dict in raw_deck["slides"]:
-        if "right_template_id" not in slide_dict:
-            slide_dict.pop("split_ratio", None)
     expected: dict[Path, str] = {
         REPO_ROOT / "artifacts" / "AI_SLIDE_RULES.md": generate_rules_markdown(registry, limits),
         REPO_ROOT / "examples" / "sample_deck.json": json.dumps(
@@ -825,7 +802,7 @@ def install_git_hooks() -> Path:
     hook_path = REPO_ROOT / ".githooks" / "pre-commit"
     if not hook_path.is_file():
         raise FileNotFoundError(f"Pre-commit hook script not found at '{hook_path}'.")
-    hook_path.chmod(0o755)
+    hook_path.chmod(_HOOK_FILE_MODE)
     cmd = ["git", "config", "core.hooksPath", ".githooks"]
     subprocess.run(cmd, cwd=REPO_ROOT, check=True, capture_output=True, text=True)
     print(f"[OK] Configured git core.hooksPath -> .githooks ({hook_path.resolve()})")

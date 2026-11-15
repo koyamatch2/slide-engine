@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches
@@ -34,14 +34,19 @@ SPEC = TemplateSpec(
 
 CAPTION_HEIGHT = Inches(0.500)
 CAPTION_GAP = Inches(0.150)
+GUIDE_BORDER_WIDTH_PT: Final[float] = 1.5
 
 
 def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> None:
     """Render visual guide frame for manual screenshot/diagram paste."""
-    frame_box, caption_box = (
-        box.split_vertical_bottom(CAPTION_HEIGHT, CAPTION_GAP) if payload.caption else (box, None)
+    if payload.caption:
+        frame_box, caption_box = box.split_vertical_bottom(CAPTION_HEIGHT, CAPTION_GAP)
+    else:
+        frame_box = box
+        caption_box = None
+    ShapeBuilder.add_card(
+        slide, frame_box, "bg_light", "border", border_width_pt=GUIDE_BORDER_WIDTH_PT
     )
-    ShapeBuilder.add_card(slide, frame_box, "bg_light", "border", border_width_pt=1.5)
     ShapeBuilder.add_styled_textbox(
         slide,
         frame_box,
@@ -55,7 +60,7 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
             is_heading=False,
         ),
     )
-    if payload.caption and caption_box is not None:
+    if caption_box is not None:
         ShapeBuilder.add_styled_textbox(
             slide,
             caption_box,

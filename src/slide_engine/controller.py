@@ -7,19 +7,26 @@ and dynamic template dispatching.
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import time
 from collections.abc import Callable, Mapping
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, get_args
+from typing import TYPE_CHECKING, Any, Final, cast, get_args
 
 from pptx import Presentation
 from pptx.slide import Slide
 
 from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
-from slide_engine.models import PresentationDeck, SlideLayoutType, get_template_registry
+from slide_engine.models import (
+    PresentationDeck,
+    SlideDefinition,
+    SlideLayoutType,
+    TemplateSpec,
+    get_template_registry,
+)
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
@@ -47,7 +54,14 @@ LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "blank": ("blank", "白紙"),
     }
 )
+if frozenset(LAYOUT_NAME_TARGETS) != frozenset(get_args(SlideLayoutType.__value__)) | {"blank"}:
+    raise RuntimeError("LAYOUT_NAME_TARGETS must stay synchronized with SlideLayoutType.")
+
 _FALLBACK_BLANK_INDEX: Final[int] = 6
+_RENDER_FN_ARG_COUNT: Final[int] = 3
+_SUBTITLE_SPACE_AFTER_PT: Final[float] = 2.0
+_LEAD_BORDER_WIDTH_PT: Final[float] = 0.75
+_MS_PER_SECOND: Final[float] = 1000.0
 _REPO_ASSETS_DIR: Final[Path] = Path(__file__).resolve().parent.parent.parent / "assets"
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.MARGIN_LEFT,
@@ -55,9 +69,6 @@ _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.CONTENT_BOX.width,
     SlideMaster.HEADER_HEIGHT,
 )
-
-if set(LAYOUT_NAME_TARGETS) != {*get_args(SlideLayoutType.__value__), "blank"}:
-    raise RuntimeError("SlideLayoutType literal and LAYOUT_NAME_TARGETS keys are out of sync.")
 
 
 class MasterAssetError(OSError):
@@ -68,8 +79,9 @@ def resolve_slide_layout(prs: PresentationType, slide_type: str) -> SlideLayout:
     """Resolve the appropriate master slide layout by name or fallback index."""
     if (targets := LAYOUT_NAME_TARGETS.get(slide_type)) is None:
         raise ValueError(f"Unknown slide_type: {slide_type!r}.")
-    if not (layouts := prs.slide_layouts):
-        raise ValueError("Presentation contains no slide layouts.")
+    layouts = prs.slide_layouts
+    if len(layouts) == 0:
+        raise ValueError("Presentation contains zero slide layouts.")
     fallback = (
         0
         if slide_type == "cover" or len(layouts) <= _FALLBACK_BLANK_INDEX
@@ -116,7 +128,11 @@ def render_standard_header(
         _HEADER_BOX,
         (
             ParagraphSpec(
-                sub, SlideMaster.FONT_PT_SUBTITLE, "secondary", bold=True, space_after_pt=2.0
+                sub,
+                SlideMaster.FONT_PT_SUBTITLE,
+                "secondary",
+                bold=True,
+                space_after_pt=_SUBTITLE_SPACE_AFTER_PT,
             ),
             ParagraphSpec(
                 title, SlideMaster.FONT_PT_SLIDE_TITLE, "primary", bold=True, max_lines=2
@@ -133,8 +149,42 @@ def render_standard_header(
             max_lines=1,
             is_heading=False,
         )
-        ShapeBuilder.add_styled_card(slide, lead_box, (lead_spec,), border_width_pt=0.75)
+        ShapeBuilder.add_styled_card(
+            slide, lead_box, (lead_spec,), border_width_pt=_LEAD_BORDER_WIDTH_PT
+        )
     return body_box
+
+
+def _validate_render_signature(
+    render_fn: object, payload_type: type[Any], mod_name: str, fn_name: str
+) -> RenderFunction:
+    """Verify render function callable signature and annotations: (Slide, CoreXXPayload, BoundingBox) -> None."""
+    if not callable(render_fn):
+        raise ValueError(f"Module '{mod_name}' must export callable '{fn_name}'.")
+    sig = inspect.signature(render_fn)
+    params = list(sig.parameters.values())
+    disallowed = (
+        inspect.Parameter.VAR_POSITIONAL,
+        inspect.Parameter.VAR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
+    if len(params) != _RENDER_FN_ARG_COUNT or any(p.kind in disallowed for p in params):
+        raise ValueError(
+            f"Render function '{mod_name}.{fn_name}' must accept 3 positional parameters."
+        )
+    expected_ann = (
+        (Slide, "Slide"),
+        (payload_type, payload_type.__name__),
+        (BoundingBox, "BoundingBox"),
+    )
+    for param, allowed in zip(params, expected_ann, strict=True):
+        if param.annotation not in allowed:
+            raise ValueError(
+                f"'{mod_name}.{fn_name}' parameter '{param.name}' must be annotated as {allowed[1]}."
+            )
+    if sig.return_annotation not in (None, type(None), "None"):
+        raise ValueError(f"'{mod_name}.{fn_name}' must declare return annotation '-> None'.")
+    return cast(RenderFunction, render_fn)
 
 
 @cache
@@ -145,9 +195,9 @@ def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
         mod = importlib.import_module(spec.payload_type.__module__)
         fn_name = mod.__name__.rpartition(".")[2]
         render_fn = getattr(mod, fn_name, None)
-        if not callable(render_fn):
-            raise ValueError(f"Module '{mod.__name__}' must export callable '{fn_name}'.")
-        dispatch_table[template_id] = render_fn
+        dispatch_table[template_id] = _validate_render_signature(
+            render_fn, spec.payload_type, mod.__name__, fn_name
+        )
     return MappingProxyType(dispatch_table)
 
 
@@ -172,35 +222,51 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
     return None
 
 
+def _render_slide(
+    prs: PresentationType,
+    slide_def: SlideDefinition,
+    registry: Mapping[str, TemplateSpec],
+    dispatch_table: Mapping[str, RenderFunction],
+) -> None:
+    """Resolve layout, render optional header, and dispatch pane render functions."""
+    if (spec := registry.get(slide_def.template_id)) is None:
+        raise ValueError(f"Unknown template_id: '{slide_def.template_id}'.")
+    slide = add_clean_slide(prs, spec.layout_type)
+    body_box = (
+        render_standard_header(slide, slide_def.title, slide_def.subtitle, slide_def.lead_text)
+        if spec.renders_header
+        else SlideMaster.CONTENT_BOX
+    )
+    primary_fn = dispatch_table[slide_def.template_id]
+    if slide_def.right_template_id is None:
+        primary_fn(slide, slide_def.payload, body_box)
+        return
+    if slide_def.right_template_id not in registry:
+        raise ValueError(f"Unknown right_template_id: '{slide_def.right_template_id}'.")
+    left_box, right_box = body_box.split_horizontal()
+    primary_fn(slide, slide_def.payload, left_box)
+    dispatch_table[slide_def.right_template_id](slide, slide_def.right_payload, right_box)
+
+
 def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, dict[str, Any]]:
     """Generate a PowerPoint presentation deck from validated specification."""
+    if not deck.slides:
+        raise ValueError("PresentationDeck must contain at least one slide.")
     start_time = time.perf_counter()
-    dispatch_table, registry = build_dynamic_dispatch_table(), get_template_registry()
+    dispatch_table = build_dynamic_dispatch_table()
+    registry = get_template_registry()
     master_path = _resolve_safe_asset_path(deck.theme_name)
     prs = create_presentation(master_path)
 
     for slide_def in deck.slides:
-        spec = registry[slide_def.template_id]
-        slide = add_clean_slide(prs, spec.layout_type)
-        body_box = (
-            render_standard_header(slide, slide_def.title, slide_def.subtitle, slide_def.lead_text)
-            if spec.renders_header
-            else SlideMaster.CONTENT_BOX
-        )
-        primary_fn = dispatch_table[slide_def.template_id]
-        if slide_def.right_template_id is None:
-            primary_fn(slide, slide_def.payload, body_box)
-            continue
-        left_box, right_box = body_box.split_horizontal(slide_def.split_ratio)
-        primary_fn(slide, slide_def.payload, left_box)
-        dispatch_table[slide_def.right_template_id](slide, slide_def.right_payload, right_box)
+        _render_slide(prs, slide_def, registry, dispatch_table)
 
     total_slides = len(deck.slides)
     return prs, {
         "event": "deck_generation_summary",
         "total_slides": total_slides,
         "rendered_slides": total_slides,
-        "duration_ms": round((time.perf_counter() - start_time) * 1000.0, 2),
+        "duration_ms": round((time.perf_counter() - start_time) * _MS_PER_SECOND, 2),
         "theme_name": deck.theme_name,
         "master_loaded": master_path is not None,
     }
