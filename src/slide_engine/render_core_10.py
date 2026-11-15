@@ -18,10 +18,10 @@ class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
     headers: list[SafeText] = Field(
-        min_length=1, max_length=8, description="テーブル列ヘッダー ({num_cols}列)"
+        min_length=1, max_length=6, description="テーブル列ヘッダー ({num_cols}列)"
     )
     rows: list[list[SafeText]] = Field(
-        min_length=1, max_length=15, description="テーブルデータセル ({num_cols}列 × {num_rows}行)"
+        min_length=1, max_length=10, description="テーブルデータセル ({num_cols}列 × {num_rows}行)"
     )
     highlight_row_index: int | None = Field(
         default=None, ge=0, description="強調表示する行インデックス (0始まり)"
@@ -50,7 +50,7 @@ def _table_sample(cols: int, rows: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
     description="Data Table",
-    summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト",
+    summary_ja="可変構造化表 (1〜6列 × 1〜10行)・特定行ハイライト",
     sample_payload=_table_sample(4, 6),
     secondary_sample_payload=_table_sample(6, 10),
     invalid_sample_payloads=[

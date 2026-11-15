@@ -46,7 +46,7 @@
     },
     {
       "template_id": "CORE-02",
-      "title": "Agenda / Section — 高密度 (8項目)",
+      "title": "Agenda / Section — 高密度 (6項目)",
       "subtitle": "AGENDA / SECTION",
       "payload": {
         "items": [
@@ -85,18 +85,6 @@
             "title": "戦略フェーズ 6: 全社データ基盤の統合",
             "description": "クラウドネイティブ基盤への段階的移行",
             "is_active": false
-          },
-          {
-            "number": "07",
-            "title": "戦略フェーズ 7: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
-          },
-          {
-            "number": "08",
-            "title": "戦略フェーズ 8: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
           }
         ]
       }
@@ -105,7 +93,7 @@
       "template_id": "CORE-10",
       "title": "Data Table — 標準サンプル",
       "subtitle": "DATA TABLE",
-      "lead_text": "可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト",
+      "lead_text": "可変構造化表 (1〜6列 × 1〜10行)・特定行ハイライト",
       "payload": {
         "headers": [
           "指標 1",
@@ -357,8 +345,59 @@
       }
     },
     {
+      "template_id": "CORE-80",
+      "title": "Waterfall Chart — 高密度 (8ステップ)",
+      "subtitle": "WATERFALL CHART",
+      "lead_text": "Waterfall Chart (高密度 (8ステップ)) の視覚的境界検証。",
+      "payload": {
+        "unit": "億円",
+        "steps": [
+          {
+            "label": "前期売上高",
+            "value": 500.0,
+            "is_total": true
+          },
+          {
+            "label": "既存事業伸長",
+            "value": 120.0,
+            "is_total": false
+          },
+          {
+            "label": "新規クラウド",
+            "value": 85.0,
+            "is_total": false
+          },
+          {
+            "label": "原材料高騰",
+            "value": -45.0,
+            "is_total": false
+          },
+          {
+            "label": "為替変動影響",
+            "value": -25.0,
+            "is_total": false
+          },
+          {
+            "label": "人件費見直し",
+            "value": -30.0,
+            "is_total": false
+          },
+          {
+            "label": "業務効率化",
+            "value": 40.0,
+            "is_total": false
+          },
+          {
+            "label": "当期着地予測",
+            "value": 645.0,
+            "is_total": true
+          }
+        ]
+      }
+    },
+    {
       "template_id": "CORE-10",
-      "title": "左右分割サンプル: Data Table × Process Flow",
+      "title": "左右分割: Data Table × Process Flow",
       "subtitle": "SPLIT LAYOUT",
       "lead_text": "左ペインに CORE-10（Data Table）、右ペインに CORE-20（Process Flow）を並列配置。",
       "payload": {
@@ -493,9 +532,9 @@
     },
     {
       "template_id": "CORE-30",
-      "title": "左右分割サンプル: Native Chart × 2x2 Matrix",
+      "title": "左右分割: Native Chart × Visual Guide Frame",
       "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-30（Native Chart）、右ペインに CORE-40（2x2 Matrix）を並列配置。",
+      "lead_text": "左ペインに CORE-30（Native Chart）、右ペインに CORE-50（Visual Guide Frame）を並列配置。",
       "payload": {
         "chart_type": "column",
         "categories": [
@@ -504,9 +543,7 @@
           "Q3",
           "Q4",
           "Q5",
-          "Q6",
-          "Q7",
-          "Q8"
+          "Q6"
         ],
         "series": [
           {
@@ -517,9 +554,7 @@
               13.0,
               14.0,
               15.0,
-              16.0,
-              17.0,
-              18.0
+              16.0
             ]
           },
           {
@@ -530,9 +565,7 @@
               23.0,
               24.0,
               25.0,
-              26.0,
-              27.0,
-              28.0
+              26.0
             ]
           },
           {
@@ -543,51 +576,24 @@
               33.0,
               34.0,
               35.0,
-              36.0,
-              37.0,
-              38.0
+              36.0
             ]
           }
         ]
       },
-      "right_template_id": "CORE-40",
+      "right_template_id": "CORE-50",
       "right_payload": {
-        "x_axis_label": "移行難易度",
-        "y_axis_label": "戦略貢献度",
-        "top_left": {
-          "title": "重点投資",
-          "description": "中長期の競争優位性を確立する基盤投資",
-          "badge": "P1"
-        },
-        "top_right": {
-          "title": "最優先推進",
-          "description": "直ちに全社展開するコア施策",
-          "badge": "P0"
-        },
-        "bottom_left": {
-          "title": "段階的縮退",
-          "description": "老朽化オンプレミス資産の計画的廃棄",
-          "badge": "P3"
-        },
-        "bottom_right": {
-          "title": "クイックウィン",
-          "description": "短期で投資回収が可能な改善施策",
-          "badge": "P2"
-        }
+        "placeholder_label": "ハイブリッドクラウド冗長化構成図",
+        "caption": "東西リージョン間アクティブ・アクティブ構成"
       },
       "split_ratio": 0.5
     },
     {
-      "template_id": "CORE-50",
-      "title": "左右分割サンプル: Visual Guide Frame × KPI Summary Cards",
+      "template_id": "CORE-60",
+      "title": "左右分割: KPI Summary Cards × Comparison Box",
       "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-50（Visual Guide Frame）、右ペインに CORE-60（KPI Summary Cards）を並列配置。",
+      "lead_text": "左ペインに CORE-60（KPI Summary Cards）、右ペインに CORE-70（Comparison Box）を並列配置。",
       "payload": {
-        "placeholder_label": "ハイブリッドクラウド冗長化構成図",
-        "caption": "東西リージョン間アクティブ・アクティブ構成"
-      },
-      "right_template_id": "CORE-60",
-      "right_payload": {
         "metrics": [
           {
             "value": "120",
@@ -619,14 +625,8 @@
           }
         ]
       },
-      "split_ratio": 0.5
-    },
-    {
-      "template_id": "CORE-70",
-      "title": "左右分割サンプル: Comparison Box × Waterfall Chart",
-      "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-70（Comparison Box）、右ペインに CORE-80（Waterfall Chart）を並列配置。",
-      "payload": {
+      "right_template_id": "CORE-70",
+      "right_payload": {
         "left_column": {
           "header": "現状課題 (As-Is)",
           "sub_header": "サイロ化された個別最適",
@@ -653,52 +653,6 @@
           ],
           "is_highlighted": true
         }
-      },
-      "right_template_id": "CORE-80",
-      "right_payload": {
-        "unit": "億円",
-        "steps": [
-          {
-            "label": "前期売上高",
-            "value": 500.0,
-            "is_total": true
-          },
-          {
-            "label": "既存事業伸長",
-            "value": 120.0,
-            "is_total": false
-          },
-          {
-            "label": "新規クラウド",
-            "value": 85.0,
-            "is_total": false
-          },
-          {
-            "label": "原材料高騰",
-            "value": -45.0,
-            "is_total": false
-          },
-          {
-            "label": "為替変動影響",
-            "value": -25.0,
-            "is_total": false
-          },
-          {
-            "label": "人件費見直し",
-            "value": -30.0,
-            "is_total": false
-          },
-          {
-            "label": "業務効率化",
-            "value": 40.0,
-            "is_total": false
-          },
-          {
-            "label": "当期着地予測",
-            "value": 645.0,
-            "is_total": true
-          }
-        ]
       },
       "split_ratio": 0.5
     }

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from slide_engine.core_base import BoundingBox, ColorKey, ShapeBuilder, SlideMaster, clamp_length
-from slide_engine.models import BasePayload, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, FiniteFloat, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -21,7 +22,7 @@ class WaterfallStep(BasePayload):
     """Single step in a Waterfall Chart."""
 
     label: SafeText = Field(description="ステップ名・項目ラベル")
-    value: float = Field(description="増減数値または合計値")
+    value: FiniteFloat = Field(description="増減数値または合計値")
     is_total: bool = Field(
         default=False, description="合計バーフラグ（Trueの場合はゼロ起点の合計バー）"
     )
@@ -37,6 +38,18 @@ class Core80Payload(BasePayload):
         min_length=2, max_length=8, description="ウォーターフォールステップリスト (2〜8ステップ)"
     )
 
+    @model_validator(mode="after")
+    def validate_waterfall_totals(self) -> Self:
+        """Ensure non-initial total steps match the cumulative sum of preceding steps."""
+        running = 0.0
+        for idx, step in enumerate(self.steps):
+            if idx > 0 and step.is_total and not math.isclose(step.value, running, abs_tol=1e-6):
+                raise ValueError(
+                    f"Total step '{step.label}' ({step.value:g}) != cumulative sum ({running:g})."
+                )
+            running = step.value if step.is_total else running + step.value
+        return self
+
 
 _BASE_STEPS: list[dict[str, Any]] = [
     {"label": "前期売上高", "value": 500.0, "is_total": True},
@@ -46,6 +59,7 @@ _BASE_STEPS: list[dict[str, Any]] = [
 
 SPEC = TemplateSpec(
     payload_type=Core80Payload,
+    supports_split=False,
     description="Waterfall Chart",
     summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続)",
     sample_payload={
@@ -67,6 +81,16 @@ SPEC = TemplateSpec(
             {"label": "当期着地予測", "value": 645.0, "is_total": True},
         ],
     },
+    secondary_mode_label="高密度 (8ステップ)",
+    invalid_sample_payloads=[
+        {
+            "unit": "億円",
+            "steps": [
+                *_BASE_STEPS,
+                {"label": "当期着地予測", "value": 999.0, "is_total": True},
+            ],
+        },
+    ],
 )
 
 VAL_H = Inches(0.350)
@@ -173,7 +197,8 @@ def _resolve_step_geometry(
     bar_h = Length(max(int(MIN_BAR_H), raw_h))
     anchor_top = int(start_y - bar_h) if step.is_upward else int(start_y)
     bar_top = clamp_length(anchor_top, min_val=chart_top, max_val=chart_bottom - bar_h)
-    conn_y = clamp_length(end_y, min_val=chart_top, max_val=chart_bottom - CONNECTOR_THICKNESS)
+    edge_y = bar_top if step.is_upward else Length(bar_top + bar_h)
+    conn_y = clamp_length(edge_y, min_val=chart_top, max_val=chart_bottom - CONNECTOR_THICKNESS)
     return bar_top, bar_h, conn_y
 
 

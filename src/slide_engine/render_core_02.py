@@ -39,7 +39,7 @@ class Core02Payload(BasePayload):
     """Payload for Agenda / Section slide (CORE-02)."""
 
     items: list[AgendaItem] = Field(
-        min_length=1, max_length=8, description="アジェンダ項目リスト (1〜8項目)"
+        min_length=1, max_length=6, description="アジェンダ項目リスト (1〜6項目)"
     )
 
 
@@ -50,27 +50,25 @@ _AGENDA_ITEMS: list[dict[str, Any]] = [
         "description": "クラウドネイティブ基盤への段階的移行",
         "is_active": i == 1,
     }
-    for i in range(1, 9)
+    for i in range(1, 7)
 ]
 
 SPEC = TemplateSpec(
     payload_type=Core02Payload,
     supports_split=False,
     description="Agenda / Section",
-    summary_ja="目次・セクション中扉・現在地ハイライト (1〜8項目)",
+    summary_ja="目次・セクション中扉・現在地ハイライト (1〜6項目)",
     sample_payload={"items": _AGENDA_ITEMS[:4]},
     secondary_sample_payload={"items": _AGENDA_ITEMS},
     layout_type="agenda",
-    secondary_mode_label="高密度 (8項目)",
+    secondary_mode_label="高密度 (6項目)",
 )
 
 BADGE_WIDTH = Inches(0.850)
 BADGE_HEIGHT = Inches(0.420)
 DEFAULT_MAX_GAP_RATIO: Final[float] = 0.03
-GAP_RATIO_THRESHOLDS: Final[tuple[tuple[int, float], ...]] = (
-    (7, 0.008),
-    (5, 0.015),
-)
+DENSE_GAP_THRESHOLD: Final[int] = 5
+DENSE_MAX_GAP_RATIO: Final[float] = 0.015
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,18 +100,11 @@ AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = {
 }
 
 
-def _resolve_max_gap_ratio(num_items: int) -> float:
-    """Resolve vertical gap ratio ceiling from descending item-count thresholds."""
-    for min_items, ratio in GAP_RATIO_THRESHOLDS:
-        if num_items >= min_items:
-            return ratio
-    return DEFAULT_MAX_GAP_RATIO
-
-
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
     """Render numbered agenda items with active highlighting."""
     num_items = len(payload.items)
-    gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * _resolve_max_gap_ratio(num_items))
+    gap_ratio = DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO
+    gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * gap_ratio)
 
     for item, row_box in zip(
         payload.items, box.sub_grid(num_items, 1, Inches(0), gap), strict=True

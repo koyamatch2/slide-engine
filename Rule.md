@@ -76,7 +76,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 - 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`, `CORE-40`, `CORE-80`）に対する分割指定、`split_ratio != 0.5` の指定、または `right_template_id` と `right_payload` の片方のみの指定。
 - テーブル（`CORE-10`）における `headers` の列数と各 `rows` の要素数の不一致、`highlight_row_index` の範囲外指定。
 - チャート（`CORE-30`）における `categories` の要素数と各 `series.values` の要素数の不一致、円グラフ（`pie`）における複数系列の指定（`len(series) != 1`）。
-- KPI（`CORE-60`）のビッグナンバー数値（`value`、`Arial` 描画）における全角文字混入、およびウォーターフォール（`CORE-80`）における2ステップ目以降の合計バー（`is_total=True`）と直前までの累積和の不一致。
+- ウォーターフォール（`CORE-80`）における2ステップ目以降の合計バー（`is_total=True`）と直前までの累積和の不一致。
 - DoS攻撃やプロンプト暴走を防ぐための絶対的な異常長文字列（1フィールドあたり `1,000文字` 超：`MAX_TEXT_LEN = 1000`）。
 - 外部画像ファイルの読み込み（パストラバーサルや画像展開爆弾のリスクを根絶するため、外部画像I/Oは一切行わず、`CORE-50` の手動貼付用ガイド枠で代替する）。
 

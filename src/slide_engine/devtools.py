@@ -45,6 +45,7 @@ from slide_engine.models import (
     SlideDefinition,
     TemplateSpec,
     get_template_registry,
+    thaw_data,
 )
 
 FIELD_MARKER_REGEX = re.compile(r"__FIELD:([a-zA-Z0-9_.\[\]]+?)__", re.IGNORECASE)
@@ -58,6 +59,7 @@ SAMPLE_JAPANESE_SEED = (
     "業務プロセスの抜本的効率化を強力に牽引する。クラウドネイティブアーキテクチャの導入により運用コストを"
     "削減し、ミッションクリティカルな要件にも耐えうる高可用性と堅牢なセキュリティ統制を両立させる。"
 )
+SAMPLE_ASCII_SEED: Final[str] = "123,456.78%+90.12%-34.56%"
 
 _QUOTA_ADAPTER: Final[TypeAdapter[tuple[StrictInt, StrictInt]]] = TypeAdapter(
     tuple[StrictInt, StrictInt]
@@ -215,6 +217,7 @@ class FieldLimit:
     rec_chars: int
     is_heading: bool
     notes: str = ""
+    is_secondary_font: bool = False
 
 
 # ----------------------------------------------------------------------
@@ -222,7 +225,7 @@ class FieldLimit:
 # ----------------------------------------------------------------------
 
 
-def _transform_payload_strings(
+def transform_payload_strings(
     data: Any,
     metas: Mapping[str, FieldMeta],
     transform_fn: Callable[[str, str], str],
@@ -238,7 +241,7 @@ def _transform_payload_strings(
             return transform_fn(canonical_path, data)
         case Mapping():
             return {
-                k: _transform_payload_strings(
+                k: transform_payload_strings(
                     v,
                     metas,
                     transform_fn,
@@ -247,7 +250,7 @@ def _transform_payload_strings(
                 for k, v in data.items()
             }
         case list() | tuple():
-            return [_transform_payload_strings(item, metas, transform_fn, path) for item in data]
+            return [transform_payload_strings(item, metas, transform_fn, path) for item in data]
         case _:
             return data
 
@@ -283,7 +286,7 @@ def create_marked_payload(template_id: str, is_secondary: bool = False) -> dict[
 
     base_sample = effective_secondary_payload(spec) if is_secondary else spec.sample_payload
     metas = extract_field_metadata(spec.payload_type)
-    marked = _transform_payload_strings(
+    marked = transform_payload_strings(
         base_sample,
         metas=metas,
         transform_fn=lambda cpath, val: (
@@ -338,13 +341,18 @@ def _compute_spec_limits(
     body_h_pt: float,
     fixed_h_pt: float = 0.0,
 ) -> tuple[int, int]:
-    """Compute (max_chars, rec_chars) for a single paragraph specification."""
+    """Compute (max_chars, rec_chars) for a single paragraph specification or fail fast on overflow."""
     char_width_pt = (
         spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY
         if spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY
         else spec.font_pt
     )
-    chars_per_line = max(1, math.floor(box.width.pt / char_width_pt))
+    eff_w_pt = box.width.pt - (spec.hanging_indent_pt or 0.0)
+    chars_per_line = math.floor(eff_w_pt / char_width_pt)
+    if chars_per_line < 1:
+        raise ValueError(
+            f"Box width ({eff_w_pt:.1f}pt) cannot fit 1 char at {spec.font_pt}pt."
+        )
     line_height = spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
 
     if spec.effective_max_lines is not None:
@@ -352,10 +360,19 @@ def _compute_spec_limits(
         other_fixed_h = max(
             0.0, fixed_h_pt - (spec.effective_max_lines * line_height + space_after)
         )
-        avail_h_pt = max(0.0, box.height.pt - other_fixed_h - space_after)
-        max_lines = min(spec.effective_max_lines, max(1, math.floor(avail_h_pt / line_height)))
+        avail_h_pt = box.height.pt - other_fixed_h - space_after
+        avail_lines = math.floor(avail_h_pt / line_height)
+        if avail_lines < 1:
+            raise ValueError(
+                f"Box height ({avail_h_pt:.1f}pt) cannot fit 1 fixed line ({line_height:.1f}pt)."
+            )
+        max_lines = min(spec.effective_max_lines, avail_lines)
     else:
-        max_lines = max(1, math.floor(body_h_pt / line_height))
+        max_lines = math.floor(body_h_pt / line_height)
+        if max_lines < 1:
+            raise ValueError(
+                f"Remaining body height ({body_h_pt:.1f}pt) cannot fit 1 line ({line_height:.1f}pt)."
+            )
 
     max_chars = chars_per_line * max_lines
     safety_factor = 0.90 if spec.effective_is_heading else 0.80
@@ -468,6 +485,7 @@ def calculate_stack_limits(
                     rec_chars=m_rec,
                     is_heading=spec.effective_is_heading,
                     notes=meta.format_description(**format_kwargs) if meta else m_path,
+                    is_secondary_font=(spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY),
                 )
             )
     return results
@@ -770,90 +788,91 @@ def generate_rules_markdown(
 
 
 # ----------------------------------------------------------------------
-# 5. Visual Audit Deck Generator (visual_check_deck.pptx)
+# 5. Unified Sample & Visual Audit Deck Builders
 # ----------------------------------------------------------------------
 
 
-def generate_exact_japanese_text(target_len: int) -> str:
-    """Generate Japanese business dummy text of exactly target_len characters."""
+def generate_exact_japanese_text(target_len: int, *, ascii_only: bool = False) -> str:
+    """Generate Japanese or ASCII dummy text of exactly target_len characters."""
     if target_len <= 0:
         return ""
-    repeats = (target_len // len(SAMPLE_JAPANESE_SEED)) + 1
-    return (SAMPLE_JAPANESE_SEED * repeats)[:target_len]
+    seed = SAMPLE_ASCII_SEED if ascii_only else SAMPLE_JAPANESE_SEED
+    repeats = (target_len // len(seed)) + 1
+    return (seed * repeats)[:target_len]
 
 
 def _build_audit_payload(
     tid: str,
     spec: TemplateSpec,
     layout_mode: LayoutMode,
-    limits_map: Mapping[tuple[str, LayoutMode, str], int],
+    limits_map: Mapping[tuple[str, LayoutMode, str], FieldLimit],
 ) -> Any:
-    """Populate representative sample payload with exact recommended Japanese text lengths."""
+    """Populate representative sample payload with exact recommended text lengths."""
     raw_sample = (
         effective_secondary_payload(spec) if layout_mode == "secondary" else spec.sample_payload
     )
-    return _transform_payload_strings(
+    return transform_payload_strings(
         raw_sample,
         metas=extract_field_metadata(spec.payload_type),
         transform_fn=lambda cpath, val: (
-            generate_exact_japanese_text(rec_chars)
-            if (rec_chars := limits_map.get((tid, layout_mode, cpath))) and rec_chars > 0
+            generate_exact_japanese_text(lim.rec_chars, ascii_only=lim.is_secondary_font)
+            if (lim := limits_map.get((tid, layout_mode, cpath))) and lim.rec_chars > 0
             else val
         ),
     )
 
 
-def _build_single_and_dense_audit_slides(
-    ordered_tids: Sequence[str],
+def _build_deck_from_resolver(
     registry: Mapping[str, TemplateSpec],
-    limits_map: Mapping[tuple[str, LayoutMode, str], int],
-) -> list[SlideDefinition]:
-    """Build single full-width slides and non-split dense secondary verification slides."""
+    payload_fn: Callable[[str, TemplateSpec, LayoutMode], Any],
+    single_suffix: str,
+) -> PresentationDeck:
+    """Construct complete single, dense, and paired split verification slides from payload_fn."""
+    ordered_tids = sorted(registry.keys(), key=natural_sort_key)
     slides: list[SlideDefinition] = []
     for tid in ordered_tids:
         spec = registry[tid]
-        single_payload = _build_audit_payload(tid, spec, "single", limits_map)
-        if spec.renders_header:
-            title = f"{spec.description} 単体検証"
-            lead_text: str | None = (
-                f"{spec.description} の固定フォントおよび共通余白の視覚的境界検証。"
+        single_payload = payload_fn(tid, spec, "single")
+        if not spec.renders_header:
+            slides.append(
+                SlideDefinition(
+                    template_id=tid,
+                    title=str(single_payload.get("title", spec.description)),
+                    payload=single_payload,
+                )
             )
         else:
-            title = str(single_payload.get("title", f"{spec.description} 検証"))
-            lead_text = None
-
-        slides.append(
-            SlideDefinition(
-                template_id=tid,
-                title=title,
-                lead_text=lead_text,
-                payload=single_payload,
+            lead = (
+                spec.summary_ja.strip().splitlines()[0].strip()
+                if spec.layout_type == "body"
+                else None
             )
-        )
-
+            slides.append(
+                SlideDefinition(
+                    template_id=tid,
+                    title=f"{spec.description} — {single_suffix}",
+                    subtitle=spec.description.upper(),
+                    lead_text=lead,
+                    payload=single_payload,
+                )
+            )
         if resolve_secondary_variant(spec) == "dense":
             mode_label = spec.secondary_mode_label or "高密度"
             slides.append(
                 SlideDefinition(
                     template_id=tid,
-                    title=f"{spec.description} 検証 ({mode_label})",
-                    lead_text=f"{spec.description} ({mode_label}) の視覚的境界検証。",
-                    payload=_build_audit_payload(tid, spec, "secondary", limits_map),
+                    title=f"{spec.description} — {mode_label}",
+                    subtitle=spec.description.upper(),
+                    lead_text=(
+                        f"{spec.description} ({mode_label}) の視覚的境界検証。"
+                        if spec.layout_type == "body"
+                        else None
+                    ),
+                    payload=payload_fn(tid, spec, "secondary"),
                 )
             )
-    return slides
 
-
-def _build_split_audit_slides(
-    ordered_tids: Sequence[str],
-    registry: Mapping[str, TemplateSpec],
-    limits_map: Mapping[tuple[str, LayoutMode, str], int],
-) -> list[SlideDefinition]:
-    """Build paired horizontal split verification slides across all split-capable templates."""
-    split_tids = [
-        tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"
-    ]
-    slides: list[SlideDefinition] = []
+    split_tids = [tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"]
     for i in range(0, len(split_tids), 2):
         left_tid = split_tids[i]
         right_tid = split_tids[i + 1] if i + 1 < len(split_tids) else split_tids[0]
@@ -861,18 +880,19 @@ def _build_split_audit_slides(
         slides.append(
             SlideDefinition(
                 template_id=left_tid,
-                title=(
-                    f"左右分割配置検証: {left_tid} ({left_spec.description}) + "
-                    f"{right_tid} ({right_spec.description})"
+                title=f"左右分割: {left_spec.description} × {right_spec.description}",
+                subtitle="SPLIT LAYOUT",
+                lead_text=(
+                    f"左ペインに {left_tid}（{left_spec.description}）、"
+                    f"右ペインに {right_tid}（{right_spec.description}）を並列配置。"
                 ),
-                lead_text=f"{left_tid} と {right_tid} の左右分割ペインにおける高密度フォントおよび境界検証。",
-                payload=_build_audit_payload(left_tid, left_spec, "secondary", limits_map),
+                payload=payload_fn(left_tid, left_spec, "secondary"),
                 right_template_id=right_tid,
-                right_payload=_build_audit_payload(right_tid, right_spec, "secondary", limits_map),
+                right_payload=payload_fn(right_tid, right_spec, "secondary"),
                 split_ratio=0.5,
             )
         )
-    return slides
+    return PresentationDeck(theme_name="corporate_blue", slides=slides)
 
 
 def build_visual_audit_deck(
@@ -881,101 +901,12 @@ def build_visual_audit_deck(
 ) -> PresentationDeck:
     """Construct full visual audit presentation deck containing all verification slides."""
     target_registry = registry if registry is not None else get_template_registry()
-    limits_map = {
-        (lim.template_id, lim.layout_mode, lim.field_path): lim.rec_chars for lim in limits
-    }
-    ordered_tids = sorted(target_registry.keys(), key=natural_sort_key)
-    slides = [
-        *_build_single_and_dense_audit_slides(ordered_tids, target_registry, limits_map),
-        *_build_split_audit_slides(ordered_tids, target_registry, limits_map),
-    ]
-    return PresentationDeck(theme_name="corporate_blue", slides=slides)
-
-
-# ----------------------------------------------------------------------
-# 6. Deterministic Sample Deck Generator (examples/sample_deck.json)
-# ----------------------------------------------------------------------
-
-
-def _thaw_sample(value: Any) -> Any:
-    """Recursively convert read-only mappings and tuples into JSON-ready dicts and lists."""
-    match value:
-        case Mapping():
-            return {k: _thaw_sample(v) for k, v in value.items()}
-        case list() | tuple():
-            return [_thaw_sample(item) for item in value]
-        case _:
-            return value
-
-
-def _build_single_sample_slide(tid: str, spec: TemplateSpec) -> SlideDefinition:
-    """Build standard single-pane sample slide from a template's SSOT sample_payload."""
-    raw_single = _thaw_sample(spec.sample_payload)
-    if not spec.renders_header:
-        title = str(raw_single.get("title", spec.description))
-        return SlideDefinition(template_id=tid, title=title, payload=raw_single)
-    summary_line = spec.summary_ja.strip().splitlines()[0].strip()
-    lead_text = summary_line if spec.layout_type == "body" else None
-    return SlideDefinition(
-        template_id=tid,
-        title=f"{spec.description} — 標準サンプル",
-        subtitle=spec.description.upper(),
-        lead_text=lead_text,
-        payload=raw_single,
+    limits_map = {(lim.template_id, lim.layout_mode, lim.field_path): lim for lim in limits}
+    return _build_deck_from_resolver(
+        target_registry,
+        lambda tid, spec, mode: _build_audit_payload(tid, spec, mode, limits_map),
+        "単体境界検証",
     )
-
-
-def _build_single_and_dense_sample_slides(
-    ordered_tids: Sequence[str],
-    registry: Mapping[str, TemplateSpec],
-) -> list[SlideDefinition]:
-    """Build standard and dense sample slides across all registered templates."""
-    slides: list[SlideDefinition] = []
-    for tid in ordered_tids:
-        spec = registry[tid]
-        slides.append(_build_single_sample_slide(tid, spec))
-        if resolve_secondary_variant(spec) == "dense":
-            mode_label = spec.secondary_mode_label or "高密度"
-            slides.append(
-                SlideDefinition(
-                    template_id=tid,
-                    title=f"{spec.description} — {mode_label}",
-                    subtitle=spec.description.upper(),
-                    payload=_thaw_sample(effective_secondary_payload(spec)),
-                )
-            )
-    return slides
-
-
-def _build_split_sample_slides(
-    ordered_tids: Sequence[str],
-    registry: Mapping[str, TemplateSpec],
-) -> list[SlideDefinition]:
-    """Build paired horizontal split sample slides across all split-capable templates."""
-    split_tids = [
-        tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"
-    ]
-    slides: list[SlideDefinition] = []
-    for i in range(0, len(split_tids), 2):
-        left_tid = split_tids[i]
-        right_tid = split_tids[i + 1] if i + 1 < len(split_tids) else split_tids[0]
-        left_spec, right_spec = registry[left_tid], registry[right_tid]
-        slides.append(
-            SlideDefinition(
-                template_id=left_tid,
-                title=f"左右分割サンプル: {left_spec.description} × {right_spec.description}",
-                subtitle="SPLIT LAYOUT",
-                lead_text=(
-                    f"左ペインに {left_tid}（{left_spec.description}）、"
-                    f"右ペインに {right_tid}（{right_spec.description}）を並列配置。"
-                ),
-                payload=_thaw_sample(effective_secondary_payload(left_spec)),
-                right_template_id=right_tid,
-                right_payload=_thaw_sample(effective_secondary_payload(right_spec)),
-                split_ratio=0.5,
-            )
-        )
-    return slides
 
 
 def build_sample_deck(
@@ -983,12 +914,13 @@ def build_sample_deck(
 ) -> PresentationDeck:
     """Construct deterministic E2E sample deck directly from registered TemplateSpec SSOTs."""
     target_registry = registry if registry is not None else get_template_registry()
-    ordered_tids = sorted(target_registry.keys(), key=natural_sort_key)
-    slides = [
-        *_build_single_and_dense_sample_slides(ordered_tids, target_registry),
-        *_build_split_sample_slides(ordered_tids, target_registry),
-    ]
-    return PresentationDeck(theme_name="corporate_blue", slides=slides)
+    return _build_deck_from_resolver(
+        target_registry,
+        lambda _tid, spec, mode: thaw_data(
+            effective_secondary_payload(spec) if mode == "secondary" else spec.sample_payload
+        ),
+        "標準サンプル",
+    )
 
 
 def generate_sample_deck_json(

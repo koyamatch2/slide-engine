@@ -78,9 +78,10 @@ def resolve_slide_layout(prs: PresentationType, slide_type: str = "blank") -> Sl
         raise ValueError(f"Unknown slide_type: {slide_type!r}.")
     if len(prs.slide_layouts) == 0:
         raise ValueError("Presentation contains no slide layouts.")
-    for layout in prs.slide_layouts:
-        if any(target in layout.name.lower() for target in targets):
-            return layout
+    for target in targets:
+        for layout in prs.slide_layouts:
+            if target in layout.name.lower():
+                return layout
     idx = (
         0
         if slide_type == "cover" or len(prs.slide_layouts) <= _FALLBACK_BLANK_INDEX
@@ -117,7 +118,10 @@ def add_clean_slide(prs: PresentationType, slide_type: str = "blank") -> Slide:
 
 
 def render_standard_header(
-    slide: Slide, title: str, subtitle: str | None = None, lead_text: str | None = None
+    slide: Slide,
+    title: str | None = None,
+    subtitle: str | None = None,
+    lead_text: str | None = None,
 ) -> BoundingBox:
     """Render standardized corporate slide header/lead text and return remaining body box."""
     ShapeBuilder.add_styled_paragraph_stack(
@@ -212,10 +216,10 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
         try:
             base_dir = raw_dir.resolve()
             candidate = (base_dir / f"{theme_name}.pptx").resolve()
-            if base_dir.is_dir() and candidate.parent == base_dir and candidate.is_file():
-                return candidate
-        except (ValueError, OSError):
+        except ValueError:
             continue
+        if base_dir.is_dir() and candidate.parent == base_dir and candidate.is_file():
+            return candidate
     return None
 
 

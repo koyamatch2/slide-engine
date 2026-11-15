@@ -8,7 +8,7 @@ from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, model_validator
 
 from slide_engine.core_base import BoundingBox, ColorKey, ShapeBuilder
-from slide_engine.models import BasePayload, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, FiniteFloat, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -18,7 +18,9 @@ class ChartSeries(BasePayload):
     """Data series for native charts."""
 
     name: SafeText = Field(description="凡例・系列名 ({num_series}系列)")
-    values: list[float] = Field(min_length=1, max_length=20, description="系列データ数値リスト")
+    values: list[FiniteFloat] = Field(
+        min_length=1, max_length=8, description="系列データ数値リスト"
+    )
 
 
 class Core30Payload(BasePayload):
@@ -28,9 +30,9 @@ class Core30Payload(BasePayload):
         description="チャート種別 (column, bar, line, pie)"
     )
     categories: list[SafeText] = Field(
-        min_length=1, max_length=20, description="X軸カテゴリラベル ({num_cats}項目)"
+        min_length=1, max_length=8, description="X軸カテゴリラベル ({num_cats}項目)"
     )
-    series: list[ChartSeries] = Field(min_length=1, max_length=6, description="データ系列リスト")
+    series: list[ChartSeries] = Field(min_length=1, max_length=4, description="データ系列リスト")
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
@@ -62,7 +64,7 @@ SPEC = TemplateSpec(
     description="Native Chart",
     summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ)",
     sample_payload=_chart_sample(4, 2),
-    secondary_sample_payload=_chart_sample(8, 3),
+    secondary_sample_payload=_chart_sample(6, 3),
     invalid_sample_payloads=[
         {
             "chart_type": "column",

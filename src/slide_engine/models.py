@@ -12,6 +12,7 @@ from typing import Annotated, Any, Final, Literal, Self
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SerializeAsAny,
@@ -28,6 +29,7 @@ __all__ = [
     "MAX_SLIDES_PER_DECK",
     "MAX_TEXT_LEN",
     "BasePayload",
+    "FiniteFloat",
     "FrozenSample",
     "PresentationDeck",
     "SafeText",
@@ -37,13 +39,31 @@ __all__ = [
     "TemplateSpec",
     "ThemeName",
     "get_template_registry",
+    "thaw_data",
 ]
 
 MAX_SLIDES_PER_DECK: Final[int] = 100
 MAX_TEXT_LEN: Final[int] = 1000
 
-type SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_TEXT_LEN)]
-type _NonEmptyText = Annotated[SafeText, StringConstraints(min_length=1)]
+
+def _normalize_line_breaks(value: Any) -> Any:
+    if isinstance(value, str) and ("\n" in value or "\r" in value):
+        return " ".join(value.splitlines())
+    return value
+
+
+def _reject_bool_float(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("Boolean value is not valid for a numeric float field.")
+    return value
+
+
+type SafeText = Annotated[
+    str,
+    BeforeValidator(_normalize_line_breaks),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT_LEN),
+]
+type FiniteFloat = Annotated[float, BeforeValidator(_reject_bool_float)]
 type _SummaryJa = Annotated[
     SafeText,
     StringConstraints(min_length=5, pattern=r"[\u3040-\u30ff\u4e00-\u9fff]"),
@@ -58,6 +78,15 @@ def _freeze_value(value: Any) -> Any:
         return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_value(v) for v in value)
+    return value
+
+
+def thaw_data(value: Any) -> Any:
+    """Recursively convert read-only mappings and sequences into mutable dicts and lists."""
+    if isinstance(value, Mapping):
+        return {k: thaw_data(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [thaw_data(v) for v in value]
     return value
 
 
@@ -97,14 +126,14 @@ class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
 
     payload_type: type[BasePayload]
-    description: _NonEmptyText
+    description: SafeText
     summary_ja: _SummaryJa
     sample_payload: FrozenSample
     supports_split: bool = True
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: FrozenSample | None = None
-    secondary_mode_label: _NonEmptyText | None = None
+    secondary_mode_label: SafeText | None = None
     invalid_sample_payloads: Annotated[Sequence[FrozenSample], AfterValidator(tuple)] = ()
 
     @model_validator(mode="after")
@@ -135,8 +164,8 @@ class SlideDefinition(StrictModel):
     """Complete specification for a single presentation slide."""
 
     template_id: SafeText
-    title: SafeText = Field(
-        default="",
+    title: SafeText | None = Field(
+        default=None,
         description="スライドメインタイトル (20pt, 1〜2行、端的な結論)",
     )
     subtitle: SafeText | None = Field(
@@ -150,7 +179,7 @@ class SlideDefinition(StrictModel):
     payload: SerializeAsAny[BasePayload]
     right_template_id: SafeText | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None
-    split_ratio: float = Field(default=0.5, ge=0.25, le=0.75)
+    split_ratio: FiniteFloat = Field(default=0.5, ge=0.5, le=0.5)
 
     @field_validator("payload", "right_payload", mode="before")
     @classmethod

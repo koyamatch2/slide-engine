@@ -77,6 +77,7 @@ _SAMPLE_CORE40: dict[str, Any] = {
 
 SPEC = TemplateSpec(
     payload_type=Core40Payload,
+    supports_split=False,
     description="2x2 Matrix",
     summary_ja="縦軸・横軸ラベル付き4象限ポジショニングマップ",
     sample_payload=_SAMPLE_CORE40,
