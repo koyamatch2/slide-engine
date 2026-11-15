@@ -70,22 +70,24 @@ type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+
 type SlideLayoutType = Literal["cover", "agenda", "body"]
 
 
+def _repack_containers(value: Any, *, freeze: bool) -> Any:
+    if isinstance(value, Mapping):
+        cls = MappingProxyType if freeze else dict
+        return cls({k: _repack_containers(v, freeze=freeze) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        seq_cls = tuple if freeze else list
+        return seq_cls(_repack_containers(v, freeze=freeze) for v in value)
+    return value
+
+
 def _freeze_value(value: Any) -> Any:
     """Recursively convert mappings and sequences into standard read-only containers."""
-    if isinstance(value, Mapping):
-        return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze_value(v) for v in value)
-    return value
+    return _repack_containers(value, freeze=True)
 
 
 def thaw_data(value: Any) -> Any:
     """Recursively convert read-only mappings and sequences into mutable dicts and lists."""
-    if isinstance(value, Mapping):
-        return {k: thaw_data(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [thaw_data(v) for v in value]
-    return value
+    return _repack_containers(value, freeze=False)
 
 
 type FrozenSample = Annotated[Mapping[str, Any], AfterValidator(_freeze_value)]
@@ -165,16 +167,13 @@ class SlideDefinition(StrictModel):
 
     template_id: SafeText
     title: SafeText | None = Field(
-        default=None,
-        description="スライドメインタイトル (20pt, 1〜2行、端的な結論)",
+        default=None, description="スライドメインタイトル (20pt, 1〜2行、端的な結論)"
     )
     subtitle: SafeText | None = Field(
-        default=None,
-        description="カテゴリ・トラッカー表示 (10pt, 英大文字推奨)",
+        default=None, description="カテゴリ・トラッカー表示 (10pt, 英大文字推奨)"
     )
     lead_text: SafeText | None = Field(
-        default=None,
-        description="要約・示唆リード文 (10.5pt, 1行厳守)",
+        default=None, description="要約・示唆リード文 (10.5pt, 1行厳守)"
     )
     payload: SerializeAsAny[BasePayload]
     right_template_id: SafeText | None = None
@@ -205,14 +204,9 @@ class SlideDefinition(StrictModel):
         if not registry[self.template_id].renders_header and any(
             v is not None for v in (self.title, self.subtitle, self.lead_text)
         ):
-            raise ValueError(
-                f"Template '{self.template_id}' does not render standard headers "
-                "(title, subtitle, and lead_text must be omitted)."
-            )
+            raise ValueError(f"Template '{self.template_id}' forbids title/subtitle/lead_text.")
         if (self.right_template_id is None) != (self.right_payload is None):
-            raise ValueError(
-                "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
-            )
+            raise ValueError("'right_template_id' and 'right_payload' must be paired.")
         if self.right_template_id is not None:
             for tid in (self.template_id, self.right_template_id):
                 if not registry[tid].supports_split:
@@ -232,26 +226,21 @@ def get_template_registry() -> Mapping[str, TemplateSpec]:
     """Lazily discover and return an immutable mapping of all template plugin specifications."""
     registry: dict[str, TemplateSpec] = {}
     for file_path in sorted(
-        Path(__file__).resolve().parent.glob("render_core_*.py"),
-        key=natural_sort_key,
+        Path(__file__).resolve().parent.glob("render_core_*.py"), key=natural_sort_key
     ):
         module_name = file_path.stem
         suffix = module_name.removeprefix("render_core_")
         if not (suffix.isascii() and suffix.isdigit()) or int(suffix) <= 0:
-            raise ValueError(f"Invalid or forbidden template module number in '{module_name}'.")
+            raise ValueError(f"Invalid template module number in '{module_name}'.")
         try:
             mod = importlib.import_module(f"slide_engine.{module_name}")
         except Exception as exc:
             raise RuntimeError(f"Failed to import template module '{module_name}': {exc}") from exc
         spec = getattr(mod, "SPEC", None)
         if not isinstance(spec, TemplateSpec):
-            raise ValueError(
-                f"Module '{module_name}' must export a valid 'SPEC: TemplateSpec' attribute."
-            )
+            raise ValueError(f"Module '{module_name}' must export 'SPEC: TemplateSpec'.")
         if spec.payload_type.__module__ != mod.__name__:
-            raise ValueError(
-                f"Module '{module_name}' SPEC.payload_type must be defined in '{mod.__name__}'."
-            )
+            raise ValueError(f"'{module_name}' SPEC.payload_type must be in '{mod.__name__}'.")
         registry[f"CORE-{suffix}"] = spec
     if not registry:
         raise RuntimeError("No template plugins discovered.")

@@ -91,10 +91,12 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
         ShapeBuilder.add_styled_textbox(
             slide,
             meta_box,
-            "  |  ".join(meta_parts),
-            font_pt=SlideMaster.FONT_PT_SUBTITLE,
-            color_key="text_muted",
-            bold=True,
-            max_lines=1,
-            is_heading=False,
+            ParagraphSpec(
+                "  |  ".join(meta_parts),
+                SlideMaster.FONT_PT_SUBTITLE,
+                "text_muted",
+                bold=True,
+                max_lines=1,
+                is_heading=False,
+            ),
         )

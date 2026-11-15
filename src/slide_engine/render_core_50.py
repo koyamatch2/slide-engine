@@ -8,7 +8,7 @@ from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches
 from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
+from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -45,21 +45,25 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
     ShapeBuilder.add_styled_textbox(
         slide,
         frame_box,
-        f"[ 画像・図解配置エリア: {payload.placeholder_label} ]",
-        font_pt=SlideMaster.FONT_PT_CARD_TITLE,
-        color_key="text_muted",
-        bold=True,
-        alignment=PP_ALIGN.CENTER,
-        max_lines=1,
-        is_heading=False,
+        ParagraphSpec(
+            f"[ 画像・図解配置エリア: {payload.placeholder_label} ]",
+            SlideMaster.FONT_PT_CARD_TITLE,
+            "text_muted",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=1,
+            is_heading=False,
+        ),
     )
     if payload.caption and caption_box is not None:
         ShapeBuilder.add_styled_textbox(
             slide,
             caption_box,
-            f"※ {payload.caption}",
-            font_pt=SlideMaster.FONT_PT_CAPTION,
-            color_key="text_muted",
-            alignment=PP_ALIGN.LEFT,
-            max_lines=2,
+            ParagraphSpec(
+                f"※ {payload.caption}",
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                alignment=PP_ALIGN.LEFT,
+                max_lines=2,
+            ),
         )

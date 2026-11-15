@@ -155,10 +155,11 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 
 1. **デザインの単一情報源化 (`Ruff TID251`):**
    - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。すべての色指定は `ColorKey` / `SlideMaster.COLORS`、すべてのポイントサイズ指定は `SlideMaster.FONT_PT_*` 等の `float` トークンから `ShapeBuilder` プリミティブを経由させる。
-2. **認知的・循環的複雑度の制限 (`Ruff C901`):**
-   - すべての関数の McCabe 循環的複雑度を **10以下（`max-complexity = 10`）** に制限する。
-3. **カプセル化の保護 (`Ruff SLF001`) と厳格型検査 (`Mypy --strict`):**
-   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスを禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
+2. **認知的複雑度・引数・過剰防衛の制限 (`Ruff C901, PLR0913, SIM, RET, TRY301`):**
+   - すべての関数の McCabe 循環的複雑度を **10以下（`max-complexity = 10`）**、実引数を **6個以下（`max-args = 6`）** に制限し、バケツリレー的な細切れ関数分割・未使用引数（`ARG`）・冗長分岐（`SIM`/`PIE`/`RET`/`TRY301`）を機械的に禁止する。
+3. **カプセル化・厳格型検査とデッドコード禁止 (`Ruff SLF001`, `Mypy --strict`, AST検査):**
+   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスおよびテストから呼ぶための「`_` 剥がし公開化」を禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
+   - `tests/test_engine.py` の AST 検査により、`src/slide_engine/` 内で未参照のデッドシンボル・未使用トークン、一度も上書きされない（または常に渡される）死にデフォルト引数、およびファイル別行数（LOC）上限の超過を自動検知して遮断する。
 4. **開発ツールによる派生成果物の完全同期統制:**
    - `SlideMaster` の定数や各テンプレートの追加・修正・削除を行った場合、`python -m slide_engine.devtools`（または `.githooks/pre-commit`）によって最新の `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ、および `artifacts/visual_check_deck.pptx` を一括同期し、CI の `--check` およびテストスイートでゼロドリフトを保証しなければならない。
 5. **可観測性原則 (Observability) と終了コード規約:**

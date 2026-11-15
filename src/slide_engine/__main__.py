@@ -55,27 +55,16 @@ def _save_presentation(prs: PresentationType, output_file: str | None) -> None:
 def main() -> None:
     """Execute slide-engine CLI pipeline."""
     parser = argparse.ArgumentParser(
-        description="Slide Engine - Production automated PowerPoint generation CLI",
+        description="Slide Engine - Production automated PowerPoint generation CLI"
     )
-    parser.add_argument(
-        "-i",
-        "--input",
-        dest="input_file",
-        help="Path to input JSON specification file (defaults to STDIN)",
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        dest="output_file",
-        help="Path to output .pptx file (defaults to STDOUT)",
-    )
-
+    for flags, dest, help_text in (
+        (("-i", "--input"), "input_file", "Input JSON file path (defaults to STDIN)"),
+        (("-o", "--output"), "output_file", "Output .pptx file path (defaults to STDOUT)"),
+    ):
+        parser.add_argument(*flags, dest=dest, help=help_text)
     args = parser.parse_args()
-
-    # 1. Read input JSON payload
     deck = _load_deck(args.input_file)
 
-    # 2. Generate presentation
     try:
         prs, summary = generate_presentation(deck)
     except MasterAssetError as exc:
@@ -85,11 +74,8 @@ def main() -> None:
         sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
         sys.exit(2)
 
-    # Emit telemetry to STDERR conforming to Observability rules
     sys.stderr.write(json.dumps(summary) + "\n")
     sys.stderr.flush()
-
-    # 3. Output PowerPoint binary
     _save_presentation(prs, args.output_file)
     sys.exit(0)
 

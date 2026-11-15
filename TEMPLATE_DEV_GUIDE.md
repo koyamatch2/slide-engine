@@ -30,17 +30,17 @@
 2. **座標型と二重スケーリングの厳禁（最重要バグ防止）:**
    - ❌ `Inches(box.left + Inches(0.200))` は**重大バグ**。`box.left` はすでに EMU 単位の `Length` 型であるため、加算結果を `Inches()` に渡すと 914,400 倍に巨大化してスライド外へ飛び出す。
    - ⭕ EMU 同士の加算・減算・乗除算の結果は、必ず **`Length(int(...))`** でラップして `BoundingBox` に渡せ。
-3. **関数名と3引数シグネチャの完全一致（ディスパッチ構築時 Fail-Fast 検証）:**
+3. **関数名と3引数シグネチャの完全一致（ディスパッチ構築時検証 & 静的型検査）:**
    - ファイル名は `src/slide_engine/render_core_{小文字ID}.py`（例：`render_core_40.py`）。
-   - エントリーポイント関数名は `render_core_{小文字ID}`（例：`render_core_40`）。
-   - 引数名・順序・型アノテーションは **`(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None`** に完全一致させよ。違反すると `build_dynamic_dispatch_table()` が即座に `TypeError` を送出する。
+   - エントリーポイント関数名は `render_core_{小文字ID}`（例：`render_core_40`）。関数が見つからない・呼び出し不可の場合は `build_dynamic_dispatch_table()` が `ValueError` を送出する。
+   - 引数名・順序・型アノテーションは **`(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None`** に一致させ、`mypy --strict` で検証せよ。
 4. **`BoundingBox` 相対座標計算と幾何封じ込めの厳守（1 EMU 許容誤差）:**
    - スライドのヘッダー、リード文（`lead_text`）、および左右分割（`split_horizontal`）は上位の `controller.py` が処理し、描画可能な残り領域が `box: BoundingBox` として渡される。
    - 図形やテキストを配置する際は、**必ず `box.left`, `box.top`, `box.width`, `box.height` を起点とした相対座標**で計算せよ。`BoundingBox` は非正寸法や二重スケーリング座標を生成時点で `ValueError` として拒否する。
    - **幾何封じ込め（1 EMU 許容誤差）の絶対遵守**: レンダラーが生成するすべての図形（Shape）は、渡された `box` の四辺から **1 EMU もはみ出してはならない**（`shape.left >= box.left - 1`, `shape.right <= box.right + 1` 等）。テストスイートの不変条件検査 `test_plugin_geometry_and_typography_invariants` で厳格に検証される。
-5. **McCabe 循環的複雑度 10以下（Ruff `C901`）とプライベート保護（`SLF001`）:**
-   - 1つの関数の循環的複雑度は最大 **10**（`max-complexity = 10`）に制限されている。条件分岐やループが深くなる場合は、単一責任のヘルパー関数に分割せよ。
-   - 外部モジュールのプライベートメンバ（`_` 始まり）にアクセスしてはならない。
+5. **複雑度・引数上限（`C901`, `PLR0913`）・構造統制（`SLF001`, `SIM`, AST検査）:**
+   - 1つの関数の循環的複雑度は最大 **10**（`max-complexity = 10`）、実引数は最大 **6個**（`max-args = 6`）に制限されている。条件分岐が深い場合は、バケツリレー的引数渡しを避けてデータ構造や単一責任ヘルパーで整理せよ。
+   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセス、テストのための内部関数公開化、`src/` 内デッドシンボル／死にデフォルト引数、およびファイル別 LOC 上限の超過は禁止されている。
 6. **厳格な型アノテーション（Mypy `--strict`）:**
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（ヘルパー関数含む）に完全な型ヒントを付与せよ。
 7. **文字数制限型の独自定義禁止と `TemplateSpec` による自動検証:**
@@ -120,8 +120,7 @@ class SlideMaster:
 inner_box = card_box.inset(
     SlideMaster.CARD_PADDING_X,
     SlideMaster.CARD_PADDING_Y,
-    max_ratio_x=0.08,
-    max_ratio_y=0.08,
+    max_ratio_y=0.15,
 )
 
 # 2. 固定高さ・固定幅による2領域分割（上下・左右の非対称分割）
@@ -137,7 +136,6 @@ grid_cells = box.adaptive_grid(
     num_items=len(payload.steps),
     min_col_width=MIN_STEP_COL_WIDTH,
     gap_x=SlideMaster.GRID_GAP,
-    gap_y=SlideMaster.GRID_GAP,
     balance_rows=False,
 )
 ```
@@ -168,9 +166,7 @@ class ParagraphSpec:
     @property
     def effective_max_lines(self) -> int | None:
         """Resolve explicit line limit (1 for headings by default unless overridden)."""
-        if self.max_lines is not None:
-            return self.max_lines
-        return 1 if self.effective_is_heading else None
+        return self.max_lines or (1 if self.effective_is_heading else None)
 ```
 
 - **組版メタデータの明示:**
@@ -200,15 +196,19 @@ ShapeBuilder.add_styled_card(
 # 2. 単体のカード背景図形のみ追加する場合 (ColorKey を直接指定可能)
 ShapeBuilder.add_card(slide, card_box, bg_color="bg_light", border_color="border")
 
-# 3. 単一テキストボックスの描画 (内部で add_styled_paragraph_stack に委譲される)
+# 3. 単一テキストボックスの描画 (上下中央揃えで add_styled_paragraph_stack に委譲される)
 ShapeBuilder.add_styled_textbox(
     slide,
     axis_box,
-    f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
-    font_pt=SlideMaster.FONT_PT_SUBTITLE,
-    color_key="secondary",
-    bold=True,
-    alignment=PP_ALIGN.CENTER,
+    ParagraphSpec(
+        f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
+        font_pt=SlideMaster.FONT_PT_SUBTITLE,
+        color_key="secondary",
+        bold=True,
+        alignment=PP_ALIGN.CENTER,
+        max_lines=1,
+        is_heading=False,
+    ),
 )
 
 # 4. スタイル付きテーブルの描画 (CORE-10 等)
@@ -243,7 +243,7 @@ ShapeBuilder.add_chart(
    - `secondary_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
    - `invalid_sample_payloads`: `@model_validator` 等の複合・相関制約を検証するための異常系サンプルリスト。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`、`TemplateSpec` 定義時に自動検証される）**。
    - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (6項目)"`、`CORE-80` では `"高密度 (8ステップ)"`）。
-   - `resolve_secondary_variant(spec)` / `has_secondary_layout(spec)`（`devtools.py`）: セカンダリ配置種別を `"split"`・`"dense"`・`"none"` の3区分に正規化・判定するヘルパー関数。
+   - セカンダリ配置種別の自動判定: `devtools.py` は `supports_split=True` を「左右分割 (split)」、`supports_split=False` かつ `secondary_sample_payload` 指定ありを「高密度 (dense)」、それ以外を「単体のみ (none)」として自動判定する。
 
 ---
 
@@ -411,11 +411,15 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
     ShapeBuilder.add_styled_textbox(
         slide,
         axis_box,
-        f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
-        font_pt=SlideMaster.FONT_PT_SUBTITLE,
-        color_key="secondary",
-        bold=True,
-        alignment=PP_ALIGN.CENTER,
+        ParagraphSpec(
+            f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
+            SlideMaster.FONT_PT_SUBTITLE,
+            "secondary",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=1,
+            is_heading=False,
+        ),
     )
 
     gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * 0.04)
@@ -437,7 +441,6 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                 ),
                 ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],
-            max_ratio_y=0.08,
         )
 ```
 
@@ -454,7 +457,7 @@ python -m slide_engine.devtools
 # 2. Mypy 厳格型チェック (strict mode)
 mypy src tests
 
-# 3. Ruff リンター & フォーマット検査 (TID251, C901, SLF001, ARG, PLR2004 等)
+# 3. Ruff リンター & フォーマット検査 (TID251, C901, PLR0913, SLF001, ARG, SIM, RET 等)
 ruff check src tests
 ruff format --check src tests
 

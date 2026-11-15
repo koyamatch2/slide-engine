@@ -83,39 +83,25 @@ class _AgendaRowStyle:
 
 
 AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = {
-    True: _AgendaRowStyle(
-        card_bg="primary",
-        card_border="primary",
-        badge="accent",
-        title="text_light",
-        description="bg_light",
-    ),
-    False: _AgendaRowStyle(
-        card_bg="bg_light",
-        card_border="border",
-        badge="secondary",
-        title="text_dark",
-        description="text_muted",
-    ),
+    True: _AgendaRowStyle("primary", "primary", "accent", "text_light", "bg_light"),
+    False: _AgendaRowStyle("bg_light", "border", "secondary", "text_dark", "text_muted"),
 }
 
 
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
     """Render numbered agenda items with active highlighting."""
     num_items = len(payload.items)
-    gap_ratio = DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO
-    gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * gap_ratio)
+    gap = clamp_length(
+        SlideMaster.GRID_GAP,
+        max_val=box.height
+        * (DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO),
+    )
 
     for item, row_box in zip(
         payload.items, box.sub_grid(num_items, 1, Inches(0), gap), strict=True
     ):
         style = AGENDA_ROW_STYLES[item.is_active]
-        ShapeBuilder.add_card(
-            slide,
-            row_box,
-            bg_color=style.card_bg,
-            border_color=style.card_border,
-        )
+        ShapeBuilder.add_card(slide, row_box, style.card_bg, style.card_border)
         inner = row_box.inset(
             SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y, max_ratio_y=0.15
         )
@@ -130,13 +116,15 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
         ShapeBuilder.add_styled_textbox(
             slide,
             badge_box,
-            str(item.number),
-            font_pt=SlideMaster.FONT_PT_CARD_TITLE,
-            color_key=style.badge,
-            bold=True,
-            alignment=PP_ALIGN.CENTER,
-            max_lines=1,
-            is_heading=False,
+            ParagraphSpec(
+                item.number,
+                SlideMaster.FONT_PT_CARD_TITLE,
+                style.badge,
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                max_lines=1,
+                is_heading=False,
+            ),
         )
         ShapeBuilder.add_styled_paragraph_stack(
             slide,

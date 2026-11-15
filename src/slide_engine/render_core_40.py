@@ -93,13 +93,15 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
     ShapeBuilder.add_styled_textbox(
         slide,
         axis_box,
-        f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
-        font_pt=SlideMaster.FONT_PT_SUBTITLE,
-        color_key="secondary",
-        bold=True,
-        alignment=PP_ALIGN.CENTER,
-        max_lines=1,
-        is_heading=False,
+        ParagraphSpec(
+            f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
+            SlideMaster.FONT_PT_SUBTITLE,
+            "secondary",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=1,
+            is_heading=False,
+        ),
     )
 
     gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * 0.04)
@@ -121,5 +123,4 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                 ),
                 ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],
-            max_ratio_y=0.08,
         )
