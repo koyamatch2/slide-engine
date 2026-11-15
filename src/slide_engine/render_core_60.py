@@ -19,7 +19,8 @@ class KpiMetric(BasePayload):
     """Metric item for KPI summary card."""
 
     value: SafeText = Field(
-        description="KPI実績数値 (ビッグナンバー・半角英数記号推奨)",
+        pattern=r"^[\x20-\x7e]+$",
+        description="KPI実績数値 (ビッグナンバー・半角英数記号のみ)",
         json_schema_extra={"quota": [10, 8]},
     )
     unit: SafeText | None = Field(

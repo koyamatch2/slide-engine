@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final, Self
 
 from pptx.enum.text import PP_ALIGN
-from pydantic import Field, model_validator
+from pydantic import Field, StrictInt, model_validator
 
 from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
@@ -23,7 +23,7 @@ class Core10Payload(BasePayload):
     rows: list[list[SafeText]] = Field(
         min_length=1, max_length=10, description="テーブルデータセル ({num_cols}列 × {num_rows}行)"
     )
-    highlight_row_index: int | None = Field(
+    highlight_row_index: StrictInt | None = Field(
         default=None, ge=0, description="強調表示する行インデックス (0始まり)"
     )
 

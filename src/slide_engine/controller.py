@@ -216,10 +216,14 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
         try:
             base_dir = raw_dir.resolve()
             candidate = (base_dir / f"{theme_name}.pptx").resolve()
+            if base_dir.is_dir() and candidate.parent == base_dir and candidate.is_file():
+                return candidate
         except ValueError:
             continue
-        if base_dir.is_dir() and candidate.parent == base_dir and candidate.is_file():
-            return candidate
+        except OSError as exc:
+            raise MasterAssetError(
+                f"Failed to access master asset '{theme_name}.pptx' in '{raw_dir}': {exc}"
+            ) from exc
     return None
 
 

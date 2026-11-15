@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from pptx.util import Inches
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 class ProcessStep(BasePayload):
     """Step definition for Process Flow."""
 
-    step_number: int = Field(ge=1, le=10, description="ステップ番号 (1〜10)")
+    step_number: StrictInt = Field(ge=1, le=10, description="ステップ番号 (1〜10)")
     title: SafeText = Field(description="プロセスステップ見出し")
     description: SafeText = Field(description="プロセスステップ説明本文")
 

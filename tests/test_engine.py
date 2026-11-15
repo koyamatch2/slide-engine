@@ -20,10 +20,10 @@ import io
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args, get_origin
 
 import pytest
 from pptx import Presentation
@@ -49,6 +49,7 @@ from slide_engine.models import (
     SlideDefinition,
     TemplateSpec,
     get_template_registry,
+    thaw_data,
 )
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
@@ -64,7 +65,8 @@ EMU_TOL: Final[int] = 1
 LINE_SPACING_TOL: Final[int] = 10
 LONG_TEXT_LEN: Final[int] = 300
 MIN_DENSE_COUNT: Final[int] = 2
-MIN_QUOTA_FLOOR: Final[int] = 2
+MIN_USABILITY_REC_CHARS: Final[int] = 5
+EXPECTED_TEST_COUNT: Final[int] = 5
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1
 CLI_EXIT_IO_ERROR: Final[int] = 3
 
@@ -89,51 +91,88 @@ FORBIDDEN_TID_RE: Final[re.Pattern[str]] = re.compile(r"^CORE-(?!COMMON$)[A-Z0-9
 # ======================================================================
 
 
-def _thaw(v: Any) -> Any:
-    if isinstance(v, Mapping):
-        return {k: _thaw(val) for k, val in v.items()}
-    return [_thaw(x) for x in v] if isinstance(v, (list, tuple)) else v
-
-
-def _map_floats(data: Any, model_cls: type[BasePayload], fn: Callable[[float], float]) -> Any:
+def _map_numbers(
+    data: Any,
+    model_cls: type[BasePayload],
+    fn: Callable[[Any], Any],
+    targets: tuple[type, ...] = (float,),
+) -> Any:
     if not isinstance(data, Mapping):
-        return _thaw(data)
+        return thaw_data(data)
     out: dict[str, Any] = {}
     for k, v in data.items():
         finfo = model_cls.model_fields.get(k)
         sub_cls = devtools.unwrap_model_type(finfo.annotation) if finfo else None
         if finfo is not None and any(
-            t is float for t in devtools.iter_annotation_targets(finfo.annotation)
+            t in targets for t in devtools.iter_annotation_targets(finfo.annotation)
         ):
-            out[k] = [fn(float(x)) for x in v] if isinstance(v, (list, tuple)) else fn(float(v))
+            out[k] = [fn(x) for x in v] if isinstance(v, (list, tuple)) else fn(v)
         elif sub_cls is not None:
             out[k] = (
-                _map_floats(v, sub_cls, fn)
+                _map_numbers(v, sub_cls, fn, targets)
                 if isinstance(v, Mapping)
-                else [_map_floats(x, sub_cls, fn) for x in v]
+                else [_map_numbers(x, sub_cls, fn, targets) for x in v]
             )
         else:
-            out[k] = _thaw(v)
+            out[k] = thaw_data(v)
     return out
 
 
-def _mutate_strings(data: Any, model_cls: type[BasePayload], target_len: int) -> Any:
-    metas, rep = devtools.extract_field_metadata(model_cls), "あ" * target_len
+def _mutate_strings(
+    data: Any, model_cls: type[BasePayload], target_len: int, *, ascii_fill: str = "A"
+) -> Any:
+    metas = devtools.extract_field_metadata(model_cls)
+    return devtools.transform_payload_strings(
+        data,
+        metas,
+        lambda p, _: (ascii_fill if (m := metas.get(p)) and m.ascii_only else "あ") * target_len,
+    )
 
-    def _walk(node: Any, path: str = "") -> Any:
-        if isinstance(node, str):
-            return node if ((m := metas.get(path)) is not None and m.is_literal) else rep
-        if isinstance(node, Mapping):
-            return {k: _walk(v, f"{path}.{k}" if path else k) for k, v in node.items()}
-        return [_walk(x, path) for x in node] if isinstance(node, (list, tuple)) else node
 
-    return _walk(data)
+def _shrink_lists_to_min(data: Any, model_cls: type[BasePayload] | None, finfo: Any = None) -> Any:
+    if isinstance(data, Mapping):
+        out: dict[str, Any] = {}
+        for k, v in data.items():
+            sub_f = model_cls.model_fields.get(k) if model_cls else None
+            sub_c = devtools.unwrap_model_type(sub_f.annotation) if sub_f else None
+            out[k] = _shrink_lists_to_min(v, sub_c, sub_f)
+        return out
+    if isinstance(data, (list, tuple)):
+        min_len = max(
+            (m.min_length for m in (finfo.metadata if finfo else ()) if hasattr(m, "min_length")),
+            default=1,
+        )
+        return [_shrink_lists_to_min(x, model_cls) for x in data[:min_len]]
+    return data
+
+
+def _literal_choices(annotation: Any) -> tuple[Any, ...]:
+    return tuple(
+        v
+        for t in devtools.iter_annotation_targets(annotation)
+        if get_origin(t) is Literal
+        for v in get_args(t)
+    )
+
+
+def _iter_literal_variants(
+    data: Mapping[str, Any], model_cls: type[BasePayload]
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    for k, finfo in model_cls.model_fields.items():
+        if k not in data:
+            continue
+        for choice in _literal_choices(finfo.annotation):
+            if choice != data[k]:
+                yield f"{k}_{choice}", {**data, k: choice}
+        if (sub := devtools.unwrap_model_type(finfo.annotation)) and isinstance(data[k], Mapping):
+            for name, sub_dict in _iter_literal_variants(data[k], sub):
+                yield f"{k}.{name}", {**data, k: sub_dict}
 
 
 def _strip_optionals(data: Any, model_cls: type[BasePayload]) -> Any:
     if not isinstance(data, Mapping):
-        return _thaw(data)
-    res: dict[str, Any] = _thaw(data)
+        return thaw_data(data)
+    res: dict[str, Any] = thaw_data(data)
     for k, v in list(res.items()):
         if (f := model_cls.model_fields.get(k)) and (
             sub := devtools.unwrap_model_type(f.annotation)
@@ -189,6 +228,7 @@ def _find_hardcoded_tids(tree: ast.AST) -> list[tuple[int, str]]:
 
 
 def _assert_test_suite_universal_purity(tests_dir: Path) -> None:
+    test_count = 0
     for test_file in sorted(tests_dir.rglob("*.py")):
         tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
         for target_mod, imported_names in _extract_internal_imports(tree):
@@ -196,6 +236,14 @@ def _assert_test_suite_universal_purity(tests_dir: Path) -> None:
             priv = [n for n in imported_names if n.startswith("_") and not n.endswith("__")]
             assert not priv, f"Private import in {test_file.name}: {priv}"
         assert not _find_hardcoded_tids(tree), f"Hardcoded CORE-XX in {test_file.name}"
+        test_count += sum(
+            1
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+        )
+    assert test_count == EXPECTED_TEST_COUNT, (
+        f"Expected {EXPECTED_TEST_COUNT} test_* definitions, got {test_count}"
+    )
 
 
 # ======================================================================
@@ -268,7 +316,7 @@ def _extract_slide_typography(shapes: Sequence[Any], tid: str, ctx: str) -> list
 
 
 def _build_mutations(spec: TemplateSpec, is_secondary: bool) -> dict[str, BasePayload]:
-    base = _thaw(
+    base = thaw_data(
         devtools.effective_secondary_payload(spec) if is_secondary else spec.sample_payload
     )
     cls = spec.payload_type
@@ -278,14 +326,23 @@ def _build_mutations(spec: TemplateSpec, is_secondary: bool) -> dict[str, BasePa
         "300_chars": cls.model_validate(_mutate_strings(base, cls, LONG_TEXT_LEN)),
         "opt_stripped": cls.model_validate(_strip_optionals(base, cls)),
     }
+    min_base = _shrink_lists_to_min(base, cls)
+    min_variants = _iter_literal_variants(min_base, cls) if min_base != base else ()
+    candidates: list[tuple[str, Any]] = [
+        *([("min_elems", min_base)] if min_base != base else []),
+        *((f"std_{n}", d) for n, d in _iter_literal_variants(base, cls)),
+        *((f"min_{n}", d) for n, d in min_variants),
+    ]
     for name, seq in (("num_zero", [0.0]), ("num_mixed_neg", [-100.0, 50.0, 0.0, -0.01, 100.0])):
         it = iter(seq * 100)
-        cand = _map_floats(base, cls, lambda _: next(it))  # noqa: B023
+        cand = _map_numbers(base, cls, lambda _: next(it))  # noqa: B023
         if cand != base:
-            try:
-                muts[name] = cls.model_validate(cand)
-            except ValidationError:
-                pass
+            candidates.append((name, cand))
+    for name, cand in candidates:
+        try:
+            muts[name] = cls.model_validate(cand)
+        except ValidationError:
+            pass
     return muts
 
 
@@ -295,33 +352,31 @@ def _capture_and_verify_stack_budgets(
     box: BoundingBox,
     tid: str,
     mode: Literal["single", "secondary"],
-    metas: Mapping[str, devtools.FieldMeta],
+    metas: dict[str, devtools.FieldMeta],
 ) -> dict[str, devtools.FieldLimit]:
     """Capture field limits while verifying per-paragraph multi-marker budget conservation."""
     captured: list[devtools.FieldLimit] = []
 
     def _hook(b: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
+        def _calc(
+            s: Sequence[ParagraphSpec], m: dict[str, devtools.FieldMeta] = metas
+        ) -> list[devtools.FieldLimit]:
+            return devtools.calculate_stack_limits(b, s, tid, mode, m, {})
+
         active = [s for s in specs if s.text and s.text.strip()]
-        captured.extend(devtools.calculate_stack_limits(b, active, tid, mode, dict(metas), {}))
+        captured.extend(_calc(active))
         for idx in range(len(active)):
-            only_this = devtools.calculate_stack_limits(
-                b,
-                [x if i == idx else replace(x, text="x") for i, x in enumerate(active)],
-                tid,
-                mode,
-                dict(metas),
-                {},
+            only_this = _calc(
+                [x if i == idx else replace(x, text="x") for i, x in enumerate(active)]
             )
             if len(only_this) >= MIN_DENSE_COUNT:
                 solo_specs = [
                     replace(x, text="__FIELD:__solo____" if i == idx else "x")
                     for i, x in enumerate(active)
                 ]
-                solo = devtools.calculate_stack_limits(
-                    b, solo_specs, tid, mode, {"__solo__": devtools.FieldMeta("__solo__")}, {}
-                )[0]
-                assert sum(c.max_chars for c in only_this) <= max(len(only_this), solo.max_chars)
-                assert sum(c.rec_chars for c in only_this) <= max(len(only_this), solo.rec_chars)
+                solo = _calc(solo_specs, {"__solo__": devtools.FieldMeta("__solo__")})[0]
+                assert sum(c.max_chars for c in only_this) <= solo.max_chars
+                assert sum(c.rec_chars for c in only_this) <= solo.rec_chars
 
     with observe_layout(_hook):
         render_fn(controller.add_clean_slide(controller.create_presentation()), payload_obj, box)
@@ -346,6 +401,169 @@ def _assert_deck_coverage(deck: PresentationDeck, *, verify_render: bool = False
     if verify_render:
         prs, _ = controller.generate_presentation(deck)
         assert len(prs.slides) == len(deck.slides)
+
+
+def _assert_fail_fast_contract_guards() -> None:
+    """Verify fail-fast rejection across primitives, TemplateSpec, devtools, and deck bounds."""
+    slide = controller.add_clean_slide(controller.create_presentation())
+
+    class _OkPayload(BasePayload):
+        title: SafeText = Field(description="タイトル")
+
+    class _RawStrPayload(BasePayload):
+        raw: str = Field(default="x")
+
+    base_spec: dict[str, Any] = {
+        "payload_type": _OkPayload,
+        "description": "Probe",
+        "summary_ja": "検証用ダミーテンプレート仕様",
+        "sample_payload": {"title": "OK"},
+    }
+    rep_tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
+    valid_slide = SlideDefinition.model_validate(
+        {"template_id": rep_tid, "title": "T", "payload": spec.sample_payload}
+    )
+    split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
+    base_split = {
+        "template_id": split_tids[0],
+        "payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tids[0]]),
+        "right_template_id": split_tids[-1],
+        "right_payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tids[-1]]),
+    }
+
+    cbox = SlideMaster.CONTENT_BOX
+    probes: tuple[tuple[type[Exception], Callable[[], object]], ...] = (
+        (ValueError, lambda: BoundingBox(Length(0), Length(0), Length(0), Length(100))),
+        (ValueError, lambda: BoundingBox(Inches(cbox.left), Length(0), Inches(1), Inches(1))),
+        (ValueError, lambda: ParagraphSpec("x", font_pt=11.5)),
+        (ValueError, lambda: ParagraphSpec("x", font_family="Comic Sans MS")),
+        (ValueError, lambda: ParagraphSpec("x", color_key="neon")),  # type: ignore[arg-type]
+        (ValueError, lambda: ParagraphSpec("x", max_lines=0)),
+        (ValueError, lambda: ShapeBuilder.add_card(slide, cbox, bg_color="bad")),  # type: ignore[arg-type]
+    )
+    for exc_cls, fn in probes:
+        with pytest.raises(exc_cls):
+            fn()
+    with pytest.raises(RuntimeError):
+        devtools.run_template_reverse_calculation(
+            rep_tid, spec, False, {rep_tid: lambda _s, _p, _b: None}
+        )
+    with pytest.raises(ValidationError):
+        PresentationDeck(slides=[valid_slide] * (MAX_SLIDES_PER_DECK + 1))
+
+    for spec_kw in (
+        {"payload_type": _RawStrPayload, "sample_payload": {"raw": "x"}},
+        {"summary_ja": "English Only"},
+        {"invalid_sample_payloads": [{"title": "OK"}]},
+    ):
+        with pytest.raises(ValidationError):
+            TemplateSpec(**{**base_spec, **spec_kw})
+
+    for bad_split in (
+        *({**base_split, "split_ratio": r} for r in (0.49, 0.51, float("nan"), float("inf"))),
+        *(
+            {k: v for k, v in base_split.items() if k != omit}
+            for omit in ("right_payload", "right_template_id")
+        ),
+    ):
+        with pytest.raises(ValidationError):
+            SlideDefinition.model_validate(bad_split)
+
+    bad_extras: tuple[dict[str, Any], ...] = (
+        {"unknown": 1},
+        {"quota": (True, False)},
+        {"quota": (4, 6)},
+        {"quota": (0, 0)},
+        {"ratio_quota": 1.5},
+        {"rule_group": "  "},
+    )
+    for extra in bad_extras:
+        bad_cls = type(
+            "_BadExtra",
+            (BasePayload,),
+            {"__annotations__": {"t": SafeText}, "t": Field(default="x", json_schema_extra=extra)},
+        )
+        with pytest.raises(ValueError):
+            devtools.extract_field_metadata(bad_cls)
+
+    for inv_theme in ("../../../../etc/passwd", "/app/assets/x", "../blue", "a/b", "a\\b", ""):
+        with pytest.raises(ValidationError):
+            PresentationDeck.model_validate({"theme_name": inv_theme, "slides": [valid_slide]})
+        bypassed = PresentationDeck.model_construct(theme_name=inv_theme, slides=[valid_slide])
+        assert controller.generate_presentation(bypassed)[1]["master_loaded"] is False
+
+    for target_map in (get_template_registry(), spec.sample_payload):
+        with pytest.raises(TypeError):
+            target_map["__probe__"] = "x"  # type: ignore[index]
+
+
+def _assert_plugin_dual_validation(tid: str, spec: TemplateSpec) -> None:
+    model_cls = spec.payload_type
+    invalid_payloads: list[dict[str, Any]] = [
+        {**spec.sample_payload, "__extra__": "invalid"},
+        _mutate_strings(spec.sample_payload, model_cls, MAX_TEXT_LEN + 1),
+        *(
+            {k: v for k, v in spec.sample_payload.items() if k != req}
+            for req, finfo in model_cls.model_fields.items()
+            if finfo.is_required() and req in spec.sample_payload
+        ),
+    ]
+    if any(m.ascii_only for m in devtools.extract_field_metadata(model_cls).values()):
+        invalid_payloads.append(_mutate_strings(spec.sample_payload, model_cls, 1, ascii_fill="全"))
+    for bad_val, num_targets in (
+        (True, (int, float)),
+        (float("nan"), (float,)),
+        (float("inf"), (float,)),
+    ):
+        changed = False
+
+        def _inject(_: Any, val: Any = bad_val) -> Any:
+            nonlocal changed
+            changed = True
+            return val
+
+        mutated = _map_numbers(spec.sample_payload, model_cls, _inject, num_targets)
+        if changed:
+            invalid_payloads.append(mutated)
+
+    for bad_p in invalid_payloads:
+        with pytest.raises(ValidationError):
+            model_cls.model_validate(bad_p)
+
+    if not spec.supports_split:
+        s_tid = next(k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split)
+        s_p = devtools.effective_secondary_payload(TEMPLATE_REGISTRY[s_tid])
+        pair = ((tid, spec.sample_payload), (s_tid, s_p))
+        for (lid, lp), (rid, rp) in (pair, pair[::-1]):
+            d = {"template_id": lid, "payload": lp, "right_template_id": rid, "right_payload": rp}
+            with pytest.raises(ValidationError, match="does not support horizontal split"):
+                SlideDefinition.model_validate(d)
+
+    assert model_cls.model_validate(_mutate_strings(spec.sample_payload, model_cls, MAX_TEXT_LEN))
+    assert model_cls.model_validate(_strip_optionals(spec.sample_payload, model_cls))
+
+
+def _assert_valid_master_and_layouts(deck: PresentationDeck, tmp_path: Path) -> None:
+    master_prs = Presentation()
+    master_prs.slides.add_slide(master_prs.slide_layouts[0])
+    master_prs.save(str(tmp_path / "valid_master.pptx"))
+    layout_by_type = {
+        s: controller.resolve_slide_layout(master_prs, s).name
+        for s in controller.LAYOUT_NAME_TARGETS
+    }
+    assert "blank" in layout_by_type["body"].lower()
+    assert all(
+        any(t in layout_by_type[s].lower() for t in ts)
+        for s, ts in controller.LAYOUT_NAME_TARGETS.items()
+    )
+    master_out, summary = controller.generate_presentation(
+        deck.model_copy(update={"theme_name": "valid_master"})
+    )
+    assert summary["master_loaded"] is True
+    assert len(master_out.slides) == len(deck.slides)
+    for s_def, s_out in zip(deck.slides, master_out.slides, strict=True):
+        exp_type = TEMPLATE_REGISTRY[s_def.template_id].layout_type
+        assert s_out.slide_layout.name == layout_by_type[exp_type]
 
 
 # ======================================================================
@@ -385,167 +603,11 @@ class TestSlideEngineInvariants:
 
         _assert_test_suite_universal_purity(TESTS_DIR)
 
-    def test_fail_fast_contract_guards(self) -> None:
-        """Verify fail-fast rejection across primitives, TemplateSpec, devtools, and deck bounds."""
-        slide = controller.add_clean_slide(controller.create_presentation())
-
-        class _OkPayload(BasePayload):
-            title: SafeText = Field(description="タイトル")
-
-        class _RawStrPayload(BasePayload):
-            raw: str = Field(default="x")
-
-        base_spec: dict[str, Any] = {
-            "payload_type": _OkPayload,
-            "description": "Probe",
-            "summary_ja": "検証用ダミーテンプレート仕様",
-            "sample_payload": {"title": "OK"},
-        }
-        rep_tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
-        valid_slide = SlideDefinition.model_validate(
-            {"template_id": rep_tid, "title": "T", "payload": spec.sample_payload}
-        )
-        split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
-        base_split = {
-            "template_id": split_tids[0],
-            "payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tids[0]]),
-            "right_template_id": split_tids[-1],
-            "right_payload": devtools.effective_secondary_payload(
-                TEMPLATE_REGISTRY[split_tids[-1]]
-            ),
-        }
-
-        probes: tuple[tuple[type[Exception], Callable[[], object]], ...] = (
-            (ValueError, lambda: BoundingBox(Length(0), Length(0), Length(0), Length(100))),
-            (
-                ValueError,
-                lambda: BoundingBox(
-                    Inches(SlideMaster.CONTENT_BOX.left), Length(0), Inches(1), Inches(1)
-                ),
-            ),
-            (ValueError, lambda: ParagraphSpec("x", font_pt=11.5)),
-            (ValueError, lambda: ParagraphSpec("x", font_family="Comic Sans MS")),
-            (ValueError, lambda: ParagraphSpec("x", color_key="neon")),  # type: ignore[arg-type]
-            (ValueError, lambda: ParagraphSpec("x", max_lines=0)),
-            (
-                ValueError,
-                lambda: ShapeBuilder.add_card(slide, SlideMaster.CONTENT_BOX, bg_color="bad"),  # type: ignore[arg-type]
-            ),
-            (
-                ValidationError,
-                lambda: TemplateSpec(
-                    **{**base_spec, "payload_type": _RawStrPayload, "sample_payload": {"raw": "x"}}
-                ),
-            ),
-            (ValidationError, lambda: TemplateSpec(**{**base_spec, "summary_ja": "English Only"})),
-            (
-                ValidationError,
-                lambda: TemplateSpec(**{**base_spec, "invalid_sample_payloads": [{"title": "OK"}]}),
-            ),
-            (
-                RuntimeError,
-                lambda: devtools.run_template_reverse_calculation(
-                    rep_tid, spec, False, {rep_tid: lambda _s, _p, _b: None}
-                ),
-            ),
-            (
-                ValidationError,
-                lambda: PresentationDeck.model_validate(
-                    {"slides": [valid_slide] * (MAX_SLIDES_PER_DECK + 1)}
-                ),
-            ),
-        )
-        for exc_cls, fn in probes:
-            with pytest.raises(exc_cls):
-                fn()
-
-        for bad_split in (
-            *({**base_split, "split_ratio": r} for r in (0.24, 0.76, float("nan"), float("inf"))),
-            *(
-                {k: v for k, v in base_split.items() if k != omit}
-                for omit in ("right_payload", "right_template_id")
-            ),
-        ):
-            with pytest.raises(ValidationError):
-                SlideDefinition.model_validate(bad_split)
-
-        for bad_extra in (
-            {"unknown": 1},
-            {"quota": (True, False)},
-            {"quota": (4, 6)},
-            {"quota": (0, 0)},
-            {"ratio_quota": 1.5},
-            {"rule_group": "  "},
-        ):
-            bad_cls = type(
-                "_BadExtra",
-                (BasePayload,),
-                {
-                    "__annotations__": {"t": SafeText},
-                    "t": Field(default="x", json_schema_extra=dict[str, Any](bad_extra)),
-                },
-            )
-            with pytest.raises(ValueError):
-                devtools.extract_field_metadata(bad_cls)
-
-        for inv_theme in ("../../../../etc/passwd", "/app/assets/x", "../blue", "a/b", "a\\b", ""):
-            with pytest.raises(ValidationError):
-                PresentationDeck.model_validate({"theme_name": inv_theme, "slides": [valid_slide]})
-            bypassed = PresentationDeck.model_construct(theme_name=inv_theme, slides=[valid_slide])
-            assert controller.generate_presentation(bypassed)[1]["master_loaded"] is False
-
-        with pytest.raises(TypeError):
-            get_template_registry()["__PROBE__"] = spec  # type: ignore[index]
-        with pytest.raises(TypeError):
-            spec.sample_payload["__probe__"] = "x"  # type: ignore[index]
-
-    @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
-    def test_plugin_dual_validation_invariants(self, tid: str) -> None:
-        """Verify structural errors fail closed while 1000-char strings and stripped optionals pass."""
-        spec = TEMPLATE_REGISTRY[tid]
-        model_cls = spec.payload_type
-
-        with pytest.raises(ValidationError):
-            model_cls.model_validate({**spec.sample_payload, "__extra__": "invalid"})
-
-        for req_name, finfo in model_cls.model_fields.items():
-            if finfo.is_required() and req_name in spec.sample_payload:
-                with pytest.raises(ValidationError):
-                    model_cls.model_validate(
-                        {k: v for k, v in spec.sample_payload.items() if k != req_name}
-                    )
-
-        if not spec.supports_split:
-            split_tid = next(k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split)
-            split_p = devtools.effective_secondary_payload(TEMPLATE_REGISTRY[split_tid])
-            for l_id, l_p, r_id, r_p in (
-                (tid, spec.sample_payload, split_tid, split_p),
-                (split_tid, split_p, tid, spec.sample_payload),
-            ):
-                with pytest.raises(ValidationError, match="does not support horizontal split"):
-                    SlideDefinition.model_validate(
-                        {
-                            "template_id": l_id,
-                            "payload": l_p,
-                            "right_template_id": r_id,
-                            "right_payload": r_p,
-                        }
-                    )
-
-        assert model_cls.model_validate(
-            _mutate_strings(spec.sample_payload, model_cls, MAX_TEXT_LEN)
-        )
-        with pytest.raises(ValidationError):
-            model_cls.model_validate(
-                _mutate_strings(spec.sample_payload, model_cls, MAX_TEXT_LEN + 1)
-            )
-        assert model_cls.model_validate(_strip_optionals(spec.sample_payload, model_cls))
-
-        for extreme in (float("nan"), float("inf")):
-            mutated = _map_floats(spec.sample_payload, model_cls, lambda _x: extreme)  # noqa: B023
-            if mutated != _thaw(spec.sample_payload):
-                with pytest.raises(ValidationError):
-                    model_cls.model_validate(mutated)
+    def test_plugin_dual_validation_invariants(self) -> None:
+        """Verify fail-fast contract guards, structural errors, and 1000-char passthrough."""
+        _assert_fail_fast_contract_guards()
+        for tid in sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key):
+            _assert_plugin_dual_validation(tid, TEMPLATE_REGISTRY[tid])
 
     @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
     def test_plugin_geometry_and_typography_invariants(self, tid: str) -> None:
@@ -573,6 +635,7 @@ class TestSlideEngineInvariants:
             ("secondary", sec_box, devtools.has_secondary_layout(spec)),
         ]
         fonts_by_mode: dict[str, set[Length]] = {}
+        rendered_payloads: list[BasePayload] = []
 
         for mode_name, box, is_sec in configs:
             sizes_by_mut: dict[str, list[Length]] = {}
@@ -580,6 +643,7 @@ class TestSlideEngineInvariants:
             for mut_name, payload in _build_mutations(spec, is_sec).items():
                 slide = controller.add_clean_slide(controller.create_presentation())
                 render_fn(slide, payload, box)
+                rendered_payloads.append(payload)
                 shapes = list(slide.shapes)
                 ctx = f"{mode_name}:{mut_name}"
                 _assert_shapes_geometry(shapes, box, tid, ctx)
@@ -590,6 +654,10 @@ class TestSlideEngineInvariants:
             if not has_chart:
                 assert sizes_by_mut["1_char"]
                 fonts_by_mode[mode_name] = set(sizes_by_mut["standard"])
+
+        for k, finfo in spec.payload_type.model_fields.items():
+            if choices := set(_literal_choices(finfo.annotation)):
+                assert choices <= {getattr(p, k) for p in rendered_payloads}, tid
 
         if "single" in fonts_by_mode and "secondary" in fonts_by_mode:
             assert max(fonts_by_mode["secondary"]) <= max(fonts_by_mode["single"])
@@ -604,11 +672,14 @@ class TestSlideEngineInvariants:
         metas_by_tid["CORE-COMMON"] = devtools.extract_field_metadata(SlideDefinition)
 
         for lim in ALL_CALCULATED_RULES:
-            assert 1 <= lim.rec_chars <= lim.max_chars
             assert lim.font_pt in SlideMaster.ALLOWED_FONT_PTS
             meta = metas_by_tid[lim.template_id].get(lim.field_path)
-            if meta is not None and meta.quota is not None and lim.max_chars > MIN_QUOTA_FLOOR:
-                assert lim.max_chars <= meta.quota[0] and lim.rec_chars <= meta.quota[1]
+            if meta is not None and meta.quota is not None:
+                assert meta.quota[1] <= lim.rec_chars <= lim.max_chars <= meta.quota[0]
+            elif meta is None or meta.ratio_quota is None:
+                assert MIN_USABILITY_REC_CHARS <= lim.rec_chars <= lim.max_chars
+            else:
+                assert 1 <= lim.rec_chars <= lim.max_chars
 
         dispatch_table = controller.build_dynamic_dispatch_table()
         for tid, spec in TEMPLATE_REGISTRY.items():
@@ -649,14 +720,9 @@ class TestSlideEngineInvariants:
         deck = PresentationDeck.model_validate_json(raw_json)
         assert PresentationDeck.model_validate_json(deck.model_dump_json()) == deck
 
-        class _MockStream(io.TextIOWrapper):
-            def __init__(self, buf: io.BytesIO) -> None:
-                super().__init__(buf, encoding="utf-8")
-
         in_buf, out_buf, err_buf = io.BytesIO(raw_json), io.BytesIO(), io.BytesIO()
-        monkeypatch.setattr(sys, "stdin", _MockStream(in_buf))
-        monkeypatch.setattr(sys, "stdout", _MockStream(out_buf))
-        monkeypatch.setattr(sys, "stderr", _MockStream(err_buf))
+        for attr, buf in (("stdin", in_buf), ("stdout", out_buf), ("stderr", err_buf)):
+            monkeypatch.setattr(sys, attr, io.TextIOWrapper(buf, encoding="utf-8"))
         monkeypatch.setattr(sys, "argv", ["slide-engine"])
         with pytest.raises(SystemExit) as exc_pipe:
             main()
@@ -664,10 +730,8 @@ class TestSlideEngineInvariants:
         out_buf.seek(0)
         assert len(Presentation(out_buf).slides) == len(deck.slides)
         telemetry = json.loads(err_buf.getvalue().decode("utf-8").strip().splitlines()[-1])
-        assert (telemetry["event"], telemetry["rendered_slides"]) == (
-            "deck_generation_summary",
-            len(deck.slides),
-        )
+        assert telemetry["event"] == "deck_generation_summary"
+        assert telemetry["rendered_slides"] == len(deck.slides)
 
         min_deck = PresentationDeck(theme_name="non_existent_theme_999", slides=[deck.slides[0]])
         assert controller.generate_presentation(min_deck)[1]["master_loaded"] is False
@@ -675,28 +739,23 @@ class TestSlideEngineInvariants:
         bad_master = tmp_path / "test_corrupt_theme.pptx"
         bad_master.write_bytes(b"NOT A VALID PPTX ZIP")
         monkeypatch.setenv("SLIDE_ENGINE_ASSETS_DIR", str(tmp_path))
+        _assert_valid_master_and_layouts(deck, tmp_path)
+        corrupt_deck_obj = min_deck.model_copy(update={"theme_name": "test_corrupt_theme"})
         with pytest.raises(controller.MasterAssetError):
-            controller.generate_presentation(
-                min_deck.model_copy(update={"theme_name": "test_corrupt_theme"})
-            )
+            controller.generate_presentation(corrupt_deck_obj)
 
         bad_json = tmp_path / "corrupt.json"
         bad_json.write_text("{ invalid json }", encoding="utf-8")
         corrupt_deck = tmp_path / "corrupt_theme.json"
-        corrupt_deck.write_text(
-            min_deck.model_copy(update={"theme_name": "test_corrupt_theme"}).model_dump_json(),
-            encoding="utf-8",
-        )
+        corrupt_deck.write_text(corrupt_deck_obj.model_dump_json(), encoding="utf-8")
         out_file = tmp_path / "out.pptx"
-        for in_path, target_out, expected_code in (
+        for in_p, out_p, expected_code in (
             (bad_json, out_file, CLI_EXIT_VALIDATION_ERROR),
             (tmp_path / "missing.json", out_file, CLI_EXIT_IO_ERROR),
             (SAMPLE_DECK_PATH, tmp_path / "no_dir" / "nested" / "out.pptx", CLI_EXIT_IO_ERROR),
             (corrupt_deck, out_file, CLI_EXIT_IO_ERROR),
         ):
-            monkeypatch.setattr(
-                sys, "argv", ["slide-engine", "-i", str(in_path), "-o", str(target_out)]
-            )
+            monkeypatch.setattr(sys, "argv", ["slide-engine", "-i", str(in_p), "-o", str(out_p)])
             with pytest.raises(SystemExit) as exc_cli:
                 main()
             assert exc_cli.value.code == expected_code

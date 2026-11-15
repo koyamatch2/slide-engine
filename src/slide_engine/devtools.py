@@ -86,6 +86,7 @@ class FieldMeta:
     ratio_quota: float | None = None
     rule_group: str | None = None
     is_literal: bool = False
+    ascii_only: bool = False
 
     def format_description(self, **kwargs: Any) -> str:
         """Format description substituting dynamic placeholders safely."""
@@ -184,6 +185,7 @@ def extract_field_metadata(
         quota, ratio_quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
         canonical_path = f"{pfx}{rule_group or name}"
         raw_path = f"{pfx}{name}"
+        pats = [p for m in field_info.metadata if (p := getattr(m, "pattern", None))]
         meta = FieldMeta(
             field_path=canonical_path,
             description=field_info.description or "",
@@ -191,6 +193,7 @@ def extract_field_metadata(
             ratio_quota=ratio_quota,
             rule_group=rule_group,
             is_literal=_is_literal_annotation(field_info.annotation),
+            ascii_only=any(re.fullmatch(p, "あ") is None for p in pats),
         )
         if (sub_model := unwrap_model_type(field_info.annotation)) is not None:
             for path, child_meta in extract_field_metadata(sub_model, canonical_path).items():
@@ -303,95 +306,69 @@ def create_marked_payload(template_id: str, is_secondary: bool = False) -> dict[
 # ----------------------------------------------------------------------
 
 
+_DESC_ALIASES: Final[dict[str, str]] = {
+    "headers": "num_cols",
+    "rows": "num_rows",
+    "categories": "num_cats",
+    "series": "num_series",
+}
+
+
 def _extract_description_kwargs(payload: BasePayload) -> dict[str, Any]:
     """Extract formatting variables from payload for dynamic description templating."""
     kwargs: dict[str, Any] = {}
-    known_aliases = {
-        "headers": "num_cols",
-        "rows": "num_rows",
-        "categories": "num_cats",
-        "series": "num_series",
-    }
     for field_name in payload.__class__.model_fields:
-        val = getattr(payload, field_name, None)
-        if val is not None and isinstance(val, (list, tuple)):
-            count = len(val)
-            kwargs[f"num_{field_name}"] = count
-            if field_name in known_aliases:
-                kwargs[known_aliases[field_name]] = count
+        if isinstance(val := getattr(payload, field_name, None), (list, tuple)):
+            kwargs[f"num_{field_name}"] = len(val)
+            if alias := _DESC_ALIASES.get(field_name):
+                kwargs[alias] = len(val)
     return kwargs
 
 
-def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[float, float]:
-    """Return (body_h_pt, fixed_h_pt) for variable-height and fixed-line paragraphs."""
+def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> float:
+    """Validate fixed-line height budget and return per-paragraph variable height in pt."""
     fixed_h_pt = sum(
         spec.effective_max_lines * spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
         + (spec.space_after_pt or 0.0)
         for spec in specs
         if spec.effective_max_lines is not None
     )
+    if fixed_h_pt > box.height.pt + 1e-6:
+        raise ValueError(
+            f"Fixed-line height ({fixed_h_pt:.1f}pt) exceeds box height ({box.height.pt:.1f}pt)."
+        )
     body_count = sum(1 for spec in specs if spec.effective_max_lines is None)
-    body_h_pt = max(0.0, box.height.pt - fixed_h_pt) / body_count if body_count else 0.0
-    return body_h_pt, fixed_h_pt
+    return max(0.0, box.height.pt - fixed_h_pt) / body_count if body_count else 0.0
 
 
 def _compute_spec_limits(
-    box: BoundingBox,
-    spec: ParagraphSpec,
-    body_h_pt: float,
-    fixed_h_pt: float = 0.0,
+    box: BoundingBox, spec: ParagraphSpec, body_h_pt: float
 ) -> tuple[int, int]:
-    """Compute (max_chars, rec_chars) for a single paragraph specification or fail fast on overflow."""
+    """Compute (max_chars, rec_chars) for a single paragraph spec or fail fast on overflow."""
     char_width_pt = (
         spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY
         if spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY
         else spec.font_pt
     )
     eff_w_pt = box.width.pt - (spec.hanging_indent_pt or 0.0)
-    chars_per_line = math.floor(eff_w_pt / char_width_pt)
-    if chars_per_line < 1:
-        raise ValueError(
-            f"Box width ({eff_w_pt:.1f}pt) cannot fit 1 char at {spec.font_pt}pt."
-        )
+    if (chars_per_line := math.floor(eff_w_pt / char_width_pt)) < 1:
+        raise ValueError(f"Box width ({eff_w_pt:.1f}pt) cannot fit 1 char at {spec.font_pt}pt.")
     line_height = spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
-
     if spec.effective_max_lines is not None:
-        space_after = spec.space_after_pt or 0.0
-        other_fixed_h = max(
-            0.0, fixed_h_pt - (spec.effective_max_lines * line_height + space_after)
+        max_lines = spec.effective_max_lines
+    elif (max_lines := math.floor(body_h_pt / line_height)) < 1:
+        raise ValueError(
+            f"Remaining body height ({body_h_pt:.1f}pt) cannot fit 1 line ({line_height:.1f}pt)."
         )
-        avail_h_pt = box.height.pt - other_fixed_h - space_after
-        avail_lines = math.floor(avail_h_pt / line_height)
-        if avail_lines < 1:
-            raise ValueError(
-                f"Box height ({avail_h_pt:.1f}pt) cannot fit 1 fixed line ({line_height:.1f}pt)."
-            )
-        max_lines = min(spec.effective_max_lines, avail_lines)
-    else:
-        max_lines = math.floor(body_h_pt / line_height)
-        if max_lines < 1:
-            raise ValueError(
-                f"Remaining body height ({body_h_pt:.1f}pt) cannot fit 1 line ({line_height:.1f}pt)."
-            )
-
     max_chars = chars_per_line * max_lines
     safety_factor = 0.90 if spec.effective_is_heading else 0.80
     return max_chars, max(1, math.floor(max_chars * safety_factor))
 
 
-def _resolve_marker_names(
-    raw_markers: Sequence[str],
-    metas: Mapping[str, FieldMeta],
-) -> list[str]:
+def _resolve_marker_names(raw_markers: Sequence[str], metas: Mapping[str, FieldMeta]) -> list[str]:
     """Normalize extracted marker names case-insensitively against registered FieldMeta keys."""
     lower_index = {key.lower(): key for key in metas}
-    resolved: list[str] = []
-    for raw in raw_markers:
-        if raw in metas:
-            resolved.append(raw)
-        else:
-            resolved.append(lower_index.get(raw.lower(), raw))
-    return resolved
+    return [raw if raw in metas else lower_index.get(raw.lower(), raw) for raw in raw_markers]
 
 
 def _resolve_marker_cap(
@@ -444,8 +421,11 @@ def _extract_marker_limits(
     markers = _resolve_marker_names(raw_markers, metas)
 
     decor_len = len(FIELD_MARKER_REGEX.sub("", text))
-    avail_max = max(len(markers), max_chars - decor_len)
-    avail_rec = max(len(markers), rec_chars - decor_len)
+    avail_max, avail_rec = max_chars - decor_len, rec_chars - decor_len
+    if avail_max < len(markers) or avail_rec < len(markers):
+        raise ValueError(
+            f"Decor ({decor_len} chars) leaves insufficient room for {len(markers)} marker(s)."
+        )
 
     max_caps = [_resolve_marker_cap(metas.get(m), avail_max, is_rec=False) for m in markers]
     rec_caps = [_resolve_marker_cap(metas.get(m), avail_rec, is_rec=True) for m in markers]
@@ -468,11 +448,11 @@ def calculate_stack_limits(
 ) -> list[FieldLimit]:
     """Calculate character limits for each marked field in a paragraph stack."""
     active_specs = [s for s in specs if s.text and s.text.strip()]
-    body_h_pt, fixed_h_pt = _compute_body_budget(box, active_specs)
+    body_h_pt = _compute_body_budget(box, active_specs)
     results: list[FieldLimit] = []
     for spec in active_specs:
         assert spec.text is not None
-        max_c, rec_c = _compute_spec_limits(box, spec, body_h_pt, fixed_h_pt)
+        max_c, rec_c = _compute_spec_limits(box, spec, body_h_pt)
         for m_path, m_max, m_rec in _extract_marker_limits(spec.text, max_c, rec_c, metas):
             meta = metas.get(m_path)
             results.append(
@@ -564,21 +544,6 @@ def _resolve_probe_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingB
     return base_box
 
 
-def _collect_injected_marker_paths(data: Any) -> set[str]:
-    """Recursively collect canonical field paths from injected __FIELD:<path>__ markers."""
-    paths: set[str] = set()
-    match data:
-        case str() if data.startswith("__FIELD:") and data.endswith("__"):
-            paths.add(data[8:-2])
-        case Mapping():
-            for v in data.values():
-                paths.update(_collect_injected_marker_paths(v))
-        case list() | tuple():
-            for item in data:
-                paths.update(_collect_injected_marker_paths(item))
-    return paths
-
-
 def run_template_reverse_calculation(
     template_id: str,
     spec: TemplateSpec,
@@ -596,14 +561,22 @@ def run_template_reverse_calculation(
     layout_mode: LayoutMode = "secondary" if is_secondary else "single"
     box = _resolve_probe_box(spec, layout_mode)
     marked_dict = create_marked_payload(template_id, is_secondary)
-    expected_paths = _collect_injected_marker_paths(marked_dict)
+    metas = extract_field_metadata(spec.payload_type)
+    expected_paths: set[str] = set()
+
+    def _record_marker(_path: str, val: str) -> str:
+        if val.startswith("__FIELD:") and val.endswith("__"):
+            expected_paths.add(val.removeprefix("__FIELD:").removesuffix("__"))
+        return val
+
+    transform_payload_strings(marked_dict, metas, _record_marker)
     payload_obj = spec.payload_type.model_validate(marked_dict)
     slide = _create_dummy_slide(prs)
     limits = _observe_and_calculate(
         lambda: renderer(slide, payload_obj, box),
         template_id=template_id,
         layout_mode=layout_mode,
-        metas=extract_field_metadata(spec.payload_type),
+        metas=metas,
         format_kwargs=_extract_description_kwargs(payload_obj),
     )
     captured_paths = {lim.field_path for lim in limits}
@@ -683,16 +656,17 @@ def _format_catalog_table_rows(registry: Mapping[str, TemplateSpec]) -> list[str
 
 def generate_catalog_markdown_block(registry: Mapping[str, TemplateSpec]) -> str:
     """Generate marker-delimited Markdown template catalog block for README synchronization."""
-    lines = [
-        CATALOG_START_MARKER,
-        f"登録テンプレート数: **{len(registry)}種**（`src/slide_engine/render_core_*.py` から自動同期）",
-        "",
-        "| ID | テンプレート名 | 左右分割 | 用途・構造制約 |",
-        "| :--- | :--- | :---: | :--- |",
-        *_format_catalog_table_rows(registry),
-        CATALOG_END_MARKER,
-    ]
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            CATALOG_START_MARKER,
+            f"登録テンプレート数: **{len(registry)}種**（`src/slide_engine/render_core_*.py` から自動同期）",
+            "",
+            "| ID | テンプレート名 | 左右分割 | 用途・構造制約 |",
+            "| :--- | :--- | :---: | :--- |",
+            *_format_catalog_table_rows(registry),
+            CATALOG_END_MARKER,
+        ]
+    )
 
 
 def sync_markdown_catalog(markdown_text: str, registry: Mapping[str, TemplateSpec]) -> str:
@@ -756,19 +730,14 @@ def generate_rules_markdown(
         "| ID | テンプレート名 | 左右分割 | 概要・用途 |",
         "| :--- | :--- | :---: | :--- |",
         *_format_catalog_table_rows(registry),
+        "",
+        "---",
+        "",
+        "## 3. フィールド別推奨文字数・物理上限一覧（逆算マスターテーブル）",
+        "",
+        "| テンプレート | フィールド名 | 配置モード | 推奨文字数 | 物理上限 | フォント | 種別 | 説明・執筆ガイド |",
+        "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
     ]
-
-    lines.extend(
-        [
-            "",
-            "---",
-            "",
-            "## 3. フィールド別推奨文字数・物理上限一覧（逆算マスターテーブル）",
-            "",
-            "| テンプレート | フィールド名 | 配置モード | 推奨文字数 | 物理上限 | フォント | 種別 | 説明・執筆ガイド |",
-            "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
-        ]
-    )
 
     sorted_limits = sorted(
         all_limits,
@@ -779,12 +748,7 @@ def generate_rules_markdown(
             lim.field_path,
         ),
     )
-
-    for lim in sorted_limits:
-        lines.append(_format_markdown_row(lim, registry))
-
-    lines.append("")
-    return "\n".join(lines)
+    return "\n".join([*lines, *(_format_markdown_row(lim, registry) for lim in sorted_limits), ""])
 
 
 # ----------------------------------------------------------------------
@@ -832,47 +796,33 @@ def _build_deck_from_resolver(
     slides: list[SlideDefinition] = []
     for tid in ordered_tids:
         spec = registry[tid]
-        single_payload = payload_fn(tid, spec, "single")
-        if not spec.renders_header:
-            slides.append(
-                SlideDefinition(
-                    template_id=tid,
-                    title=str(single_payload.get("title", spec.description)),
-                    payload=single_payload,
-                )
-            )
-        else:
-            lead = (
-                spec.summary_ja.strip().splitlines()[0].strip()
-                if spec.layout_type == "body"
-                else None
-            )
-            slides.append(
-                SlideDefinition(
-                    template_id=tid,
-                    title=f"{spec.description} — {single_suffix}",
-                    subtitle=spec.description.upper(),
-                    lead_text=lead,
-                    payload=single_payload,
-                )
-            )
+        modes: list[tuple[LayoutMode, str, str]] = [
+            ("single", single_suffix, spec.summary_ja.strip().splitlines()[0].strip()),
+        ]
         if resolve_secondary_variant(spec) == "dense":
-            mode_label = spec.secondary_mode_label or "高密度"
+            lbl = spec.secondary_mode_label or "高密度"
+            modes.append(("secondary", lbl, f"{spec.description} ({lbl}) の視覚的境界検証。"))
+        has_hdr = spec.renders_header
+        is_body_hdr = has_hdr and spec.layout_type == "body"
+        for mode, label, lead in modes:
+            p = payload_fn(tid, spec, mode)
             slides.append(
                 SlideDefinition(
                     template_id=tid,
-                    title=f"{spec.description} — {mode_label}",
-                    subtitle=spec.description.upper(),
-                    lead_text=(
-                        f"{spec.description} ({mode_label}) の視覚的境界検証。"
-                        if spec.layout_type == "body"
-                        else None
+                    title=(
+                        f"{spec.description} — {label}"
+                        if has_hdr
+                        else str(p.get("title", spec.description))
                     ),
-                    payload=payload_fn(tid, spec, "secondary"),
+                    subtitle=spec.description.upper() if has_hdr else None,
+                    lead_text=lead if is_body_hdr else None,
+                    payload=p,
                 )
             )
 
-    split_tids = [tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"]
+    split_tids = [
+        tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"
+    ]
     for i in range(0, len(split_tids), 2):
         left_tid = split_tids[i]
         right_tid = split_tids[i + 1] if i + 1 < len(split_tids) else split_tids[0]
@@ -942,20 +892,23 @@ def generate_sample_deck_json(
 
 def _compute_expected_text_artifacts(
     repo_root: Path,
-    registry: Mapping[str, TemplateSpec],
-    limits: list[FieldLimit],
-) -> dict[Path, str]:
-    """Compute expected UTF-8 contents for all tracked derived files."""
+    registry: Mapping[str, TemplateSpec] | None = None,
+) -> tuple[Mapping[str, TemplateSpec], list[FieldLimit], dict[Path, str]]:
+    """Collect rules and compute expected UTF-8 contents for all tracked derived files."""
+    target_registry = registry if registry is not None else get_template_registry()
+    limits = collect_all_rules(target_registry)
     expected: dict[Path, str] = {
-        repo_root / "artifacts" / "AI_SLIDE_RULES.md": generate_rules_markdown(registry, limits),
-        repo_root / "examples" / "sample_deck.json": generate_sample_deck_json(registry),
+        repo_root / "artifacts" / "AI_SLIDE_RULES.md": generate_rules_markdown(
+            target_registry, limits
+        ),
+        repo_root / "examples" / "sample_deck.json": generate_sample_deck_json(target_registry),
     }
     readme_path = repo_root / "README.md"
     if readme_path.is_file():
         readme_raw = readme_path.read_text(encoding="utf-8")
         if CATALOG_START_MARKER in readme_raw and CATALOG_END_MARKER in readme_raw:
-            expected[readme_path] = sync_markdown_catalog(readme_raw, registry)
-    return expected
+            expected[readme_path] = sync_markdown_catalog(readme_raw, target_registry)
+    return target_registry, limits, expected
 
 
 def check_artifacts_sync(
@@ -963,9 +916,7 @@ def check_artifacts_sync(
     registry: Mapping[str, TemplateSpec] | None = None,
 ) -> list[str]:
     """Return relative POSIX paths of tracked derived files that are missing or out of sync."""
-    target_registry = registry if registry is not None else get_template_registry()
-    limits = collect_all_rules(target_registry)
-    expected_files = _compute_expected_text_artifacts(repo_root, target_registry, limits)
+    _, _, expected_files = _compute_expected_text_artifacts(repo_root, registry)
     drifted: list[str] = []
     for file_path, expected_text in expected_files.items():
         if not file_path.is_file() or file_path.read_text(encoding="utf-8") != expected_text:
@@ -980,9 +931,7 @@ def sync_all_artifacts(
     registry: Mapping[str, TemplateSpec] | None = None,
 ) -> dict[str, Path]:
     """Synchronize all build-time rules, sample JSON, README catalog, and optional visual PPTX."""
-    target_registry = registry if registry is not None else get_template_registry()
-    limits = collect_all_rules(target_registry)
-    expected_files = _compute_expected_text_artifacts(repo_root, target_registry, limits)
+    target_registry, limits, expected_files = _compute_expected_text_artifacts(repo_root, registry)
 
     written: dict[str, Path] = {}
     for file_path, content in expected_files.items():
@@ -1028,21 +977,18 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Slide Engine Devtools - Automated artifact & rule synchronization CLI",
     )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Verify zero-drift across derived files without modifying disk (exit 1 on drift)",
-    )
-    parser.add_argument(
-        "--no-pptx",
-        action="store_true",
-        help="Skip generating artifacts/visual_check_deck.pptx",
-    )
-    parser.add_argument(
-        "--install-hooks",
-        action="store_true",
-        help="Configure local Git core.hooksPath to .githooks for automatic pre-commit sync",
-    )
+    for flag, help_text in (
+        (
+            "--check",
+            "Verify zero-drift across derived files without modifying disk (exit 1 on drift)",
+        ),
+        ("--no-pptx", "Skip generating artifacts/visual_check_deck.pptx"),
+        (
+            "--install-hooks",
+            "Configure local Git core.hooksPath to .githooks for automatic pre-commit sync",
+        ),
+    ):
+        parser.add_argument(flag, action="store_true", help=help_text)
     return parser
 
 

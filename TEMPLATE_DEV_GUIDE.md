@@ -49,7 +49,7 @@
 8. **異常系サンプル（`SPEC.invalid_sample_payloads`）と単一制約違反契約:**
    - `@model_validator` 等の複合・相関制約を持つテンプレートは、`SPEC.invalid_sample_payloads` に異常系サンプル（正常サンプルからの最小差分で、1サンプルにつき1つの制約違反：`len(errors()) == 1`）を定義せよ。`TemplateSpec` 生成時に全サンプルの通過・単一違反失敗が自動検証される。
 9. **`SPEC.summary_ja` の日本語定義義務付け（`TemplateSpec` 契約 & AI_SLIDE_RULES.md 同期）:**
-   - `SPEC: TemplateSpec` には必ず `summary_ja="日本語の用途・構造制約"`（例：`summary_ja="可変構造化表 (1〜8列 × 1〜15行)・特定行ハイライト"`）を定義せよ。日本語文字を含まない場合、`TemplateSpec` 生成時に `ValidationError` で拒否される。
+   - `SPEC: TemplateSpec` には必ず `summary_ja="日本語の用途・構造制約"`（例：`summary_ja="可変構造化表 (1〜6列 × 1〜10行)・特定行ハイライト"`）を定義せよ。日本語文字を含まない場合、`TemplateSpec` 生成時に `ValidationError` で拒否される。
 
 ---
 
