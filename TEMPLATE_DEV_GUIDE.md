@@ -242,7 +242,7 @@ ShapeBuilder.add_chart(
    - `sample_payload`: 単体標準時の代表サンプルデータ。
    - `secondary_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
    - `invalid_sample_payloads`: `@model_validator` 等の複合・相関制約を検証するための異常系サンプルリスト。**正常サンプルからの最小差分で作成し、1 サンプルにつき 1 つの制約違反のみを含めること（`len(errors()) == 1`、`TemplateSpec` 定義時に自動検証される）**。
-   - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (8項目)"`）。
+   - `secondary_mode_label`: 高密度モードの表示名（例：`CORE-02` では `"高密度 (6項目)"`、`CORE-80` では `"高密度 (8ステップ)"`）。
    - `resolve_secondary_variant(spec)` / `has_secondary_layout(spec)`（`devtools.py`）: セカンダリ配置種別を `"split"`・`"dense"`・`"none"` の3区分に正規化・判定するヘルパー関数。
 
 ---
@@ -307,22 +307,22 @@ flowchart TD
 4. **決定論的 Markdown 出力 (`artifacts/AI_SLIDE_RULES.md`):**
    テンプレート自身が定義した `description`（動的プレースホルダー自動展開）と算出された推奨文字数を組み合わせ、差分ゼロの再現可能な Markdown を生成する。
 5. **汎用視覚検証デッキ生成 (`artifacts/visual_check_deck.pptx`):**
-   逆算された `rec_chars` 文字数の自然な日本語テキスト（`generate_exact_japanese_text`）を自動生成して注入し、全テンプレートの単体スライド（10枚）＋非分割高密度スライド（1枚）＋分割ペアリングスライド（4枚）＝計15枚を完全汎用ループで構築する。
+   逆算された `rec_chars` 文字数のダミーテキスト（`Arial` / 半角制約フィールドには半角英数、それ以外は自然な日本語テキスト）を自動生成して注入し、全テンプレートの単体スライド＋非分割高密度スライド＋分割ペアリングスライドを完全汎用ループで構築する。
 
 ### 5.2 代表要素数仕様（各テンプレートの `sample_payload` / `secondary_sample_payload` のSSOT値）
 
 各テンプレートの代表サンプルは、以下の要素数で厳密に一元定義されている。
 
-| テンプレート種別 | 単体配置時 (`box = body_box`) | 左右分割・高密度配置時 (`box = body_box.split_horizontal()[0]`) |
+| テンプレート種別 | 単体配置時 (`box = body_box`) | 左右分割・高密度配置時 |
 | :--- | :--- | :--- |
-| **固定要素系** (`CORE-01`, `40`, `50`) | 固定構造（単体フル幅） | 固定構造（分割ペイン幅 ※`01` は分割非対応） |
-| **`CORE-02`（アジェンダ）** | 4項目（単体標準） | 8項目（単体高密度 ※分割非対応） |
+| **固定要素系** (`CORE-01`, `40`, `50`) | 固定構造（単体フル幅） | `CORE-50` のみ分割ペイン幅（`01`, `40` は分割非対応） |
+| **`CORE-02`（アジェンダ）** | 4項目（単体標準） | 6項目（単体高密度 ※分割非対応） |
 | **`CORE-10`（データテーブル）** | 4列 × 6行（`9.5pt`） | 6列 × 10行（分割幅・`8.5pt`） |
 | **`CORE-20`（プロセスフロー）** | 4ステップ | 6ステップ（分割幅・2段グリッド） |
-| **`CORE-30`（ネイティブチャート）** | 4カテゴリ × 2系列 | 8カテゴリ × 3系列（分割幅） |
+| **`CORE-30`（ネイティブチャート）** | 4カテゴリ × 2系列 | 6カテゴリ × 3系列（分割幅） |
 | **`CORE-60`（KPIサマリー）** | 3枚横並び（`32.0pt`） | 4枚・2×2グリッド（分割幅・`24.0pt`） |
 | **`CORE-70`（左右対比）** | 各列 4ポイント（左右並び） | 各列 6ポイント（分割幅・上下積み） |
-| **`CORE-80`（ウォーターフォール）** | 5ステップ | 8ステップ（分割幅） |
+| **`CORE-80`（ウォーターフォール）** | 5ステップ（単体標準） | 8ステップ（単体高密度 ※分割非対応） |
 
 ---
 
@@ -395,6 +395,7 @@ _SAMPLE_CORE40: dict[str, Any] = {
 
 SPEC = TemplateSpec(
     payload_type=Core40Payload,
+    supports_split=False,
     description="2x2 Matrix",
     summary_ja="縦軸・横軸ラベル付き4象限ポジショニングマップ",
     sample_payload=_SAMPLE_CORE40,
@@ -453,8 +454,9 @@ python -m slide_engine.devtools
 # 2. Mypy 厳格型チェック (strict mode)
 mypy src tests
 
-# 3. Ruff リンター (TID251, C901, SLF001, ARG, PLR2004 等)
+# 3. Ruff リンター & フォーマット検査 (TID251, C901, SLF001, ARG, PLR2004 等)
 ruff check src tests
+ruff format --check src tests
 
 # 4. Pytest テストスイート & ゼロドリフト検証
 pytest tests/ -v

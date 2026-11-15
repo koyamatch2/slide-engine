@@ -70,12 +70,13 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 
 以下の不整合はOpenXMLの破損や描画時の致命的な例外（`IndexError` / `ValueError` / リソース枯渇）を引き起こすため、Pydanticのバリデータで厳格に検知し、即座にエラー停止（CLI Exit Code `1`）させなければならない。
 
-- 必須フィールドの欠落、未定義フィールドの混入（`extra="forbid"`）、データ型の不一致。
+- 必須フィールドの欠落、未定義フィールドの混入（`extra="forbid"`）、データ型の不一致（数値フィールドへの `bool` 混入や非有限浮動小数点を含む）、および空文字列・空白のみ文字列（`SafeText` は `min_length=1`、前後空白トリムおよび改行コードの半角スペース正規化を強制）。
 - デッキ全体の最大スライド数超過（`MAX_SLIDES_PER_DECK = 100`）。
-- リスト要素数の構造的上限・下限違反（例：`CORE-02` アジェンダの1〜8項目、`CORE-10` テーブルの1〜8列×1〜15行、`CORE-20` プロセスフローの2〜6ステップ、`CORE-60` KPIの2〜4枚、`CORE-70` 比較の1〜6ポイント、`CORE-80` ウォーターフォールの2〜8ステップ）。
-- 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`）に対する分割指定、または `right_template_id` と `right_payload` の片方のみの指定。
+- リスト要素数の構造的上限・下限違反（例：`CORE-02` アジェンダの1〜6項目、`CORE-10` テーブルの1〜6列×1〜10行、`CORE-20` プロセスフローの2〜6ステップ、`CORE-30` チャートの1〜8カテゴリ×1〜4系列、`CORE-60` KPIの2〜4枚、`CORE-70` 比較の1〜6ポイント、`CORE-80` ウォーターフォールの2〜8ステップ）。
+- 左右分割非対応テンプレート（`supports_split=False`: `CORE-01`, `CORE-02`, `CORE-40`, `CORE-80`）に対する分割指定、`split_ratio != 0.5` の指定、または `right_template_id` と `right_payload` の片方のみの指定。
 - テーブル（`CORE-10`）における `headers` の列数と各 `rows` の要素数の不一致、`highlight_row_index` の範囲外指定。
 - チャート（`CORE-30`）における `categories` の要素数と各 `series.values` の要素数の不一致、円グラフ（`pie`）における複数系列の指定（`len(series) != 1`）。
+- KPI（`CORE-60`）のビッグナンバー数値（`value`、`Arial` 描画）における全角文字混入、およびウォーターフォール（`CORE-80`）における2ステップ目以降の合計バー（`is_total=True`）と直前までの累積和の不一致。
 - DoS攻撃やプロンプト暴走を防ぐための絶対的な異常長文字列（1フィールドあたり `1,000文字` 超：`MAX_TEXT_LEN = 1000`）。
 - 外部画像ファイルの読み込み（パストラバーサルや画像展開爆弾のリスクを根絶するため、外部画像I/Oは一切行わず、`CORE-50` の手動貼付用ガイド枠で代替する）。
 
@@ -137,10 +138,10 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size` および `p.line_spacing`（`font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER`）を OpenXML に直接刻印する。箇条書き等で `hanging_indent_pt`（`SlideMaster.BULLET_HANGING_INDENT_PT`）が指定された場合は、OpenXML `<a:pPr>` の `marL` および負の `indent` に刻印してぶら下げインデントを適用する。
 6. **`devtools.py` による実寸傍受と汎用逆算アルゴリズム:**
    `devtools.py` はレンダラー実行中に `observe_layout()` コンテキストマネージャで observer を登録し（内部では `ShapeBuilder.notify_paragraph_stack` を経由）、実効 `BoundingBox` と `specs: Sequence[ParagraphSpec]` を傍受して、以下の統一式で推奨文字数を算出する：
-   1. **行数・高さ予算の配分:**
-      `effective_max_lines` が設定されている段落（見出しや固定行ラベル等）の所要高さを `fixed_h = sum(s.font_pt * 1.3 * s.effective_max_lines + (s.space_after_pt or 0) for s in specs if s.effective_max_lines)` として差し引き、残余高さを可変行段落（本文等）で均等配分して各段落の許容最大行数 `allowed_lines` を決定する。
-   2. **文字数・安全率の計算:**
-      1文字あたり幅 `char_width_pt`（`spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY` の場合は `spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY`、それ以外は `spec.font_pt`）から 1行あたり文字数を `chars_per_line = floor(box.width.pt / char_width_pt)` とし、`allowed_chars = chars_per_line * allowed_lines` を算出する。
+   1. **行数・高さ予算の配分と容量破綻の即時遮断:**
+      `effective_max_lines` が設定されている段落（見出しや固定行ラベル等）の所要高さを `fixed_h = sum(s.font_pt * 1.3 * s.effective_max_lines + (s.space_after_pt or 0) for s in specs if s.effective_max_lines)` として差し引き、残余高さを可変行段落（本文等）で均等配分して各段落の許容最大行数 `allowed_lines` を決定する。このとき許容行数が `1` 行未満となる場合（物理的な縦幅オーバーフロー）は `max(1, ...)` 等で隠蔽せず、ビルド時に即座に `ValueError` を送出させる。
+   2. **文字数・安全率の計算（ぶら下げインデント幅控除）:**
+      1文字あたり幅 `char_width_pt`（`spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY` の場合は `spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY`、それ以外は `spec.font_pt`）および実効行幅 `eff_w_pt = box.width.pt - (spec.hanging_indent_pt or 0)` から 1行あたり文字数を `chars_per_line = floor(eff_w_pt / char_width_pt)`（`1` 未満は `ValueError`）とし、`allowed_chars = chars_per_line * allowed_lines` を算出する。
       - 見出し（`spec.effective_is_heading=True`）: **安全率90%**（`floor(allowed_chars * 0.90)`）
       - 本文・セル・非見出し（`spec.effective_is_heading=False`）: **安全率80%**（`floor(allowed_chars * 0.80)`）
    3. **短尺クォータ・比率の適用:**
