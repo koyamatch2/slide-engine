@@ -79,8 +79,8 @@ type SlideLayoutType = Literal["cover", "agenda", "body"]
 
 def _repack_containers(value: Any, *, freeze: bool) -> Any:
     if isinstance(value, Mapping):
-        cls = MappingProxyType if freeze else dict
-        return cls({k: _repack_containers(v, freeze=freeze) for k, v in value.items()})
+        mapped = {k: _repack_containers(v, freeze=freeze) for k, v in value.items()}
+        return MappingProxyType(mapped) if freeze else mapped
     if isinstance(value, (list, tuple)):
         seq_cls = tuple if freeze else list
         return seq_cls(_repack_containers(v, freeze=freeze) for v in value)
@@ -112,21 +112,31 @@ class BasePayload(StrictModel):
 
 _UNION_ORIGINS: Final[tuple[Any, ...]] = (types.UnionType, Union)
 _CONTAINER_ORIGINS: Final[tuple[Any, ...]] = (list, Sequence, tuple, set, dict, Mapping)
+_TRAVERSABLE_ORIGINS: Final[tuple[Any, ...]] = (*_UNION_ORIGINS, *_CONTAINER_ORIGINS)
+
+
+def _iter_annotation_branches(
+    annotation: Any, branch_meta: tuple[Any, ...] = ()
+) -> Iterator[tuple[Any, tuple[Any, ...]]]:
+    """Traverse type aliases, Annotated, unions, and containers, yielding (node, active_meta)."""
+    if isinstance(annotation, TypeAliasType):
+        yield from _iter_annotation_branches(annotation.__value__, branch_meta)
+    elif (origin := get_origin(annotation)) is Annotated:
+        yield (annotation, branch_meta)
+        args = get_args(annotation)
+        yield from _iter_annotation_branches(args[0], (*branch_meta, *_flatten_metadata(args[1:])))
+    elif origin in _TRAVERSABLE_ORIGINS:
+        child_meta = branch_meta if origin in _UNION_ORIGINS else ()
+        for arg in get_args(annotation):
+            if arg is not type(None) and arg is not Ellipsis:
+                yield from _iter_annotation_branches(arg, child_meta)
+    else:
+        yield (annotation, branch_meta)
 
 
 def iter_type_nodes(annotation: Any) -> Iterator[Any]:
     """Traverse PEP 695 TypeAliasType, Annotated, unions, and containers, yielding nodes."""
-    if isinstance(annotation, TypeAliasType):
-        yield from iter_type_nodes(annotation.__value__)
-    elif (origin := get_origin(annotation)) is Annotated:
-        yield annotation
-        yield from iter_type_nodes(get_args(annotation)[0])
-    elif origin in (*_UNION_ORIGINS, *_CONTAINER_ORIGINS):
-        for arg in get_args(annotation):
-            if arg is not type(None) and arg is not Ellipsis:
-                yield from iter_type_nodes(arg)
-    else:
-        yield annotation
+    return (node for node, _ in _iter_annotation_branches(annotation))
 
 
 def iter_annotation_targets(annotation: Any) -> Iterator[Any]:
@@ -199,7 +209,7 @@ def _validate_safetext_branch(meta: Sequence[Any], field_label: str) -> None:
 
 
 def _validate_leaf_annotation(
-    ann: Any, branch_meta: tuple[Any, ...], field_label: str, visited: set[type[BaseModel]]
+    ann: Any, branch_meta: tuple[Any, ...], field_label: str, visited: set[type[StrictModel]]
 ) -> None:
     if ann is str:
         _validate_safetext_branch(branch_meta, field_label)
@@ -211,44 +221,20 @@ def _validate_leaf_annotation(
         _assert_payload_type_contracts(ann, visited)
 
 
-def _validate_annotation_branch(
-    ann: Any, branch_meta: tuple[Any, ...], field_label: str, visited: set[type[BaseModel]]
-) -> None:
-    if isinstance(ann, TypeAliasType):
-        _validate_annotation_branch(ann.__value__, branch_meta, field_label, visited)
-        return
-    origin = get_origin(ann)
-    if origin is Annotated:
-        args = get_args(ann)
-        combined = (*branch_meta, *_flatten_metadata(args[1:]))
-        _validate_annotation_branch(args[0], combined, field_label, visited)
-        return
-    if origin in (*_UNION_ORIGINS, *_CONTAINER_ORIGINS):
-        child_meta = branch_meta if origin in _UNION_ORIGINS else ()
-        for arg in get_args(ann):
-            if arg is not type(None) and arg is not Ellipsis:
-                _validate_annotation_branch(arg, child_meta, field_label, visited)
-        return
-    _validate_leaf_annotation(ann, branch_meta, field_label, visited)
-
-
 def _assert_payload_type_contracts(
-    model_cls: type[BaseModel], visited: set[type[BaseModel]] | None = None
+    model_cls: type[StrictModel], visited: set[type[StrictModel]] | None = None
 ) -> None:
     """Verify StrictModel inheritance and SafeText origin/bounds across reachable fields."""
     seen = set() if visited is None else visited
     if model_cls in seen:
         return
-    if not issubclass(model_cls, StrictModel):
-        raise ValueError(f"Model '{model_cls.__name__}' must subclass StrictModel.")
     seen.add(model_cls)
     for name, field_info in model_cls.model_fields.items():
-        _validate_annotation_branch(
-            field_info.annotation,
-            _flatten_metadata(field_info.metadata),
-            f"{model_cls.__name__}.{name}",
-            seen,
-        )
+        field_label = f"{model_cls.__name__}.{name}"
+        base_meta = _flatten_metadata(field_info.metadata)
+        for leaf, meta in _iter_annotation_branches(field_info.annotation, base_meta):
+            if get_origin(leaf) is not Annotated:
+                _validate_leaf_annotation(leaf, meta, field_label, seen)
 
 
 def _assert_invalid_samples(
