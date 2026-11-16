@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, get_args
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard, get_args
 
 from pptx.chart.data import ChartData
 from pptx.dml.color import RGBColor
@@ -64,25 +64,25 @@ def _pos_int(value: object, name: str) -> int:
     return value
 
 
+def _is_finite_num(value: object) -> TypeGuard[int | float]:
+    """Return True if value is a finite int or float (excluding bool)."""
+    return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value)
+
+
 def _non_neg_float(value: object, name: str) -> float:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or not math.isfinite(value)
-        or value < 0.0
-    ):
+    if not _is_finite_num(value) or value < 0.0:
         raise ValueError(f"{name} must be a finite non-negative float, got {value!r}.")
     return float(value)
 
 
 def _pt(size: float) -> Length:
     """Convert a point size to EMU Length."""
-    return Length(Pt(_non_neg_float(size, "Point size")))
+    return Length(Pt(size))
 
 
 def _emu(value: int | float | Length, *, min_val: int | None = None) -> int:
     """Convert an EMU/numeric value to int while rejecting bools, non-finite numbers, and underflows."""
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if not _is_finite_num(value):
         raise ValueError(f"Expected finite numeric EMU value, got {value!r}.")
     ival = int(value)
     if min_val is not None and ival < min_val:
@@ -159,12 +159,7 @@ class BoundingBox:
         self, ratio: float = 0.5, gap: Length | None = None
     ) -> tuple[BoundingBox, BoundingBox]:
         """Split horizontally into left and right panes by ratio and gap."""
-        if (
-            isinstance(ratio, bool)
-            or not isinstance(ratio, int | float)
-            or not math.isfinite(ratio)
-            or not (0.0 < ratio < 1.0)
-        ):
+        if not _is_finite_num(ratio) or not (0.0 < ratio < 1.0):
             raise ValueError(f"split_horizontal ratio must be in (0.0, 1.0), got {ratio!r}.")
         eff_gap = SlideMaster.SPLIT_GAP if gap is None else gap
         avail = int(self.width) - _emu(eff_gap, min_val=0)
@@ -221,12 +216,12 @@ class BoundingBox:
         """Compute adaptive sub-grid bounding boxes adapting columns and rows to available width."""
         n = _pos_int(num_items, "num_items")
         min_w = _emu(min_col_width, min_val=1)
-        _emu(gap_x, min_val=0)
+        gx = _emu(gap_x, min_val=0)
         max_cols = max(1, min(n, int(self.width / min_w)))
         rows = math.ceil(n / max_cols)
         cols = math.ceil(n / rows) if balance_rows else max_cols
-        eff_gx = clamp_length(gap_x, max_val=self.width * _ADAPTIVE_MAX_GAP_X_RATIO)
-        eff_gy = clamp_length(gap_x, max_val=self.height * _ADAPTIVE_MAX_GAP_Y_RATIO)
+        eff_gx = clamp_length(gx, max_val=self.width * _ADAPTIVE_MAX_GAP_X_RATIO)
+        eff_gy = clamp_length(gx, max_val=self.height * _ADAPTIVE_MAX_GAP_Y_RATIO)
         return self.sub_grid(rows, cols, eff_gx, eff_gy)[:n]
 
 
@@ -343,12 +338,7 @@ class ParagraphSpec:
     hanging_indent_pt: float | None = None
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.font_pt, bool)
-            or not isinstance(self.font_pt, int | float)
-            or not math.isfinite(self.font_pt)
-            or float(self.font_pt) not in SlideMaster.ALLOWED_FONT_PTS
-        ):
+        if not _is_finite_num(self.font_pt) or self.font_pt not in SlideMaster.ALLOWED_FONT_PTS:
             raise ValueError(f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.")
         if self.font_family not in SlideMaster.ALLOWED_FONT_FAMILIES:
             raise ValueError(f"Forbidden font_family={self.font_family!r}.")
@@ -449,10 +439,10 @@ class ShapeBuilder:
         shape.fill.solid()
         shape.fill.fore_color.rgb = _resolve_color(bg_color)
         if border_color is not None:
-            width_pt = _non_neg_float(border_width_pt, "border_width_pt")
-            _require(width_pt > 0.0, "border_width_pt must be > 0 when border_color is set.")
+            if not _is_finite_num(border_width_pt) or border_width_pt <= 0.0:
+                raise ValueError("border_width_pt must be > 0 when border_color is set.")
             shape.line.color.rgb = _resolve_color(border_color)
-            shape.line.width = _pt(width_pt)
+            shape.line.width = _pt(border_width_pt)
         else:
             shape.line.fill.background()
         return shape
@@ -565,10 +555,7 @@ class ShapeBuilder:
                 f"Chart series '{name}' length ({len(values)}) must match categories ({expected_len}).",
             )
             _require(
-                all(
-                    not isinstance(v, bool) and isinstance(v, int | float) and math.isfinite(v)
-                    for v in values
-                ),
+                all(_is_finite_num(v) for v in values),
                 f"Chart series '{name}' must contain only finite numeric values.",
             )
         return [_resolve_color(k) for k in series_colors]
