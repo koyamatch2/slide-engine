@@ -82,14 +82,15 @@ def resolve_slide_layout(prs: PresentationType, slide_type: str) -> SlideLayout:
     layouts = prs.slide_layouts
     if len(layouts) == 0:
         raise ValueError("Presentation contains zero slide layouts.")
+    matched = next((lay for t in targets for lay in layouts if t in lay.name.lower()), None)
+    if matched is not None:
+        return matched
     fallback = (
         0
         if slide_type == "cover" or len(layouts) <= _FALLBACK_BLANK_INDEX
         else _FALLBACK_BLANK_INDEX
     )
-    return next(
-        (lay for t in targets for lay in layouts if t in lay.name.lower()), layouts[fallback]
-    )
+    return layouts[fallback]
 
 
 def create_presentation(master_path: Path | None = None) -> PresentationType:
@@ -140,7 +141,7 @@ def render_standard_header(
         ),
     )
     lead_box, body_box = SlideMaster.get_body_box_with_lead(bool(lead_text))
-    if lead_text and lead_box is not None:
+    if lead_box is not None:
         lead_spec = ParagraphSpec(
             lead_text,
             SlideMaster.FONT_PT_LEAD,
@@ -182,7 +183,7 @@ def _validate_render_signature(
             raise ValueError(
                 f"'{mod_name}.{fn_name}' parameter '{param.name}' must be annotated as {allowed[1]}."
             )
-    if sig.return_annotation not in (None, type(None), "None"):
+    if sig.return_annotation not in (None, "None"):
         raise ValueError(f"'{mod_name}.{fn_name}' must declare return annotation '-> None'.")
     return cast(RenderFunction, render_fn)
 
@@ -210,11 +211,15 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
         Path("assets"),
         _REPO_ASSETS_DIR,
     )
+    seen_dirs: set[Path] = set()
     for raw_dir in search_dirs:
         try:
             base_dir = raw_dir.resolve()
+            if base_dir in seen_dirs or not base_dir.is_dir():
+                continue
+            seen_dirs.add(base_dir)
             candidate = (base_dir / f"{theme_name}.pptx").resolve()
-            if base_dir.is_dir() and candidate.parent == base_dir and candidate.is_file():
+            if candidate.parent == base_dir and candidate.is_file():
                 return candidate
         except OSError as exc:
             msg = f"Failed to access master asset '{theme_name}.pptx' in '{raw_dir}': {exc}"
@@ -229,8 +234,7 @@ def _render_slide(
     dispatch_table: Mapping[str, RenderFunction],
 ) -> None:
     """Resolve layout, render optional header, and dispatch pane render functions."""
-    if (spec := registry.get(slide_def.template_id)) is None:
-        raise ValueError(f"Unknown template_id: '{slide_def.template_id}'.")
+    spec = registry[slide_def.template_id]
     slide = add_clean_slide(prs, spec.layout_type)
     body_box = (
         render_standard_header(slide, slide_def.title, slide_def.subtitle, slide_def.lead_text)
@@ -241,8 +245,6 @@ def _render_slide(
     if slide_def.right_template_id is None:
         primary_fn(slide, slide_def.payload, body_box)
         return
-    if slide_def.right_template_id not in registry:
-        raise ValueError(f"Unknown right_template_id: '{slide_def.right_template_id}'.")
     left_box, right_box = body_box.split_horizontal()
     primary_fn(slide, slide_def.payload, left_box)
     dispatch_table[slide_def.right_template_id](slide, slide_def.right_payload, right_box)
