@@ -237,7 +237,6 @@ ShapeBuilder.add_chart(
 2. **`json_schema_extra` 拡張メタデータ:**
    - **`rule_group: str`**: 同一のサブモデルを持つ複数フィールドのマーカーパス統合用（例：`CORE-40` の `top_left`〜`bottom_right` に `rule_group="quadrants"` を付与すると、ルール定義書で `quadrants.title`, `quadrants.description` として美しく統合される）。
    - **`quota: tuple[int, int]`**: 物理枠幅にかかわらず意味論的な文字数上限を持つ短尺・数値フィールドの `(最大文字数, 推奨文字数)` 固定値（例：`date_str` ➔ `(20, 14)`、`CORE-60` の `value` ➔ `(10, 8)`、`badge` / `number` / `unit` ➔ `(6, 4)`）。
-   - **`ratio_quota: float`**: 同一段落内で複数のフィールドマーカーを結合描画する際に、隣接フィールドと幅を分け合う比率制限（例：`ratio_quota=0.30` で段落有効文字数の30%を上限として配分）。
 3. **`TemplateSpec` による高密度・分割モード宣言:**
    - `sample_payload`: 単体標準時の代表サンプルデータ。
    - `secondary_sample_payload`: 左右分割時または高密度時の代表サンプルデータ。
@@ -303,7 +302,7 @@ flowchart TD
 3. **組版メタデータによる汎用逆算アルゴリズム:**
    - `spec.effective_max_lines` が設定されている段落の高さを差し引き、残余高さを本文などの可変行段落で均等配分する。
    - 見出し（`spec.effective_is_heading=True`）は **安全率90%**、本文・セル・非見出し（`spec.effective_is_heading=False`）は **安全率80%** で推奨文字数を算出する。
-   - Pydantic モデルに `quota`（短尺固定上限）や `ratio_quota`（同一行幅配分）が定義されている場合は、幾何逆算値と比較してより安全な側を自動適用する。
+   - Pydantic モデルに `quota`（短尺固定上限）が定義されている場合は、幾何逆算値と比較してより安全な側を自動適用する。
 4. **決定論的 Markdown 出力 (`artifacts/AI_SLIDE_RULES.md`):**
    テンプレート自身が定義した `description`（動的プレースホルダー自動展開）と算出された推奨文字数を組み合わせ、差分ゼロの再現可能な Markdown を生成する。
 5. **汎用視覚検証デッキ生成 (`artifacts/visual_check_deck.pptx`):**

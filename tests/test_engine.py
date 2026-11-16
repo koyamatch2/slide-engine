@@ -818,8 +818,6 @@ def _build_devtools_and_controller_contract_cases(
         ("devtools_extra_bool_quota", {"quota": (True, False)}),
         ("devtools_extra_inverted_quota", {"quota": (4, 6)}),
         ("devtools_extra_zero_quota", {"quota": (0, 0)}),
-        ("devtools_extra_ratio_above_one", {"ratio_quota": 1.5}),
-        ("devtools_extra_bool_ratio", {"ratio_quota": True}),
         ("devtools_extra_blank_rule_group", {"rule_group": "  "}),
     )
     bad_catalogs: tuple[tuple[str, str], ...] = (
@@ -1102,10 +1100,8 @@ class TestSlideEngineInvariants:
                 assert lim.ascii_only
             if meta is not None and meta.quota is not None:
                 assert meta.quota[1] <= lim.rec_chars <= lim.max_chars <= meta.quota[0]
-            elif meta is None or meta.ratio_quota is None:
-                assert MIN_USABILITY_REC_CHARS <= lim.rec_chars <= lim.max_chars
             else:
-                assert 1 <= lim.rec_chars <= lim.max_chars
+                assert MIN_USABILITY_REC_CHARS <= lim.rec_chars <= lim.max_chars
 
         dispatch_table = controller.build_dynamic_dispatch_table()
         prs = controller.create_presentation()

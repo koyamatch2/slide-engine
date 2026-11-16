@@ -133,7 +133,6 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）の自動置換をサポートする。
    - `Field(json_schema_extra={"rule_group": "..."})`: 同一のサブモデルを持つ複数フィールド（例：`CORE-40` の `top_left`〜`bottom_right` ➔ `"quadrants"`、`CORE-70` の `left_column` / `right_column` ➔ `"column"`）のマーカーパス統合用グループ名。
    - `Field(json_schema_extra={"quota": (max_chars, rec_chars)})`: 枠幅にかかわらず意味論的な文字数上限を持つ短尺・数値フィールド（例：`date_str`: `(20, 14)`、`CORE-60` の `value`: `(10, 8)`、`badge` / `number` / `unit`: `(6, 4)`）の固定上限。
-   - `Field(json_schema_extra={"ratio_quota": float})`: 同一段落内で隣接フィールドと幅を分け合う比率制限（例：`ratio_quota=0.30` で段落有効文字数の30%を上限として配分）。
 5. **固定フォントサイズと明示的行高の刻印:**
    `ParagraphSpec` は固定の `font_pt: float`（デフォルト `SlideMaster.FONT_PT_BODY`）を受け取り、`ShapeBuilder` は渡された `font_pt` の絶対値で `p.font.size` および `p.line_spacing`（`font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER`）を OpenXML に直接刻印する。箇条書き等で `hanging_indent_pt`（`SlideMaster.BULLET_HANGING_INDENT_PT`）が指定された場合は、OpenXML `<a:pPr>` の `marL` および負の `indent` に刻印してぶら下げインデントを適用する。
 6. **`devtools.py` による実寸傍受と汎用逆算アルゴリズム:**
@@ -144,8 +143,8 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
       1文字あたり幅 `char_width_pt`（`spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY` の場合は `spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY`、それ以外は `spec.font_pt`）および実効行幅 `eff_w_pt = box.width.pt - (spec.hanging_indent_pt or 0)` から 1行あたり文字数を `chars_per_line = floor(eff_w_pt / char_width_pt)`（`1` 未満は `ValueError`）とし、`allowed_chars = chars_per_line * allowed_lines` を算出する。
       - 見出し（`spec.effective_is_heading=True`）: **安全率90%**（`floor(allowed_chars * 0.90)`）
       - 本文・セル・非見出し（`spec.effective_is_heading=False`）: **安全率80%**（`floor(allowed_chars * 0.80)`）
-   3. **短尺クォータ・比率の適用:**
-      フィールドに `quota` や `ratio_quota` が定義されている場合は、上記の実寸逆算値とクォータ値のより安全な側（小さい側）を最終上限として採用する。
+   3. **短尺クォータの適用:**
+      フィールドに `quota` が定義されている場合は、上記の実寸逆算値とクォータ値のより安全な側（小さい側）を最終上限として採用する。
 
 ---
 

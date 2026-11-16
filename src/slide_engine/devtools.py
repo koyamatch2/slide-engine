@@ -54,14 +54,13 @@ from slide_engine.models import (
     extract_literal_choices,
     get_template_registry,
     iter_type_nodes,
-    thaw_data,
     unwrap_model_type,
 )
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
 
-FIELD_MARKER_REGEX = re.compile(r"__FIELD:([a-zA-Z0-9_.\[\]]+?)__", re.IGNORECASE)
+FIELD_MARKER_REGEX = re.compile(r"__FIELD:([a-z0-9_.]+?)__", re.IGNORECASE)
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
 CATALOG_START_MARKER: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
 CATALOG_END_MARKER: Final[str] = "<!-- END_TEMPLATE_CATALOG -->"
@@ -79,13 +78,6 @@ SAMPLE_JAPANESE_SEED = (
 SAMPLE_ASCII_SEED: Final[str] = "123,456.78%+90.12%-34.56%"
 
 
-class _SafeFormatDict(dict[str, Any]):
-    """Format mapping that leaves unresolved '{key}' placeholders intact."""
-
-    def __missing__(self, key: str) -> str:
-        return f"{{{key}}}"
-
-
 @dataclass(frozen=True, slots=True)
 class FieldMeta:
     """Field metadata resolved from Pydantic models for build-time calculations."""
@@ -93,25 +85,17 @@ class FieldMeta:
     field_path: str
     description: str = ""
     quota: tuple[int, int] | None = None
-    ratio_quota: float | None = None
-    rule_group: str | None = None
     is_literal: bool = False
     ascii_only: bool = False
 
-    def format_description(self, **kwargs: Any) -> str:
-        """Format description substituting dynamic placeholders safely."""
-        return self.description.format_map(_SafeFormatDict(kwargs))
+
+_ALLOWED_EXTRA_KEYS: Final[frozenset[str]] = frozenset({"quota", "rule_group"})
 
 
-_ALLOWED_EXTRA_KEYS: Final[frozenset[str]] = frozenset({"quota", "ratio_quota", "rule_group"})
-
-
-def _parse_field_extras(
-    raw_extra: Any,
-) -> tuple[tuple[int, int] | None, float | None, str | None]:
-    """Validate and extract quota, ratio_quota, and rule_group; fail closed on invalid extras."""
+def _parse_field_extras(raw_extra: Any) -> tuple[tuple[int, int] | None, str | None]:
+    """Validate and extract quota and rule_group; fail closed on invalid extras."""
     if raw_extra is None:
-        return None, None, None
+        return None, None
     if not isinstance(raw_extra, Mapping):
         raise ValueError(f"json_schema_extra must be a mapping, got {type(raw_extra).__name__}.")
     if unknown_keys := (set(raw_extra.keys()) - _ALLOWED_EXTRA_KEYS):
@@ -125,27 +109,22 @@ def _parse_field_extras(
                 quota = (max_c, rec_c)
             case _:
                 raise ValueError(f"Invalid 'quota' metadata {q!r}: must be (int, int).")
-    ratio_quota: float | None = None
-    if (r := raw_extra.get("ratio_quota")) is not None:
-        if (
-            isinstance(r, bool)
-            or not isinstance(r, int | float)
-            or not math.isfinite(r)
-            or not (0.0 < float(r) <= 1.0)
-        ):
-            raise ValueError(f"Invalid 'ratio_quota' metadata {r!r}: must be in (0.0, 1.0].")
-        ratio_quota = float(r)
     rule_group = raw_extra.get("rule_group")
     if rule_group is not None and (not isinstance(rule_group, str) or not rule_group.strip()):
         raise ValueError(f"Invalid 'rule_group' metadata: {rule_group!r}.")
-    return quota, ratio_quota, rule_group
+    return quota, rule_group
 
 
-def _has_ascii_constraint(nodes: Sequence[Any], field_metadata: Sequence[Any]) -> bool:
+def _has_ascii_constraint(annotation: Any, field_metadata: Sequence[Any]) -> bool:
     """Determine whether field metadata or Annotated constraints restrict text to ASCII."""
     constraints = [
         *field_metadata,
-        *(m for n in nodes if get_origin(n) is Annotated for m in get_args(n)[1:]),
+        *(
+            m
+            for n in iter_type_nodes(annotation)
+            if get_origin(n) is Annotated
+            for m in get_args(n)[1:]
+        ),
     ]
     return any(
         (p := getattr(m, "pattern", None)) is not None and re.fullmatch(p, "あ") is None
@@ -159,23 +138,21 @@ def extract_field_metadata(model_cls: type[BaseModel], prefix: str = "") -> dict
     results: dict[str, FieldMeta] = {}
     pfx = f"{prefix}." if prefix else ""
     for name, field_info in model_cls.model_fields.items():
-        quota, ratio_quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
+        quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
         canonical_path = f"{pfx}{rule_group or name}"
         raw_path = f"{pfx}{name}"
-        nodes = tuple(iter_type_nodes(field_info.annotation))
-        meta = FieldMeta(
-            field_path=canonical_path,
-            description=field_info.description or "",
-            quota=quota,
-            ratio_quota=ratio_quota,
-            rule_group=rule_group,
-            is_literal=bool(extract_literal_choices(field_info.annotation)),
-            ascii_only=_has_ascii_constraint(nodes, field_info.metadata),
-        )
         if (sub_model := unwrap_model_type(field_info.annotation)) is not None:
             for path, child_meta in extract_field_metadata(sub_model, canonical_path).items():
                 results[path] = child_meta
                 results.setdefault(f"{raw_path}{path[len(canonical_path) :]}", child_meta)
+            continue
+        meta = FieldMeta(
+            field_path=canonical_path,
+            description=field_info.description or "",
+            quota=quota,
+            is_literal=bool(extract_literal_choices(field_info.annotation)),
+            ascii_only=_has_ascii_constraint(field_info.annotation, field_info.metadata),
+        )
         results.setdefault(canonical_path, meta)
         results.setdefault(raw_path, meta)
     return results
@@ -244,17 +221,26 @@ def effective_secondary_payload(spec: TemplateSpec) -> Mapping[str, Any]:
     )
 
 
+def _mark_sample(spec: TemplateSpec, is_secondary: bool) -> tuple[dict[str, Any], set[str]]:
+    """Build a field-marked payload dictionary and collect all injected canonical paths."""
+    base_sample = effective_secondary_payload(spec) if is_secondary else spec.sample_payload
+    expected_paths: set[str] = set()
+
+    def _mark(cpath: str, _val: str) -> str:
+        expected_paths.add(cpath)
+        return f"__FIELD:{cpath}__"
+
+    marked: dict[str, Any] = transform_payload_strings(
+        base_sample, extract_field_metadata(spec.payload_type), _mark
+    )
+    return marked, expected_paths
+
+
 def create_marked_payload(template_id: str, is_secondary: bool) -> dict[str, Any]:
     """Create marked dummy payload conforming to representative element count specs."""
     if (spec := get_template_registry().get(template_id)) is None:
         raise ValueError(f"Unknown template ID: '{template_id}'.")
-    base_sample = effective_secondary_payload(spec) if is_secondary else spec.sample_payload
-    marked: dict[str, Any] = transform_payload_strings(
-        base_sample,
-        extract_field_metadata(spec.payload_type),
-        lambda cpath, _val: f"__FIELD:{cpath}__",
-    )
-    return marked
+    return _mark_sample(spec, is_secondary)[0]
 
 
 # ----------------------------------------------------------------------
@@ -264,9 +250,7 @@ def create_marked_payload(template_id: str, is_secondary: bool) -> dict[str, Any
 
 _DESC_ALIASES: Final[dict[str, str]] = {
     "headers": "num_cols",
-    "rows": "num_rows",
     "categories": "num_cats",
-    "series": "num_series",
 }
 
 
@@ -325,30 +309,14 @@ def _compute_spec_limits(
     return max_chars, rec_chars
 
 
-def _resolve_marker_cap(meta: FieldMeta | None, avail: int, *, is_rec: bool) -> int | None:
-    """Compute desired upper cap for a marker from quota and/or ratio_quota, or None if main."""
-    if meta is None:
-        return None
-    bounds: list[int] = []
-    if meta.quota is not None:
-        bounds.append(meta.quota[1] if is_rec else meta.quota[0])
-    if meta.ratio_quota is not None:
-        if (ratio_cap := math.floor(avail * meta.ratio_quota)) < 1:
-            raise ValueError(
-                f"Marker '{meta.field_path}' ratio_quota ({meta.ratio_quota}) yields 0 chars from {avail}."
-            )
-        bounds.append(ratio_cap)
-    return min(bounds) if bounds else None
-
-
 def _allocate_marker_budget(avail: int, caps: Sequence[int | None]) -> list[int]:
     """Allocate character budget across constrained and main markers while guaranteeing >= 1 each."""
     n = len(caps)
     allocs = [1] * n
-    spare = max(0, avail - n)
+    spare = avail - n
     for idx, cap in enumerate(caps):
         if cap is not None:
-            grant = min(max(0, cap - 1), spare)
+            grant = min(cap - 1, spare)
             allocs[idx] += grant
             spare -= grant
     if main_indices := [idx for idx, cap in enumerate(caps) if cap is None]:
@@ -373,12 +341,9 @@ def _extract_marker_limits(
         raise ValueError(
             f"Decor ({decor_len} chars) leaves insufficient room for {len(markers)} marker(s)."
         )
-    max_allocs = _allocate_marker_budget(
-        avail_max, [_resolve_marker_cap(metas.get(m), avail_max, is_rec=False) for m in markers]
-    )
-    rec_allocs = _allocate_marker_budget(
-        avail_rec, [_resolve_marker_cap(metas.get(m), avail_rec, is_rec=True) for m in markers]
-    )
+    quotas = [m.quota if (m := metas.get(k)) else None for k in markers]
+    max_allocs = _allocate_marker_budget(avail_max, [q[0] if q else None for q in quotas])
+    rec_allocs = _allocate_marker_budget(avail_rec, [q[1] if q else None for q in quotas])
     return [
         (m, m_max, min(m_max, m_rec))
         for m, m_max, m_rec in zip(markers, max_allocs, rec_allocs, strict=True)
@@ -394,14 +359,21 @@ def calculate_stack_limits(
     format_kwargs: dict[str, Any],
 ) -> list[FieldLimit]:
     """Calculate character limits for each marked field in a paragraph stack."""
-    active_pairs = [(s, s.text) for s in specs if s.text]
-    body_h_pt = _compute_body_budget(box, [s for s, _ in active_pairs])
+    active_specs = [s for s in specs if s.text]
+    body_h_pt = _compute_body_budget(box, active_specs)
     results: list[FieldLimit] = []
-    for spec, text in active_pairs:
+    for spec in active_specs:
+        if spec.text is None:
+            continue
         max_c, rec_c = _compute_spec_limits(box, spec, body_h_pt)
-        for m_path, m_max, m_rec in _extract_marker_limits(text, max_c, rec_c, metas):
+        for m_path, m_max, m_rec in _extract_marker_limits(spec.text, max_c, rec_c, metas):
             meta = metas.get(m_path)
-            notes = meta.format_description(**format_kwargs) if meta else m_path
+            if meta is None:
+                notes = m_path
+            elif format_kwargs:
+                notes = meta.description.format(**format_kwargs)
+            else:
+                notes = meta.description
             ascii_flag = spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY or bool(
                 meta and meta.ascii_only
             )
@@ -444,11 +416,10 @@ def _observe_and_calculate(
     with observe_layout(_hook):
         render_call()
 
-    grouped: dict[tuple[str, str, str], FieldLimit] = {}
+    grouped: dict[str, FieldLimit] = {}
     for lim in raw_limits:
-        key = (lim.template_id, lim.layout_mode, lim.field_path)
-        prev = grouped.get(key)
-        grouped[key] = (
+        prev = grouped.get(lim.field_path)
+        grouped[lim.field_path] = (
             lim
             if prev is None
             else replace(
@@ -499,15 +470,8 @@ def run_template_reverse_calculation(
     renderer = dispatch_table[template_id]
     layout_mode: LayoutMode = "secondary" if is_secondary else "single"
     box = _resolve_probe_box(spec, layout_mode)
-    marked_dict = create_marked_payload(template_id, is_secondary)
+    marked_dict, expected_paths = _mark_sample(spec, is_secondary)
     metas = extract_field_metadata(spec.payload_type)
-    expected_paths: set[str] = set()
-
-    def _record_marker(_path: str, val: str) -> str:
-        expected_paths.add(val.removeprefix("__FIELD:").removesuffix("__"))
-        return val
-
-    transform_payload_strings(marked_dict, metas, _record_marker)
     payload_obj = spec.payload_type.model_validate(marked_dict)
     slide = add_clean_slide(prs)
     limits = _observe_and_calculate(
@@ -561,9 +525,8 @@ def _format_catalog_table_rows(registry: Mapping[str, TemplateSpec]) -> list[str
     rows: list[str] = []
     for tid in sorted(registry.keys(), key=natural_sort_key):
         spec = registry[tid]
-        doc_summary = spec.summary_ja.strip().splitlines()[0].strip()
         rows.append(
-            f"| `{tid}` | {spec.description} | {'対応' if spec.supports_split else '不可'} | {doc_summary} |"
+            f"| `{tid}` | {spec.description} | {'対応' if spec.supports_split else '不可'} | {spec.summary_ja} |"
         )
     return rows
 
@@ -572,7 +535,7 @@ def sync_markdown_catalog(markdown_text: str, registry: Mapping[str, TemplateSpe
     """Replace marker-delimited catalog region in markdown_text with synchronized table."""
     start_idx = markdown_text.find(CATALOG_START_MARKER)
     end_idx = markdown_text.find(CATALOG_END_MARKER)
-    if start_idx == -1 or end_idx == -1 or end_idx < start_idx:
+    if start_idx == -1 or end_idx < start_idx:
         raise ValueError(
             f"Markdown catalog markers '{CATALOG_START_MARKER}' .. '{CATALOG_END_MARKER}' not found."
         )
@@ -667,11 +630,11 @@ def _build_deck_from_resolver(
     slides: list[SlideDefinition] = []
     for tid in ordered_tids:
         spec = registry[tid]
-        modes: list[tuple[LayoutMode, str, str]] = [
-            ("single", single_suffix, spec.summary_ja.strip().splitlines()[0].strip())
+        modes: list[tuple[LayoutMode, str | None, str]] = [
+            ("single", single_suffix, spec.summary_ja)
         ]
         if resolve_secondary_variant(spec) == "dense":
-            lbl = spec.secondary_mode_label or "高密度"
+            lbl = spec.secondary_mode_label
             modes.append(("secondary", lbl, f"{spec.description} ({lbl}) の視覚的境界検証。"))
         has_hdr = spec.renders_header
         is_body_hdr = has_hdr and spec.layout_type == "body"
@@ -716,13 +679,15 @@ def build_visual_audit_deck(limits: list[FieldLimit]) -> PresentationDeck:
         raw_sample = (
             effective_secondary_payload(spec) if mode == "secondary" else spec.sample_payload
         )
+
+        def _fill(cpath: str, _val: str) -> str:
+            lim = limits_map[(tid, mode, cpath)]
+            return generate_exact_japanese_text(lim.rec_chars, ascii_only=lim.ascii_only)
+
         return transform_payload_strings(
             raw_sample,
             extract_field_metadata(spec.payload_type),
-            lambda cpath, _val: generate_exact_japanese_text(
-                limits_map[(tid, mode, cpath)].rec_chars,
-                ascii_only=limits_map[(tid, mode, cpath)].ascii_only,
-            ),
+            _fill,
         )
 
     return _build_deck_from_resolver(get_template_registry(), _audit_payload, "単体境界検証")
@@ -732,7 +697,7 @@ def build_sample_deck(registry: Mapping[str, TemplateSpec]) -> PresentationDeck:
     """Construct deterministic E2E sample deck directly from registered TemplateSpec SSOTs."""
     return _build_deck_from_resolver(
         registry,
-        lambda _tid, spec, mode: thaw_data(
+        lambda _tid, spec, mode: (
             effective_secondary_payload(spec) if mode == "secondary" else spec.sample_payload
         ),
         "標準サンプル",
@@ -740,7 +705,7 @@ def build_sample_deck(registry: Mapping[str, TemplateSpec]) -> PresentationDeck:
 
 
 # ----------------------------------------------------------------------
-# 7. Artifact Synchronization, Drift Verification, and CLI Entry Point
+# 6. Artifact Synchronization, Drift Verification, and CLI Entry Point
 # ----------------------------------------------------------------------
 
 
@@ -758,9 +723,9 @@ def _compute_expected_text_artifacts() -> tuple[list[FieldLimit], dict[Path, str
     }
     readme_path = REPO_ROOT / "README.md"
     if readme_path.is_file():
-        readme_raw = readme_path.read_text(encoding="utf-8")
-        if CATALOG_START_MARKER in readme_raw and CATALOG_END_MARKER in readme_raw:
-            expected[readme_path] = sync_markdown_catalog(readme_raw, registry)
+        expected[readme_path] = sync_markdown_catalog(
+            readme_path.read_text(encoding="utf-8"), registry
+        )
     return limits, expected
 
 
@@ -827,12 +792,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Configure local Git core.hooksPath to .githooks for automatic pre-commit sync",
     )
-    raw_args = list(sys.argv[1:] if argv is None else argv)
-    args = parser.parse_args(raw_args)
+    args = parser.parse_args(argv)
 
     if args.install_hooks:
         install_git_hooks()
-        if raw_args == ["--install-hooks"]:
+        if not args.check and not args.no_pptx:
             return 0
     if args.check:
         if drifted := check_artifacts_sync():
