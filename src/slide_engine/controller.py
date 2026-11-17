@@ -7,7 +7,6 @@ and dynamic template dispatching.
 from __future__ import annotations
 
 import importlib
-import inspect
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -58,7 +57,6 @@ if frozenset(LAYOUT_NAME_TARGETS) != frozenset(get_args(SlideLayoutType.__value_
     raise RuntimeError("LAYOUT_NAME_TARGETS must stay synchronized with SlideLayoutType.")
 
 _FALLBACK_BLANK_INDEX: Final[int] = 6
-_RENDER_FN_ARG_COUNT: Final[int] = 3
 _SUBTITLE_SPACE_AFTER_PT: Final[float] = 2.0
 _LEAD_BORDER_WIDTH_PT: Final[float] = 0.75
 _MS_PER_SECOND: Final[float] = 1000.0
@@ -156,38 +154,6 @@ def render_standard_header(
     return body_box
 
 
-def _validate_render_signature(
-    render_fn: object, payload_type: type[Any], mod_name: str, fn_name: str
-) -> RenderFunction:
-    """Verify render function callable signature and annotations: (Slide, CoreXXPayload, BoundingBox) -> None."""
-    if not callable(render_fn):
-        raise ValueError(f"Module '{mod_name}' must export callable '{fn_name}'.")
-    sig = inspect.signature(render_fn)
-    params = list(sig.parameters.values())
-    disallowed = (
-        inspect.Parameter.VAR_POSITIONAL,
-        inspect.Parameter.VAR_KEYWORD,
-        inspect.Parameter.KEYWORD_ONLY,
-    )
-    if len(params) != _RENDER_FN_ARG_COUNT or any(p.kind in disallowed for p in params):
-        raise ValueError(
-            f"Render function '{mod_name}.{fn_name}' must accept 3 positional parameters."
-        )
-    expected_ann = (
-        (Slide, "Slide"),
-        (payload_type, payload_type.__name__),
-        (BoundingBox, "BoundingBox"),
-    )
-    for param, allowed in zip(params, expected_ann, strict=True):
-        if param.annotation not in allowed:
-            raise ValueError(
-                f"'{mod_name}.{fn_name}' parameter '{param.name}' must be annotated as {allowed[1]}."
-            )
-    if sig.return_annotation not in (None, "None"):
-        raise ValueError(f"'{mod_name}.{fn_name}' must declare return annotation '-> None'.")
-    return cast(RenderFunction, render_fn)
-
-
 @cache
 def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
     """Dynamically bind, verify, and cache render functions from registered template modules."""
@@ -196,9 +162,9 @@ def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
         mod = importlib.import_module(spec.payload_type.__module__)
         fn_name = mod.__name__.rpartition(".")[2]
         render_fn = getattr(mod, fn_name, None)
-        dispatch_table[template_id] = _validate_render_signature(
-            render_fn, spec.payload_type, mod.__name__, fn_name
-        )
+        if not callable(render_fn):
+            raise ValueError(f"Module '{mod.__name__}' must export callable '{fn_name}'.")
+        dispatch_table[template_id] = cast(RenderFunction, render_fn)
     return MappingProxyType(dispatch_table)
 
 

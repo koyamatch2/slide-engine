@@ -16,7 +16,8 @@ import math
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+import types
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -26,6 +27,8 @@ from typing import (
     Any,
     Final,
     Literal,
+    TypeAliasType,
+    Union,
     get_args,
     get_origin,
 )
@@ -51,10 +54,7 @@ from slide_engine.models import (
     PresentationDeck,
     SlideDefinition,
     TemplateSpec,
-    extract_literal_choices,
     get_template_registry,
-    iter_type_nodes,
-    unwrap_model_type,
 )
 
 if TYPE_CHECKING:
@@ -85,11 +85,64 @@ class FieldMeta:
     field_path: str
     description: str = ""
     quota: tuple[int, int] | None = None
-    is_literal: bool = False
+    literal_choices: tuple[Any, ...] = ()
     ascii_only: bool = False
+
+    @property
+    def is_literal(self) -> bool:
+        """Return True when the field is constrained to explicit Literal choices."""
+        return bool(self.literal_choices)
 
 
 _ALLOWED_EXTRA_KEYS: Final[frozenset[str]] = frozenset({"quota", "rule_group"})
+_TRAVERSABLE_ORIGINS: Final[tuple[Any, ...]] = (
+    types.UnionType,
+    Union,
+    list,
+    Sequence,
+    tuple,
+    set,
+    dict,
+    Mapping,
+)
+
+
+def _iter_type_nodes(annotation: Any) -> Iterator[Any]:
+    if isinstance(annotation, TypeAliasType):
+        yield from _iter_type_nodes(annotation.__value__)
+    elif (origin := get_origin(annotation)) is Annotated:
+        yield annotation
+        yield from _iter_type_nodes(get_args(annotation)[0])
+    elif origin in _TRAVERSABLE_ORIGINS:
+        for arg in get_args(annotation):
+            if arg is not type(None) and arg is not Ellipsis:
+                yield from _iter_type_nodes(arg)
+    else:
+        yield annotation
+
+
+def _iter_annotation_targets(annotation: Any) -> Iterator[Any]:
+    return (n for n in _iter_type_nodes(annotation) if get_origin(n) is not Annotated)
+
+
+def _unwrap_model_type(annotation: Any) -> type[BasePayload] | None:
+    return next(
+        (
+            t
+            for t in _iter_annotation_targets(annotation)
+            if isinstance(t, type) and issubclass(t, BasePayload)
+        ),
+        None,
+    )
+
+
+def _extract_literal_choices(annotation: Any) -> tuple[Any, ...]:
+    return tuple(
+        val
+        for target in _iter_annotation_targets(annotation)
+        if get_origin(target) is Literal
+        for val in get_args(target)
+    )
 
 
 def _parse_field_extras(raw_extra: Any) -> tuple[tuple[int, int] | None, str | None]:
@@ -121,7 +174,7 @@ def _has_ascii_constraint(annotation: Any, field_metadata: Sequence[Any]) -> boo
         *field_metadata,
         *(
             m
-            for n in iter_type_nodes(annotation)
+            for n in _iter_type_nodes(annotation)
             if get_origin(n) is Annotated
             for m in get_args(n)[1:]
         ),
@@ -141,7 +194,7 @@ def extract_field_metadata(model_cls: type[BaseModel], prefix: str = "") -> dict
         quota, rule_group = _parse_field_extras(field_info.json_schema_extra)
         canonical_path = f"{pfx}{rule_group or name}"
         raw_path = f"{pfx}{name}"
-        if (sub_model := unwrap_model_type(field_info.annotation)) is not None:
+        if (sub_model := _unwrap_model_type(field_info.annotation)) is not None:
             for path, child_meta in extract_field_metadata(sub_model, canonical_path).items():
                 results[path] = child_meta
                 results.setdefault(f"{raw_path}{path[len(canonical_path) :]}", child_meta)
@@ -150,7 +203,7 @@ def extract_field_metadata(model_cls: type[BaseModel], prefix: str = "") -> dict
             field_path=canonical_path,
             description=field_info.description or "",
             quota=quota,
-            is_literal=bool(extract_literal_choices(field_info.annotation)),
+            literal_choices=_extract_literal_choices(field_info.annotation),
             ascii_only=_has_ascii_constraint(field_info.annotation, field_info.metadata),
         )
         results.setdefault(canonical_path, meta)
