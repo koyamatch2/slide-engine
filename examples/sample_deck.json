@@ -264,15 +264,14 @@
             "value": "240",
             "unit": "億円",
             "label": "重要業績評価指標 2",
-            "trend": "前年同期比 +10%",
-            "is_positive": true
+            "trend": "前年同期比 -4%",
+            "is_positive": false
           },
           {
             "value": "360",
             "unit": "億円",
             "label": "重要業績評価指標 3",
-            "trend": "前年同期比 +15%",
-            "is_positive": true
+            "trend": "前年同期比 横ばい"
           }
         ]
       }
@@ -603,15 +602,14 @@
             "value": "240",
             "unit": "億円",
             "label": "重要業績評価指標 2",
-            "trend": "前年同期比 +10%",
-            "is_positive": true
+            "trend": "前年同期比 -4%",
+            "is_positive": false
           },
           {
             "value": "360",
             "unit": "億円",
             "label": "重要業績評価指標 3",
-            "trend": "前年同期比 +15%",
-            "is_positive": true
+            "trend": "前年同期比 横ばい"
           },
           {
             "value": "480",

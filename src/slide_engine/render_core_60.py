@@ -44,15 +44,22 @@ class Core60Payload(BasePayload):
     )
 
 
+_KPI_PRESETS: Final[tuple[tuple[str, bool | None], ...]] = (
+    ("+5%", True),
+    ("-4%", False),
+    ("横ばい", None),
+    ("+20%", True),
+)
+
 _KPI_METRICS: list[dict[str, Any]] = [
     {
         "label": f"重要業績評価指標 {i}",
         "value": f"{i * 120}",
         "unit": "億円",
-        "trend": f"前年同期比 +{i * 5}%",
-        "is_positive": True,
+        "trend": f"前年同期比 {delta}",
+        "is_positive": is_pos,
     }
-    for i in range(1, 5)
+    for i, (delta, is_pos) in enumerate(_KPI_PRESETS, start=1)
 ]
 
 SPEC = TemplateSpec(
