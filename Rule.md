@@ -58,7 +58,7 @@
 ```
 
 - **完全自己完結プラグイン（Zero-Touch Modification）:**
-  テンプレートの追加・変更・削除は、対象の `src/slide_engine/render_core_XX.py` 1ファイルの追加・変更・削除（および `python -m slide_engine.devtools` によるルール再生成）のみで完結させる。新規テンプレート追加に際し、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py` の改修を不要とする。
+  テンプレートの追加・変更・削除は、対象の `src/slide_engine/render_core_XX.py` 1ファイルの追加・変更・削除（および `python -m slide_engine.devtools` によるルール再生成）のみで完結させる。新規テンプレート追加に際し、`models.py`, `controller.py`, `core_base.py`, `tests/` の改修を不要とする。
 
 ---
 
@@ -107,8 +107,8 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
      `len(payload.rows) > 8` または `len(payload.headers) > 4`、あるいは左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）のいずれかに該当する場合は `SlideMaster.FONT_PT_TABLE_COMPACT`（`8.5pt`）、それ以外の標準時は `SlideMaster.FONT_PT_TABLE_CELL`（`9.5pt`）を適用する。
    - **【特例2：`CORE-60`（KPIサマリー）の数値フォント切替】**
      左右分割ペイン（`box.width < SlideMaster.CONTENT_BOX.width`）の場合は `SlideMaster.FONT_PT_KPI_SPLIT`（`24.0pt`）、単体配置時は `SlideMaster.FONT_PT_KPI_VALUE`（`32.0pt`）を適用する。
-5. **❌ テストコードにおける独自組版オラクル・実装追従の正常系単体テスト・式複写（トートロジー）・境界検証の隠蔽ループの禁止:**
-   `tests/test_engine.py` において、物理オーバーフロー推論（旧 `_estimate_physical_text_lines` 等）、本番計算式をなぞるだけの1対1正常系単体テスト、特定プラグイン固有の個別テスト、フレームワーク（Pydantic等）自体の再テスト、プロダクションの計算式・マジックナンバーを複写した同語反復テスト、および複数の独立した境界検証を匿名ラムダや直列ループで1つのテスト裏へ隠蔽して切り分け粒度を損なう実装を行ってはならない。規約違反（不正なトークン・座標・`TemplateSpec`・`json_schema_extra`・未捕捉マーカー等）は本体側で即座に例外送出（Fail-Fast）させ、テストは `@pytest.mark.parametrize` でケース粒度を分離した「① DAG・OCP境界」「② 基盤層 Fail-Fast 境界契約」「③ プラグイン二元バリデーション（構造エラー遮断と長文素通し）」「④ 1 EMU 幾何封じ込め・非重複と1文字vs300文字フォント不変性」「⑤ 逆算の単調性とゼロドリフト」「⑥ CLIストリーム分離と終了コード」の6大領域のみを検証せよ。
+5. **❌ テストコードにおける独自組版オラクル・独自テストフレームワーク・実装式複写（トートロジー）の禁止:**
+   `tests/` において、物理オーバーフロー推論（旧 `_estimate_physical_text_lines` 等）、本番計算式をなぞるだけの1対1正常系単体テスト、特定プラグイン固有の個別テスト、プロダクションの計算式・マジックナンバーを複写した同語反復テスト、および複数の独立した境界検証を直列ループで1つのテスト裏へ隠蔽する実装を行ってはならない。また、クロージャ生成DSL・過度なダミーモデル群・自前ファザー等の独自テストフレームワークを構築せず、1テスト1意図のフラットな `def test_*` 関数と単純な `@pytest.mark.parametrize`（DAMP原則）を用いて、「① DAG・OCP・全単射境界」「② 基盤層 Fail-Fast 境界契約」「③ プラグイン二元バリデーション（構造エラー遮断と長文素通し）」「④ 1 EMU 幾何封じ込め・非重複と1文字vs300文字フォント不変性」「⑤ 逆算の単調性とゼロドリフト」「⑥ CLIストリーム分離と終了コード」の6大不変条件を検証せよ。分岐網羅はまず `SPEC` サンプルの値選定で行い、テストの汎用変成は `1_char`・`300_chars`・`opt_none` のみに限定せよ（型アノテーション走査ヘルパーや数値変成を足さないこと）。
 
 ---
 
@@ -154,11 +154,11 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
 
 1. **デザインの単一情報源化 (`Ruff TID251`):**
    - `core_base.py` 以外のモジュールにおいて、`pptx.dml.color.RGBColor` および `pptx.util.Pt` の直接インポートを禁止する。すべての色指定は `ColorKey` / `SlideMaster.COLORS`、すべてのポイントサイズ指定は `SlideMaster.FONT_PT_*` 等の `float` トークンから `ShapeBuilder` プリミティブを経由させる。
-2. **複雑度・引数・圧縮偽装構文・マジックナンバーの制限 (`Ruff C901, PLR0913, PLR2004, SIM, PIE, RET, TRY301`, AST構造検査):**
-   - すべての関数の McCabe 循環的複雑度（`max-complexity = 10`）および実引数を **6個以下（`max-args = 6`）** に制限し、未使用引数（`ARG`）、マジックナンバー直書き（`PLR2004`）、冗長分岐（`SIM`/`PIE`/`RET`/`TRY301`）を機械的に禁止する。
-   - 複雑度や行数を誤魔化す偽装構文（**ネスト三項演算子 `ast.IfExp`、右辺が呼び出しアンパックでないタプルリテラル並列代入、1行複数文 `;`**）を AST 検査で禁止する。
+2. **本番コードの複雑度・引数・マジックナンバーの統制 (`Ruff C901, PLR0913, PLR2004, SIM, PIE, RET, TRY301`):**
+   - 本番コード（`src/`）におけるすべての関数の McCabe 循環的複雑度（`max-complexity = 10`）および実引数を **6個以下（`max-args = 6`）** に制限し、未使用引数（`ARG`）、マジックナンバー直書き（`PLR2004`）、冗長分岐（`SIM`/`PIE`/`RET`/`TRY301`）を機械的に禁止する。
+   - 一方、テストコード（`tests/`）では可読性（DAMP原則）とフラットな構造を優先し、ヘルパー乱立を招く複雑度・文数・引数・マジックナンバー制限（`C901`, `PLR0912`, `PLR0913`, `PLR0915`, `PLR2004`）を適用除外とする。テストの肥大化や過剰な抽象化は事前禁止の追加ではなく事後観測と定期的な引き算（剪定）によって抑制する。
 3. **カプセル化・厳格型検査 (`Ruff SLF001`, `Mypy --strict`):**
-   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスおよびテストから呼ぶための「`_` 剥がし公開化」を禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
+   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセスおよびテストから呼ぶための「`_` 剥がし公開化」（本番未使用の `__all__` 追加）を禁止し、すべての関数シグネチャに完全な型アノテーションを要求する。
 4. **開発ツールによる派生成果物の完全同期統制:**
    - `SlideMaster` の定数や各テンプレートの追加・修正・削除を行った場合、`python -m slide_engine.devtools`（または `.githooks/pre-commit`）によって最新の `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ、および `artifacts/visual_check_deck.pptx` を一括同期し、CI の `--check` およびテストスイートでゼロドリフトを保証しなければならない。
 5. **可観測性原則 (Observability) と終了コード規約:**

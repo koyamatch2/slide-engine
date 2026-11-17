@@ -44,7 +44,7 @@ max-args = 6
 
 [tool.ruff.lint.per-file-ignores]
 "src/slide_engine/core_base.py" = ["TID251", "SLF001"]
-"tests/*" = ["TID251"]
+"tests/*" = ["TID251", "C901", "PLR0912", "PLR0913", "PLR0915", "PLR2004"]
 
 [tool.mypy]
 python_version = "3.12"

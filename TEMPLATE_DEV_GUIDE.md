@@ -9,7 +9,7 @@
 本エンジンは完全自己完結型プラグインアーキテクチャ（`SPEC: TemplateSpec` と描画関数の動的ディスカバリ）を採用している。各テンプレートファイル（`src/slide_engine/render_core_XX.py`）の責務は**「データ構造（Pydantic）の定義」と「与えられた `BoundingBox` に対する相対座標分割・固定フォント描画」のみ**である。
 
 - **1ファイル自己完結（Zero-Touch Modification）:**
-  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`--install-hooks` 有効時は `git commit` 時に自動実行、CI では `--check` でゼロドリフトを厳格検証）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/test_engine.py`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
+  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`--install-hooks` 有効時は `git commit` 時に自動実行、CI では `--check` でゼロドリフトを厳格検証）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
 - **デザイントークンのハードコード禁止:**
   余白（パディング・ギャップ）、色、フォントサイズ（pt）の数値をファイル内で独自にハードコードしてはならない。必ず `SlideMaster`（`core_base.py`）の共通定数を参照すること。
 - **文字数計算・縮小ロジック・文字数例外の記述禁止:**
@@ -38,14 +38,14 @@
    - スライドのヘッダー、リード文（`lead_text`）、および左右分割（`split_horizontal`）は上位の `controller.py` が処理し、描画可能な残り領域が `box: BoundingBox` として渡される。
    - 図形やテキストを配置する際は、**必ず `box.left`, `box.top`, `box.width`, `box.height` を起点とした相対座標**で計算せよ。`BoundingBox` は非正寸法や二重スケーリング座標を生成時点で `ValueError` として拒否する。
    - **幾何封じ込め（1 EMU 許容誤差）の絶対遵守**: レンダラーが生成するすべての図形（Shape）は、渡された `box` の四辺から **1 EMU もはみ出してはならない**（`shape.left >= box.left - 1`, `shape.right <= box.right + 1` 等）。テストスイートの不変条件検査 `test_plugin_geometry_and_typography_invariants` で厳格に検証される。
-5. **複雑度・引数上限（`C901`, `PLR0913`）・偽装構文統制（`SLF001`, `SIM`, `PLR2004`, AST 検査）:**
+5. **複雑度・引数上限（`C901`, `PLR0913`）・カプセル化統制（`SLF001`, `SIM`, `PLR2004`）:**
    - 1つの関数の循環的複雑度（`C901`）は最大 **10**、実引数は最大 **6個**（`max-args = 6`）に制限されている。条件分岐が深い場合はバケツリレー的引数渡しを避け、データ構造や単一責任ヘルパー・名前付き定数へ適切に分割・整理せよ。
-   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセス、テストのための内部関数公開化、マジックナンバー直書き（`PLR2004`）、および圧縮・偽装構文（**ネスト三項演算子、呼び出しアンパックでないタプルリテラル並列代入、1行複数文 `;`**）は禁止されている。
+   - 外部モジュールのプライベートメンバ（`_` 始まり）へのアクセス、テストのための内部関数公開化、マジックナンバー直書き（`PLR2004`）は禁止されている。
 6. **厳格な型アノテーション（Mypy `--strict`）:**
    - ファイル先頭に `from __future__ import annotations` を記述し、すべての関数（ヘルパー関数含む）に完全な型ヒントを付与せよ。
-7. **文字数制限型の独自定義禁止と `TemplateSpec` による自動検証:**
-   - 文字列フィールドには必ず `models.py` の `SafeText`（`max_length=1000`）を使用せよ。独自の短い文字数制限型や素の `str` を定義すると、`TemplateSpec` インスタンス化時に `ValidationError` で即座に拒否される。
-   - 1,000文字超過（DoS攻撃防御）の境界テストは共通不変条件テスト（`test_plugin_dual_validation_invariants`）が一元検証するため、各プラグイン側で `MAX_TEXT_LEN` をインポートしてはならない。
+7. **文字数制限型の独自定義禁止と `SafeText` 統一契約:**
+   - 文字列フィールドには必ず `models.py` の `SafeText`（`max_length=1000`）を使用せよ（ネストしたモデルも `StrictModel` / `BasePayload` を継承すること）。独自の短い文字数制限型や素の `str` を定義すると、テストスイート（`test_plugin_dual_validation_invariants`）の 1,000文字素通し・1,001文字遮断検証で即座に不合格となる。
+   - 1,000文字超過（DoS攻撃防御）の境界テストは共通不変条件テストが一元検証するため、各プラグイン側で `MAX_TEXT_LEN` をインポートしてはならない。
 8. **異常系サンプル（`SPEC.invalid_sample_payloads`）と単一制約違反契約:**
    - `@model_validator` 等の複合・相関制約を持つテンプレートは、`SPEC.invalid_sample_payloads` に異常系サンプル（正常サンプルからの最小差分で、1サンプルにつき1つの制約違反：`len(errors()) == 1`）を定義せよ。`TemplateSpec` 生成時に全サンプルの通過・単一違反失敗が自動検証される。
 9. **`SPEC.summary_ja` の日本語定義義務付け（`TemplateSpec` 契約 & AI_SLIDE_RULES.md 同期）:**
@@ -460,7 +460,7 @@ mypy src tests
 ruff check src tests
 ruff format --check src tests
 
-# 4. Pytest テストスイート（6大不変条件・境界契約・ゼロドリフト・偽装構文統制検証）
+# 4. Pytest テストスイート（システム不変条件・境界契約・ゼロドリフト検証）
 pytest tests/ -v
 ```
 
