@@ -9,7 +9,7 @@
 本エンジンは完全自己完結型プラグインアーキテクチャ（`SPEC: TemplateSpec` と描画関数の動的ディスカバリ）を採用している。各テンプレートファイル（`src/slide_engine/render_core_XX.py`）の責務は**「データ構造（Pydantic）の定義」と「与えられた `BoundingBox` に対する相対座標分割・固定フォント描画」のみ**である。
 
 - **1ファイル自己完結（Zero-Touch Modification）:**
-  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`--install-hooks` 有効時は `git commit` 時に自動実行、CI では `--check` でゼロドリフトを厳格検証）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
+  新規テンプレート（例：`CORE-90`）の追加・既存テンプレートの改修・削除は、`src/slide_engine/render_core_XX.py` 1ファイルの作成・編集・削除のみで完了する。`python -m slide_engine.devtools`（`.githooks/pre-commit` 有効時は `git commit` 時に自動実行、CI では `--check` でゼロドリフトを厳格検証）が `artifacts/AI_SLIDE_RULES.md`、`examples/sample_deck.json`、`README.md` カタログ表、`artifacts/visual_check_deck.pptx` をすべて自動同期するため、`models.py`, `controller.py`, `core_base.py`, `tests/`, `examples/sample_deck.json` などの既存ファイルを手作業で編集する必要は一切ない。
 - **デザイントークンのハードコード禁止:**
   余白（パディング・ギャップ）、色、フォントサイズ（pt）の数値をファイル内で独自にハードコードしてはならない。必ず `SlideMaster`（`core_base.py`）の共通定数を参照すること。
 - **文字数計算・縮小ロジック・文字数例外の記述禁止:**
@@ -120,7 +120,6 @@ class SlideMaster:
 inner_box = card_box.inset(
     SlideMaster.CARD_PADDING_X,
     SlideMaster.CARD_PADDING_Y,
-    max_ratio_y=0.15,
 )
 
 # 2. 固定高さ・固定幅による2領域分割（上下・左右の非対称分割）
@@ -306,7 +305,7 @@ flowchart TD
 4. **決定論的 Markdown 出力 (`artifacts/AI_SLIDE_RULES.md`):**
    テンプレート自身が定義した `description`（動的プレースホルダー自動展開）と算出された推奨文字数を組み合わせ、差分ゼロの再現可能な Markdown を生成する。
 5. **汎用視覚検証デッキ生成 (`artifacts/visual_check_deck.pptx`):**
-   逆算された `rec_chars` 文字数のダミーテキスト（`Arial` / 半角制約フィールドには半角英数、それ以外は自然な日本語テキスト）を自動生成して注入し、全テンプレートの単体スライド＋非分割高密度スライド＋分割ペアリングスライドを完全汎用ループで構築する。
+   逆算された `rec_chars` 文字数のダミーテキスト（`SlideMaster.FONT_FAMILY_SECONDARY`（`Arial`）指定フィールドには半角英数、それ以外は自然な日本語テキスト）を自動生成して注入し、全テンプレートの単体スライド＋非分割高密度スライド＋分割ペアリングスライドを完全汎用ループで構築する。
 
 ### 5.2 代表要素数仕様（各テンプレートの `sample_payload` / `secondary_sample_payload` のSSOT値）
 
@@ -447,7 +446,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
 
 ## 7. 開発・改修時の必須ワークフロー（完了確認ゲート）
 
-テンプレートの新規作成・改修・削除、または `SlideMaster` 定数を変更した際は、以下のコマンドを順番通りに実行し、**すべてエラーゼロ（Exit Code 0）**であることを確認すること（初回に `python -m slide_engine.devtools --install-hooks` を実行しておけば、コミット時にも自動同期される）。
+テンプレートの新規作成・改修・削除、または `SlideMaster` 定数を変更した際は、以下のコマンドを順番通りに実行し、**すべてエラーゼロ（Exit Code 0）**であることを確認すること（初回に `git config core.hooksPath .githooks` を実行しておけば、コミット時にも自動同期される）。
 
 ```bash
 # 1. 開発ツールによる AI ルール定義書・sample_deck.json・READMEカタログ・目視確認用 PPTX の一括同期

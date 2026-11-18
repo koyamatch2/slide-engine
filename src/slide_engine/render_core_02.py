@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 from pptx.enum.text import PP_ALIGN
@@ -18,7 +19,7 @@ from slide_engine.core_base import (
     SlideMaster,
     clamp_length,
 )
-from slide_engine.models import BasePayload, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -38,7 +39,7 @@ class AgendaItem(BasePayload):
 class Core02Payload(BasePayload):
     """Payload for Agenda / Section slide (CORE-02)."""
 
-    items: list[AgendaItem] = Field(
+    items: ImmutableSeq[AgendaItem] = Field(
         min_length=1, max_length=6, description="アジェンダ項目リスト (1〜6項目)"
     )
 
@@ -64,8 +65,8 @@ SPEC = TemplateSpec(
     secondary_mode_label="高密度 (6項目)",
 )
 
-BADGE_WIDTH = Inches(0.850)
-BADGE_HEIGHT = Inches(0.420)
+BADGE_WIDTH: Final[Length] = Inches(0.850)
+BADGE_HEIGHT: Final[Length] = Inches(0.420)
 DEFAULT_MAX_GAP_RATIO: Final[float] = 0.03
 DENSE_GAP_THRESHOLD: Final[int] = 5
 DENSE_MAX_GAP_RATIO: Final[float] = 0.015
@@ -83,10 +84,12 @@ class _AgendaRowStyle:
     description: ColorKey
 
 
-AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = {
-    True: _AgendaRowStyle("primary", "primary", "accent", "text_light", "bg_light"),
-    False: _AgendaRowStyle("bg_light", "border", "secondary", "text_dark", "text_muted"),
-}
+AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = MappingProxyType(
+    {
+        True: _AgendaRowStyle("primary", "primary", "accent", "text_light", "bg_light"),
+        False: _AgendaRowStyle("bg_light", "border", "secondary", "text_dark", "text_muted"),
+    }
+)
 
 
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
@@ -100,9 +103,8 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
     ):
         style = AGENDA_ROW_STYLES[item.is_active]
         ShapeBuilder.add_card(slide, row_box, style.card_bg, style.card_border)
-        inner = row_box.inset(
-            SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y, max_ratio_y=CARD_MAX_RATIO_Y
-        )
+        pad_y = clamp_length(SlideMaster.CARD_PADDING_Y, max_val=row_box.height * CARD_MAX_RATIO_Y)
+        inner = row_box.inset(SlideMaster.CARD_PADDING_X, pad_y)
         badge_area, content_box = inner.split_horizontal_left(BADGE_WIDTH, SlideMaster.GRID_GAP)
         badge_h = clamp_length(BADGE_HEIGHT, max_val=inner.height)
         badge_box = BoundingBox(

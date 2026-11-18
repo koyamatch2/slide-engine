@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self, override
 
 from pydantic import (
     AfterValidator,
@@ -15,13 +15,18 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PositiveInt,
     SerializeAsAny,
     StringConstraints,
     ValidationError,
     ValidationInfo,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
+from pydantic import FiniteFloat as _PydanticFiniteFloat
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+from pydantic_core import core_schema
 
 from slide_engine.core_base import natural_sort_key
 
@@ -29,12 +34,15 @@ __all__ = [
     "MAX_SLIDES_PER_DECK",
     "MAX_TEXT_LEN",
     "BasePayload",
+    "FieldExtras",
     "FiniteFloat",
+    "ImmutableSeq",
     "PresentationDeck",
     "SafeText",
     "SlideDefinition",
     "SlideLayoutType",
     "StrictModel",
+    "TemplateId",
     "TemplateSpec",
     "ThemeName",
     "get_template_registry",
@@ -42,40 +50,76 @@ __all__ = [
 
 MAX_SLIDES_PER_DECK: Final[int] = 100
 MAX_TEXT_LEN: Final[int] = 1000
+_QUOTA_PAIR_LEN: Final[int] = 2
 
 
 def _normalize_line_breaks(value: Any) -> Any:
     return " ".join(value.splitlines()).strip() if isinstance(value, str) else value
 
 
-def _reject_bool_float(value: Any) -> Any:
-    if isinstance(value, bool):
-        raise ValueError("Boolean value is not valid for a numeric float field.")
+def _validate_template_id(value: str) -> str:
+    if value not in get_template_registry():
+        raise ValueError(f"Unknown template_id: '{value}'.")
     return value
 
 
+type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
 type SafeText = Annotated[
     str,
     BeforeValidator(_normalize_line_breaks),
     StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
 ]
-type FiniteFloat = Annotated[float, BeforeValidator(_reject_bool_float)]
+type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
 type _SummaryJa = Annotated[
     SafeText,
     StringConstraints(min_length=5, pattern=r"[\u3040-\u30ff\u4e00-\u9fff]"),
 ]
 type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+$")]
 type SlideLayoutType = Literal["cover", "agenda", "body"]
+type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
 
 
 class StrictModel(BaseModel):
-    """Immutable strict base model forbidding extra fields and non-finite floats."""
+    """Immutable strict base model forbidding extra fields, coercion, and non-finite floats."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False, strict=True)
 
 
 class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
+
+
+class FieldExtras(StrictModel):
+    """Validated json_schema_extra metadata contract for template payload fields."""
+
+    quota: ImmutableSeq[PositiveInt] | None = Field(
+        default=None, min_length=_QUOTA_PAIR_LEN, max_length=_QUOTA_PAIR_LEN
+    )
+    rule_group: SafeText | None = None
+
+    @field_validator("quota", mode="after")
+    @classmethod
+    def _validate_quota_bounds(cls, value: Sequence[int] | None) -> Sequence[int] | None:
+        """Require quota bounds 1 <= rec <= max."""
+        if value is not None and value[0] < value[1]:
+            raise ValueError(f"Invalid 'quota' bounds {value!r}: require 1 <= rec <= max.")
+        return value
+
+    @classmethod
+    def validate_model(cls, model_cls: type[BaseModel]) -> None:
+        """Validate all json_schema_extra declarations across a model and its nested sub-models."""
+        model_cls.model_json_schema(schema_generator=_FieldExtrasSchemaValidator)
+
+
+class _FieldExtrasSchemaValidator(GenerateJsonSchema):
+    """Traverse Pydantic field schemas solely to validate json_schema_extra via FieldExtras."""
+
+    @override
+    def model_field_schema(self, schema: core_schema.ModelField) -> JsonSchemaValue:
+        extra = schema.get("metadata", {}).get("pydantic_js_extra")
+        if extra is not None:
+            FieldExtras.model_validate(extra)
+        return super().model_field_schema(schema)
 
 
 def _assert_invalid_samples(
@@ -94,35 +138,24 @@ def _assert_invalid_samples(
             raise ValueError(f"invalid_sample_payloads[{idx}] unexpectedly passed validation.")
 
 
-def _freeze_value(value: Any) -> Any:
-    """Recursively convert mappings and sequences into immutable containers."""
-    if isinstance(value, Mapping):
-        return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze_value(v) for v in value)
-    return value
-
-
-type _FrozenSample = Annotated[Mapping[str, Any], AfterValidator(_freeze_value)]
-
-
 class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
 
     payload_type: type[BasePayload]
     description: SafeText
     summary_ja: _SummaryJa
-    sample_payload: _FrozenSample
+    sample_payload: Mapping[str, Any]
     supports_split: bool = True
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
-    secondary_sample_payload: _FrozenSample | None = None
+    secondary_sample_payload: Mapping[str, Any] | None = None
     secondary_mode_label: SafeText | None = None
-    invalid_sample_payloads: Annotated[Sequence[Mapping[str, Any]], AfterValidator(tuple)] = ()
+    extra_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
+    invalid_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
 
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
-        """Enforce plugin sample consistency and single-violation invalid sample contracts."""
+        """Enforce plugin sample consistency, field extras, and single-violation invalid samples."""
         if not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
@@ -135,7 +168,12 @@ class TemplateSpec(StrictModel):
             raise ValueError(
                 "Non-split templates with secondary_sample_payload require secondary_mode_label."
             )
-        for sample in (self.sample_payload, self.secondary_sample_payload):
+        FieldExtras.validate_model(self.payload_type)
+        for sample in (
+            self.sample_payload,
+            self.secondary_sample_payload,
+            *self.extra_sample_payloads,
+        ):
             if sample is not None:
                 self.payload_type.model_validate(sample)
         _assert_invalid_samples(self.payload_type, self.invalid_sample_payloads)
@@ -145,7 +183,7 @@ class TemplateSpec(StrictModel):
 class SlideDefinition(StrictModel):
     """Complete specification for a single presentation slide."""
 
-    template_id: SafeText
+    template_id: TemplateId
     title: SafeText | None = Field(
         default=None, description="スライドメインタイトル (20pt, 1〜2行、端的な結論)"
     )
@@ -156,25 +194,25 @@ class SlideDefinition(StrictModel):
         default=None, description="要約・示唆リード文 (10.5pt, 1行厳守)"
     )
     payload: SerializeAsAny[BasePayload]
-    right_template_id: SafeText | None = None
+    right_template_id: TemplateId | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None
 
-    @field_validator("payload", "right_payload", mode="before")
+    @field_validator("payload", "right_payload", mode="wrap")
     @classmethod
-    def _coerce_pane_payload(cls, value: Any, info: ValidationInfo) -> Any:
-        """Validate pane template_id and coerce payload to the registered schema."""
+    def _coerce_pane_payload(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> Any:
+        """Validate pane payload against its registered schema while forwarding context."""
         if value is None:
-            return None
+            return handler(None)
         tid_key = "template_id" if info.field_name == "payload" else "right_template_id"
-        if not isinstance(tid := info.data.get(tid_key), str):
-            raise ValueError(f"Missing or invalid string '{tid_key}' for '{info.field_name}'.")
-        if (spec := get_template_registry().get(tid)) is None:
-            raise ValueError(f"Unknown template_id: '{tid}'.")
-        return (
-            value
-            if isinstance(value, spec.payload_type)
-            else spec.payload_type.model_validate(value)
-        )
+        if (tid := info.data.get(tid_key)) is None or (
+            spec := get_template_registry().get(tid)
+        ) is None:
+            return value
+        if isinstance(value, spec.payload_type):
+            return value
+        return spec.payload_type.model_validate(value, context=info.context)
 
     @model_validator(mode="after")
     def _validate_slide_layout(self) -> Self:
@@ -197,7 +235,7 @@ class PresentationDeck(StrictModel):
     """Root model for an entire presentation deck."""
 
     theme_name: ThemeName = Field(default="corporate_blue")
-    slides: list[SlideDefinition] = Field(min_length=1, max_length=MAX_SLIDES_PER_DECK)
+    slides: ImmutableSeq[SlideDefinition] = Field(min_length=1, max_length=MAX_SLIDES_PER_DECK)
 
 
 @cache

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, model_validator
 
 from slide_engine.core_base import BoundingBox, ColorKey, ShapeBuilder
-from slide_engine.models import BasePayload, FiniteFloat, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, FiniteFloat, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -18,21 +20,24 @@ class ChartSeries(BasePayload):
     """Data series for native charts."""
 
     name: SafeText = Field(description="凡例・系列名 ({num_series}系列)")
-    values: list[FiniteFloat] = Field(
+    values: ImmutableSeq[FiniteFloat] = Field(
         min_length=1, max_length=8, description="系列データ数値リスト"
     )
+
+
+type ChartType = Literal["column", "bar", "line", "pie"]
 
 
 class Core30Payload(BasePayload):
     """Payload for Native OpenXML Chart slide (CORE-30)."""
 
-    chart_type: Literal["column", "bar", "line", "pie"] = Field(
-        description="チャート種別 (column, bar, line, pie)"
+    chart_type: ChartType = Field(description="チャート種別 (column, bar, line, pie)")
+    categories: ImmutableSeq[SafeText] = Field(
+        min_length=1, max_length=8, description="X軸カテゴリラベル ({num_categories}項目)"
     )
-    categories: list[SafeText] = Field(
-        min_length=1, max_length=8, description="X軸カテゴリラベル ({num_cats}項目)"
+    series: ImmutableSeq[ChartSeries] = Field(
+        min_length=1, max_length=4, description="データ系列リスト"
     )
-    series: list[ChartSeries] = Field(min_length=1, max_length=4, description="データ系列リスト")
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
@@ -71,6 +76,7 @@ SPEC = TemplateSpec(
     summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ)",
     sample_payload=_chart_sample(4, 2),
     secondary_sample_payload=_chart_sample(6, 3),
+    extra_sample_payloads=[{**_chart_sample(4, 1), "chart_type": "pie"}],
     invalid_sample_payloads=[
         {
             "chart_type": "column",
@@ -85,12 +91,14 @@ SPEC = TemplateSpec(
     ],
 )
 
-CHART_TYPE_MAP: Final[dict[str, XL_CHART_TYPE]] = {
-    "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
-    "bar": XL_CHART_TYPE.BAR_CLUSTERED,
-    "line": XL_CHART_TYPE.LINE_MARKERS,
-    "pie": XL_CHART_TYPE.PIE,
-}
+CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
+    {
+        "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
+        "bar": XL_CHART_TYPE.BAR_CLUSTERED,
+        "line": XL_CHART_TYPE.LINE_MARKERS,
+        "pie": XL_CHART_TYPE.PIE,
+    }
+)
 SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
     "primary",
     "secondary",

@@ -80,7 +80,7 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 
 # 初回のみ推奨: コミット時の自動同期フック (.githooks/pre-commit) を有効化
-python -m slide_engine.devtools --install-hooks
+git config core.hooksPath .githooks
 
 # 1. 開発ツールによる派生ファイル一括同期 (AIルール / sample_deck.json / READMEカタログ / 目視確認用PPTX)
 python -m slide_engine.devtools
@@ -201,7 +201,7 @@ docker compose run --rm engine \
 
 #### 手順2：派生ファイルの自動同期（CLI / pre-commit / CI検証）
 
-`python -m slide_engine.devtools --install-hooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。CI パイプラインでは `python -m slide_engine.devtools --check` によって派生ファイルのゼロドリフトが機械的に検査されます。
+`git config core.hooksPath .githooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。CI パイプラインでは `python -m slide_engine.devtools --check` によって派生ファイルのゼロドリフトが機械的に検査されます。
 
 手動で即時生成・確認する場合は以下のコマンドを実行します（`slide-engine-devtools` コマンドも同義です）。
 

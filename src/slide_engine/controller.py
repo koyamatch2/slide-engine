@@ -6,23 +6,23 @@ and dynamic template dispatching.
 
 from __future__ import annotations
 
-import importlib
 import os
+import sys
 import time
 from collections.abc import Callable, Mapping
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, cast, get_args
+from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
 
 from pptx import Presentation
 from pptx.slide import Slide
 
 from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
 from slide_engine.models import (
+    BasePayload,
     PresentationDeck,
     SlideDefinition,
-    SlideLayoutType,
     TemplateSpec,
     get_template_registry,
 )
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from pptx.slide import SlideLayout
 
 __all__ = [
-    "LAYOUT_NAME_TARGETS",
+    "DeckGenerationSummary",
     "MasterAssetError",
     "RenderFunction",
     "add_clean_slide",
@@ -40,25 +40,31 @@ __all__ = [
     "create_presentation",
     "generate_presentation",
     "render_standard_header",
-    "resolve_slide_layout",
 ]
 
-type RenderFunction = Callable[[Slide, Any, BoundingBox], None]
+type RenderFunction = Callable[[Slide, BasePayload, BoundingBox], None]
 
-LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+
+class DeckGenerationSummary(TypedDict):
+    """Structured telemetry summary emitted after deck generation."""
+
+    event: Literal["deck_generation_summary"]
+    total_slides: int
+    rendered_slides: int
+    duration_ms: float
+    theme_name: str
+    master_loaded: bool
+
+
+_LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
         "cover": ("title", "cover", "タイトル", "表紙"),
         "agenda": ("section", "header", "中扉", "セクション"),
         "body": ("blank", "title and content", "白紙", "コンテンツ"),
-        "blank": ("blank", "白紙"),
     }
 )
-if frozenset(LAYOUT_NAME_TARGETS) != frozenset(get_args(SlideLayoutType.__value__)) | {"blank"}:
-    raise RuntimeError("LAYOUT_NAME_TARGETS must stay synchronized with SlideLayoutType.")
 
 _FALLBACK_BLANK_INDEX: Final[int] = 6
-_SUBTITLE_SPACE_AFTER_PT: Final[float] = 2.0
-_LEAD_BORDER_WIDTH_PT: Final[float] = 0.75
 _MS_PER_SECOND: Final[float] = 1000.0
 _REPO_ASSETS_DIR: Final[Path] = Path(__file__).resolve().parent.parent.parent / "assets"
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
@@ -73,13 +79,11 @@ class MasterAssetError(OSError):
     """Raised when a master presentation asset exists but fails to load or parse."""
 
 
-def resolve_slide_layout(prs: PresentationType, slide_type: str) -> SlideLayout:
+def _resolve_slide_layout(prs: PresentationType, slide_type: str) -> SlideLayout:
     """Resolve the appropriate master slide layout by name or fallback index."""
-    if (targets := LAYOUT_NAME_TARGETS.get(slide_type)) is None:
+    if (targets := _LAYOUT_NAME_TARGETS.get(slide_type)) is None:
         raise ValueError(f"Unknown slide_type: {slide_type!r}.")
     layouts = prs.slide_layouts
-    if len(layouts) == 0:
-        raise ValueError("Presentation contains zero slide layouts.")
     matched = next((lay for t in targets for lay in layouts if t in lay.name.lower()), None)
     if matched is not None:
         return matched
@@ -110,9 +114,9 @@ def create_presentation(master_path: Path | None = None) -> PresentationType:
     return prs
 
 
-def add_clean_slide(prs: PresentationType, slide_type: str = "blank") -> Slide:
+def add_clean_slide(prs: PresentationType, slide_type: str = "body") -> Slide:
     """Resolve layout, append a new slide, and purge default placeholder shapes."""
-    slide: Slide = prs.slides.add_slide(resolve_slide_layout(prs, slide_type))
+    slide: Slide = prs.slides.add_slide(_resolve_slide_layout(prs, slide_type))
     ShapeBuilder.clean_slide_canvas(slide)
     return slide
 
@@ -131,7 +135,7 @@ def render_standard_header(
                 SlideMaster.FONT_PT_SUBTITLE,
                 "secondary",
                 bold=True,
-                space_after_pt=_SUBTITLE_SPACE_AFTER_PT,
+                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
             ),
             ParagraphSpec(
                 title, SlideMaster.FONT_PT_SLIDE_TITLE, "primary", bold=True, max_lines=2
@@ -149,21 +153,22 @@ def render_standard_header(
             is_heading=False,
         )
         ShapeBuilder.add_styled_card(
-            slide, lead_box, (lead_spec,), border_width_pt=_LEAD_BORDER_WIDTH_PT
+            slide, lead_box, (lead_spec,), border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT
         )
     return body_box
 
 
 @cache
 def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
-    """Dynamically bind, verify, and cache render functions from registered template modules."""
+    """Bind, verify, and cache render functions from already-imported template modules."""
     dispatch_table: dict[str, RenderFunction] = {}
     for template_id, spec in get_template_registry().items():
-        mod = importlib.import_module(spec.payload_type.__module__)
-        fn_name = mod.__name__.rpartition(".")[2]
-        render_fn = getattr(mod, fn_name, None)
+        mod_name = spec.payload_type.__module__
+        mod = sys.modules.get(mod_name)
+        fn_name = f"render_{template_id.lower().replace('-', '_')}"
+        render_fn = getattr(mod, fn_name, None) if mod is not None else None
         if not callable(render_fn):
-            raise ValueError(f"Module '{mod.__name__}' must export callable '{fn_name}'.")
+            raise ValueError(f"Module '{mod_name}' must export callable '{fn_name}'.")
         dispatch_table[template_id] = cast(RenderFunction, render_fn)
     return MappingProxyType(dispatch_table)
 
@@ -179,17 +184,13 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
     )
     seen_dirs: set[Path] = set()
     for raw_dir in search_dirs:
-        try:
-            base_dir = raw_dir.resolve()
-            if base_dir in seen_dirs or not base_dir.is_dir():
-                continue
-            seen_dirs.add(base_dir)
-            candidate = (base_dir / f"{theme_name}.pptx").resolve()
-            if candidate.parent == base_dir and candidate.is_file():
-                return candidate
-        except OSError as exc:
-            msg = f"Failed to access master asset '{theme_name}.pptx' in '{raw_dir}': {exc}"
-            raise MasterAssetError(msg) from exc
+        base_dir = raw_dir.resolve()
+        if base_dir in seen_dirs or not base_dir.is_dir():
+            continue
+        seen_dirs.add(base_dir)
+        candidate = (base_dir / f"{theme_name}.pptx").resolve()
+        if candidate.parent == base_dir and candidate.is_file():
+            return candidate
     return None
 
 
@@ -208,7 +209,7 @@ def _render_slide(
         else SlideMaster.CONTENT_BOX
     )
     primary_fn = dispatch_table[slide_def.template_id]
-    if slide_def.right_template_id is None:
+    if slide_def.right_template_id is None or slide_def.right_payload is None:
         primary_fn(slide, slide_def.payload, body_box)
         return
     left_box, right_box = body_box.split_horizontal()
@@ -216,10 +217,8 @@ def _render_slide(
     dispatch_table[slide_def.right_template_id](slide, slide_def.right_payload, right_box)
 
 
-def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, dict[str, Any]]:
+def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, DeckGenerationSummary]:
     """Generate a PowerPoint presentation deck from validated specification."""
-    if not deck.slides:
-        raise ValueError("PresentationDeck must contain at least one slide.")
     start_time = time.perf_counter()
     dispatch_table = build_dynamic_dispatch_table()
     registry = get_template_registry()

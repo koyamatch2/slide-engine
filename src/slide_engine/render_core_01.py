@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
-from pptx.util import Inches
+from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import (
@@ -12,7 +12,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
@@ -48,27 +47,17 @@ SPEC = TemplateSpec(
     layout_type="cover",
 )
 
-COVER_PAD = Inches(0.400)
-TITLE_HEIGHT = Inches(2.550)
-TITLE_META_GAP = Inches(0.150)
-META_HEIGHT = Inches(1.200)
-MAX_TITLE_HEIGHT_RATIO: Final[float] = 0.60
-MAX_META_GAP_RATIO: Final[float] = 0.05
-TITLE_SPACE_AFTER_PT: Final[float] = 14.0
+COVER_PAD: Final[Length] = Inches(0.400)
+TITLE_HEIGHT: Final[Length] = Inches(2.550)
+TITLE_META_GAP: Final[Length] = Inches(0.150)
+META_HEIGHT: Final[Length] = Inches(1.200)
 
 
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
     """Render presentation cover slide elements within the target bounding box."""
     inner = box.inset(COVER_PAD, COVER_PAD)
-    title_h = clamp_length(TITLE_HEIGHT, max_val=inner.height * MAX_TITLE_HEIGHT_RATIO)
-    gap = clamp_length(TITLE_META_GAP, max_val=inner.height * MAX_META_GAP_RATIO)
-    title_box, meta_area = inner.split_vertical_top(title_h, gap)
-    meta_box = BoundingBox(
-        meta_area.left,
-        meta_area.top,
-        meta_area.width,
-        clamp_length(META_HEIGHT, max_val=meta_area.height),
-    )
+    title_box, meta_area = inner.split_vertical_top(TITLE_HEIGHT, TITLE_META_GAP)
+    meta_box = BoundingBox(meta_area.left, meta_area.top, meta_area.width, META_HEIGHT)
 
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
@@ -79,7 +68,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 SlideMaster.FONT_PT_COVER_TITLE,
                 "primary",
                 bold=True,
-                space_after_pt=TITLE_SPACE_AFTER_PT,
+                space_after_pt=SlideMaster.SPACE_AFTER_COVER_PT,
                 max_lines=2,
             ),
             ParagraphSpec(

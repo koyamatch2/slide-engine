@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
-from pptx.util import Inches
-from pydantic import Field, StrictInt
+from pptx.util import Inches, Length
+from pydantic import Field, PositiveInt
 
 from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
-from slide_engine.models import BasePayload, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 class ProcessStep(BasePayload):
     """Step definition for Process Flow."""
 
-    step_number: StrictInt = Field(ge=1, le=10, description="ステップ番号 (1〜10)")
+    step_number: PositiveInt = Field(le=10, description="ステップ番号 (1〜10)")
     title: SafeText = Field(description="プロセスステップ見出し")
     description: SafeText = Field(description="プロセスステップ説明本文")
 
@@ -25,7 +25,7 @@ class ProcessStep(BasePayload):
 class Core20Payload(BasePayload):
     """Payload for Process Flow slide (CORE-20)."""
 
-    steps: list[ProcessStep] = Field(
+    steps: ImmutableSeq[ProcessStep] = Field(
         min_length=2, max_length=6, description="プロセスステップリスト (2〜6ステップ)"
     )
 
@@ -47,9 +47,7 @@ SPEC = TemplateSpec(
     secondary_sample_payload={"steps": _PROCESS_STEPS},
 )
 
-MIN_STEP_COL_WIDTH = Inches(1.650)
-STEP_LABEL_SPACE_AFTER_PT: Final[float] = 2.0
-TITLE_SPACE_AFTER_PT: Final[float] = 4.0
+MIN_STEP_COL_WIDTH: Final[Length] = Inches(1.650)
 
 
 def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
@@ -67,14 +65,14 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_CAPTION,
                     "secondary",
                     bold=True,
-                    space_after_pt=STEP_LABEL_SPACE_AFTER_PT,
+                    space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                 ),
                 ParagraphSpec(
                     step.title,
                     SlideMaster.FONT_PT_CARD_TITLE,
                     "primary",
                     bold=True,
-                    space_after_pt=TITLE_SPACE_AFTER_PT,
+                    space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
                 ),
                 ParagraphSpec(step.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],

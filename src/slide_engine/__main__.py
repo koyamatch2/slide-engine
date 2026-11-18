@@ -10,8 +10,10 @@ import argparse
 import io
 import json
 import sys
+from collections.abc import Sequence
+from enum import IntEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, NoReturn
 
 from pydantic import ValidationError
 
@@ -23,68 +25,85 @@ if TYPE_CHECKING:
 
 __all__ = ["main"]
 
-_EXIT_SUCCESS: Final[int] = 0
-_EXIT_VALIDATION_ERROR: Final[int] = 1
-_EXIT_ENGINE_ERROR: Final[int] = 2
-_EXIT_IO_ERROR: Final[int] = 3
+
+class _ExitCode(IntEnum):
+    SUCCESS = 0
+    VALIDATION_ERROR = 1
+    ENGINE_ERROR = 2
+    IO_ERROR = 3
 
 
-def _load_deck(input_file: str | None) -> PresentationDeck:
+def _load_deck(input_file: Path | None) -> PresentationDeck:
     """Read and validate the PresentationDeck from file or stdin."""
-    try:
-        raw_bytes = Path(input_file).read_bytes() if input_file else sys.stdin.buffer.read()
-    except OSError as exc:
-        sys.stderr.write(f"Input I/O Error: {exc}\n")
-        sys.exit(_EXIT_IO_ERROR)
-    try:
-        return PresentationDeck.model_validate_json(raw_bytes)
-    except ValidationError as exc:
-        sys.stderr.write(f"Schema Validation Error: {exc}\n")
-        sys.exit(_EXIT_VALIDATION_ERROR)
+    raw_bytes = input_file.read_bytes() if input_file is not None else sys.stdin.buffer.read()
+    return PresentationDeck.model_validate_json(raw_bytes)
 
 
-def _save_presentation(prs: PresentationType, output_file: str | None) -> None:
+def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
     """Save the Presentation to a file or stream to stdout buffer."""
-    try:
-        if output_file:
-            prs.save(output_file)
-        else:
-            buffer = io.BytesIO()
-            prs.save(buffer)
-            buffer.seek(0)
-            sys.stdout.buffer.write(buffer.read())
-            sys.stdout.buffer.flush()
-    except OSError as exc:
-        sys.stderr.write(f"Output I/O Error: {exc}\n")
-        sys.exit(_EXIT_IO_ERROR)
+    if output_file is not None:
+        with output_file.open("wb") as fh:
+            prs.save(fh)
+        return
+    buffer = io.BytesIO()
+    prs.save(buffer)
+    sys.stdout.buffer.write(buffer.getvalue())
+    sys.stdout.buffer.flush()
 
 
-def main() -> None:
-    """Execute slide-engine CLI pipeline."""
+def _run(argv: Sequence[str] | None = None) -> _ExitCode:
+    """Run CLI pipeline and return deterministic exit code without premature telemetry."""
     parser = argparse.ArgumentParser(
         description="Slide Engine - Production automated PowerPoint generation CLI"
     )
-    for flags, dest, help_text in (
-        (("-i", "--input"), "input_file", "Input JSON file path (defaults to STDIN)"),
-        (("-o", "--output"), "output_file", "Output .pptx file path (defaults to STDOUT)"),
-    ):
-        parser.add_argument(*flags, dest=dest, help=help_text)
-    args = parser.parse_args()
-    deck = _load_deck(args.input_file)
+    parser.add_argument(
+        "-i",
+        "--input",
+        dest="input_file",
+        type=Path,
+        help="Input JSON file path (defaults to STDIN)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        dest="output_file",
+        type=Path,
+        help="Output .pptx file path (defaults to STDOUT)",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        deck = _load_deck(args.input_file)
+    except OSError as exc:
+        sys.stderr.write(f"Input I/O Error: {exc}\n")
+        return _ExitCode.IO_ERROR
+    except ValidationError as exc:
+        sys.stderr.write(f"Schema Validation Error: {exc}\n")
+        return _ExitCode.VALIDATION_ERROR
 
     try:
         prs, summary = generate_presentation(deck)
     except MasterAssetError as exc:
         sys.stderr.write(f"Master Asset I/O Error: {exc}\n")
-        sys.exit(_EXIT_IO_ERROR)
+        return _ExitCode.IO_ERROR
     except Exception as exc:
         sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
-        sys.exit(_EXIT_ENGINE_ERROR)
+        return _ExitCode.ENGINE_ERROR
+
+    try:
+        _save_presentation(prs, args.output_file)
+    except OSError as exc:
+        sys.stderr.write(f"Output I/O Error: {exc}\n")
+        return _ExitCode.IO_ERROR
 
     sys.stderr.write(json.dumps(summary) + "\n")
     sys.stderr.flush()
-    _save_presentation(prs, args.output_file)
-    sys.exit(_EXIT_SUCCESS)
+    return _ExitCode.SUCCESS
+
+
+def main() -> NoReturn:
+    """Execute slide-engine CLI pipeline and exit with standardized status code."""
+    raise SystemExit(_run())
 
 
 if __name__ == "__main__":

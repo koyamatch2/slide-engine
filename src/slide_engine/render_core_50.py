@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import PP_ALIGN
-from pptx.util import Inches
+from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
@@ -32,9 +32,8 @@ SPEC = TemplateSpec(
     },
 )
 
-CAPTION_HEIGHT = Inches(0.500)
-CAPTION_GAP = Inches(0.150)
-GUIDE_BORDER_WIDTH_PT: Final[float] = 1.5
+CAPTION_HEIGHT: Final[Length] = Inches(0.500)
+CAPTION_GAP: Final[Length] = Inches(0.150)
 
 
 def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> None:
@@ -45,7 +44,11 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
         frame_box = box
         caption_box = None
     ShapeBuilder.add_card(
-        slide, frame_box, "bg_light", "border", border_width_pt=GUIDE_BORDER_WIDTH_PT
+        slide,
+        frame_box,
+        "bg_light",
+        "border",
+        border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
     )
     ShapeBuilder.add_styled_textbox(
         slide,

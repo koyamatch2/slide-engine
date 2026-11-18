@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final, Self
 
 from pptx.enum.text import PP_ALIGN
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
-from slide_engine.models import BasePayload, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -17,14 +17,16 @@ if TYPE_CHECKING:
 class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
-    headers: list[SafeText] = Field(
-        min_length=1, max_length=6, description="テーブル列ヘッダー ({num_cols}列)"
+    headers: ImmutableSeq[SafeText] = Field(
+        min_length=1, max_length=6, description="テーブル列ヘッダー ({num_headers}列)"
     )
-    rows: list[list[SafeText]] = Field(
-        min_length=1, max_length=10, description="テーブルデータセル ({num_cols}列 × {num_rows}行)"
+    rows: ImmutableSeq[ImmutableSeq[SafeText]] = Field(
+        min_length=1,
+        max_length=10,
+        description="テーブルデータセル ({num_headers}列 × {num_rows}行)",
     )
-    highlight_row_index: StrictInt | None = Field(
-        default=None, ge=0, description="強調表示する行インデックス (0始まり)"
+    highlight_row_index: NonNegativeInt | None = Field(
+        default=None, description="強調表示する行インデックス (0始まり)"
     )
 
     @model_validator(mode="after")
@@ -59,8 +61,8 @@ SPEC = TemplateSpec(
     ],
 )
 
-COMPACT_ROW_THRESHOLD = 8
-COMPACT_COL_THRESHOLD = 4
+COMPACT_ROW_THRESHOLD: Final[int] = 8
+COMPACT_COL_THRESHOLD: Final[int] = 4
 HIGHLIGHT_ROW_COLORS: Final[tuple[ColorKey, ColorKey]] = ("primary", "fallback_bg")
 STRIPE_ROW_COLORS: Final[tuple[tuple[ColorKey, ColorKey], tuple[ColorKey, ColorKey]]] = (
     ("text_dark", "bg_white"),
