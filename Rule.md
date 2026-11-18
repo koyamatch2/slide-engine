@@ -130,7 +130,7 @@ Pydanticモデル（`src/slide_engine/models.py` および各 `render_core_*.py`
    - **ネイティブチャート（`CORE-30` 等）:** `ShapeBuilder.add_chart` にカテゴリ文字列列・系列データ・系列 `ColorKey` を渡し、OpenXML チャート構築と同時にカテゴリ軸ラベルおよび系列凡例ラベルの仮想 `ParagraphSpec` スタックを自動的に observer へ通知させる。
 4. **Pydantic モデル自己記述メタデータ規約:**
    各テンプレートの Pydantic モデルは、開発ツールが外部辞書なしで完全自己完結的にルールを生成できるよう、以下の標準メタデータを記述しなければならない。
-   - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）の自動置換をサポートする。
+   - `Field(description="...")`: `AI_SLIDE_RULES.md` の「説明・執筆ガイド」欄に出力する日本語説明文。動的プレースホルダー（リスト型フィールド名に基づく `{num_headers}`, `{num_rows}`, `{num_categories}`, `{num_series}` 等）の自動置換をサポートする。
    - `Field(json_schema_extra={"rule_group": "..."})`: 同一のサブモデルを持つ複数フィールド（例：`CORE-40` の `top_left`〜`bottom_right` ➔ `"quadrants"`、`CORE-70` の `left_column` / `right_column` ➔ `"column"`）のマーカーパス統合用グループ名。
    - `Field(json_schema_extra={"quota": (max_chars, rec_chars)})`: 枠幅にかかわらず意味論的な文字数上限を持つ短尺・数値フィールド（例：`date_str`: `(20, 14)`、`CORE-60` の `value`: `(10, 8)`、`badge` / `number` / `unit`: `(6, 4)`）の固定上限。
 5. **固定フォントサイズと明示的行高の刻印:**

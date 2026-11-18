@@ -14,6 +14,7 @@
       "template_id": "CORE-02",
       "title": "Agenda / Section — 標準サンプル",
       "subtitle": "AGENDA / SECTION",
+      "lead_text": "目次・セクション中扉・現在地ハイライト (1〜6項目)",
       "payload": {
         "items": [
           {
@@ -47,6 +48,7 @@
       "template_id": "CORE-02",
       "title": "Agenda / Section — 高密度 (6項目)",
       "subtitle": "AGENDA / SECTION",
+      "lead_text": "Agenda / Section (高密度 (6項目)) の視覚的境界検証。",
       "payload": {
         "items": [
           {

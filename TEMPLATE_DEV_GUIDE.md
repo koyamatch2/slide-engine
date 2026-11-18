@@ -232,7 +232,7 @@ ShapeBuilder.add_chart(
 
 1. **`description: str`（AI向け執筆ガイド）:**
    - フィールドの役割や執筆ガイドを自然な日本語で記述する。
-   - 動的プレースホルダー（`{num_cols}`, `{num_rows}`, `{num_cats}`, `{num_series}`）を記述すると、ペイロードの実際の行列数や系列数に展開される（例：`"テーブルデータセル ({num_cols}列 × {num_rows}行)"`）。
+   - 動的プレースホルダー（リスト型フィールド名に基づく `{num_headers}`, `{num_rows}`, `{num_categories}`, `{num_series}` 等）を記述すると、ペイロードの実際の要素数に展開される（例：`"テーブルデータセル ({num_headers}列 × {num_rows}行)"`）。
 2. **`json_schema_extra` 拡張メタデータ:**
    - **`rule_group: str`**: 同一のサブモデルを持つ複数フィールドのマーカーパス統合用（例：`CORE-40` の `top_left`〜`bottom_right` に `rule_group="quadrants"` を付与すると、ルール定義書で `quadrants.title`, `quadrants.description` として美しく統合される）。
    - **`quota: tuple[int, int]`**: 物理枠幅にかかわらず意味論的な文字数上限を持つ短尺・数値フィールドの `(最大文字数, 推奨文字数)` 固定値（例：`date_str` ➔ `(20, 14)`、`CORE-60` の `value` ➔ `(10, 8)`、`badge` / `number` / `unit` ➔ `(6, 4)`）。

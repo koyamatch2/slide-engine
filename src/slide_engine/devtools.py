@@ -53,10 +53,8 @@ if TYPE_CHECKING:
 __all__ = [
     "build_visual_audit_deck",
     "collect_all_rules",
-    "effective_secondary_payload",
     "extract_field_metadata",
     "main",
-    "resolve_secondary_variant",
     "transform_payload_strings",
 ]
 
@@ -165,7 +163,6 @@ def extract_field_metadata(model_cls: type[BaseModel]) -> Mapping[str, _FieldMet
 
 
 type _LayoutMode = Literal["single", "secondary"]
-type _SecondaryVariant = Literal["none", "split", "dense"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -220,22 +217,6 @@ def transform_payload_strings(
             return data
 
 
-def resolve_secondary_variant(spec: TemplateSpec) -> _SecondaryVariant:
-    """Classify a template's secondary layout mode ('split', 'dense', or 'none')."""
-    if spec.supports_split:
-        return "split"
-    return "dense" if spec.secondary_sample_payload is not None else "none"
-
-
-def effective_secondary_payload(spec: TemplateSpec) -> Mapping[str, Any]:
-    """Return secondary sample payload when present, falling back to sample_payload."""
-    return (
-        spec.secondary_sample_payload
-        if spec.secondary_sample_payload is not None
-        else spec.sample_payload
-    )
-
-
 def _encode_marker(field_path: str) -> str:
     """Encode a canonical field path as a case-invariant hex marker token."""
     return f"__FIELD:{field_path.encode('utf-8').hex().upper()}__"
@@ -286,10 +267,8 @@ def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> fl
     return max(0.0, box.height.pt - fixed_h_pt) / body_count if body_count else 0.0
 
 
-def _compute_spec_limits(
-    box: BoundingBox, spec: ParagraphSpec, body_h_pt: float
-) -> tuple[int, int]:
-    """Compute (max_chars, rec_chars) for a single paragraph spec or fail fast on overflow."""
+def _compute_spec_max_chars(box: BoundingBox, spec: ParagraphSpec, body_h_pt: float) -> int:
+    """Compute physical max_chars for a single paragraph spec or fail fast on overflow."""
     char_width_pt = (
         spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY
         if spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY
@@ -305,13 +284,7 @@ def _compute_spec_limits(
         raise ValueError(
             f"Remaining body height ({body_h_pt:.1f}pt) cannot fit 1 line ({line_height:.1f}pt)."
         )
-    max_chars = chars_per_line * max_lines
-    safety_factor = _HEADING_SAFETY_FACTOR if spec.effective_is_heading else _BODY_SAFETY_FACTOR
-    if (rec_chars := math.floor(max_chars * safety_factor)) < 1:
-        raise ValueError(
-            f"Box capacity ({max_chars} chars) is too small for safety factor {safety_factor:.2f}."
-        )
-    return max_chars, rec_chars
+    return chars_per_line * max_lines
 
 
 def _allocate_marker_budget(avail: int, caps: Sequence[int | None]) -> list[int]:
@@ -341,26 +314,29 @@ class _MarkerLimit:
 
 
 def _extract_marker_limits(
-    text: str, max_chars: int, rec_chars: int, metas: Mapping[str, _FieldMeta]
+    text: str, max_chars: int, safety_factor: float, metas: Mapping[str, _FieldMeta]
 ) -> list[_MarkerLimit]:
-    """Extract field markers and distribute character capacity across quota and main fields."""
+    """Extract field markers, allocate net physical capacity, and apply safety margin."""
     if not (raw_tokens := _FIELD_MARKER_REGEX.findall(text)):
         return []
     markers = [_decode_marker(tok) for tok in raw_tokens]
     decor_len = len(_FIELD_MARKER_REGEX.sub("", text))
     avail_max = max_chars - decor_len
-    avail_rec = rec_chars - decor_len
-    if avail_max < len(markers) or avail_rec < len(markers):
+    if avail_max < len(markers):
         raise ValueError(
             f"Decor ({decor_len} chars) leaves insufficient room for {len(markers)} marker(s)."
         )
     quotas = [m.quota if (m := metas.get(k)) else None for k in markers]
     max_allocs = _allocate_marker_budget(avail_max, [q[0] if q else None for q in quotas])
-    rec_allocs = _allocate_marker_budget(avail_rec, [q[1] if q else None for q in quotas])
-    return [
-        _MarkerLimit(m, m_max, min(m_max, m_rec))
-        for m, m_max, m_rec in zip(markers, max_allocs, rec_allocs, strict=True)
-    ]
+    results: list[_MarkerLimit] = []
+    for marker, m_max, quota in zip(markers, max_allocs, quotas, strict=True):
+        if (safe_rec := math.floor(m_max * safety_factor)) < 1:
+            raise ValueError(
+                f"Field '{marker}' capacity ({m_max} chars) is too small for safety factor {safety_factor:.2f}."
+            )
+        m_rec = min(quota[1], safe_rec) if quota is not None else safe_rec
+        results.append(_MarkerLimit(marker, m_max, m_rec))
+    return results
 
 
 def _calculate_stack_limits(
@@ -376,8 +352,9 @@ def _calculate_stack_limits(
     body_h_pt = _compute_body_budget(box, active_specs)
     results: list[_FieldLimit] = []
     for spec in active_specs:
-        max_c, rec_c = _compute_spec_limits(box, spec, body_h_pt)
-        for m_lim in _extract_marker_limits(spec.text or "", max_c, rec_c, metas):
+        max_c = _compute_spec_max_chars(box, spec, body_h_pt)
+        safety = _HEADING_SAFETY_FACTOR if spec.effective_is_heading else _BODY_SAFETY_FACTOR
+        for m_lim in _extract_marker_limits(spec.text or "", max_c, safety, metas):
             meta = metas.get(m_lim.field_path)
             notes = (
                 m_lim.field_path
@@ -464,7 +441,7 @@ def _resolve_probe_box(spec: TemplateSpec, layout_mode: _LayoutMode) -> Bounding
         if spec.renders_header
         else SlideMaster.CONTENT_BOX
     )
-    if layout_mode == "secondary" and resolve_secondary_variant(spec) == "split":
+    if layout_mode == "secondary" and spec.secondary_variant == "split":
         return base_box.split_horizontal()[0]
     return base_box
 
@@ -480,7 +457,7 @@ def _run_template_reverse_calculation(
     renderer = dispatch_table[template_id]
     layout_mode: _LayoutMode = "secondary" if is_secondary else "single"
     box = _resolve_probe_box(spec, layout_mode)
-    base_sample = effective_secondary_payload(spec) if is_secondary else spec.sample_payload
+    base_sample = spec.effective_secondary_payload if is_secondary else spec.sample_payload
     base_obj = spec.payload_type.model_validate(base_sample)
     metas = extract_field_metadata(spec.payload_type)
     expected_paths: set[str] = set()
@@ -514,7 +491,7 @@ def collect_all_rules(registry: Mapping[str, TemplateSpec]) -> list[_FieldLimit]
     all_limits = _calculate_header_limits(scratch_prs)
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
-        modes = (False, True) if resolve_secondary_variant(spec) != "none" else (False,)
+        modes = (False, True) if spec.secondary_variant != "none" else (False,)
         for is_sec in modes:
             all_limits.extend(
                 _run_template_reverse_calculation(tid, spec, is_sec, dispatch_table, scratch_prs)
@@ -650,25 +627,22 @@ def _build_deck_from_resolver(
         modes: list[tuple[_LayoutMode, str | None, str]] = [
             ("single", single_suffix, spec.summary_ja)
         ]
-        if resolve_secondary_variant(spec) == "dense":
+        if spec.secondary_variant == "dense":
             lbl = spec.secondary_mode_label
             modes.append(("secondary", lbl, f"{spec.description} ({lbl}) の視覚的境界検証。"))
         has_hdr = spec.renders_header
-        is_body_hdr = has_hdr and spec.layout_type == "body"
         for mode, label, lead in modes:
             slides.append(
                 SlideDefinition(
                     template_id=tid,
                     title=f"{spec.description} — {label}" if has_hdr else None,
                     subtitle=spec.description.upper() if has_hdr else None,
-                    lead_text=lead if is_body_hdr else None,
+                    lead_text=lead if has_hdr else None,
                     payload=payload_fn(tid, spec, mode),
                 )
             )
 
-    split_tids = [
-        tid for tid in ordered_tids if resolve_secondary_variant(registry[tid]) == "split"
-    ]
+    split_tids = [tid for tid in ordered_tids if registry[tid].secondary_variant == "split"]
     for pair in batched(split_tids, _SPLIT_PAIR_SIZE):
         left_tid, right_tid = pair if len(pair) == _SPLIT_PAIR_SIZE else (pair[0], split_tids[0])
         left_spec = registry[left_tid]
@@ -693,7 +667,7 @@ def build_visual_audit_deck(limits: list[_FieldLimit]) -> PresentationDeck:
 
     def _audit_payload(tid: str, spec: TemplateSpec, mode: _LayoutMode) -> Any:
         raw_sample = (
-            effective_secondary_payload(spec) if mode == "secondary" else spec.sample_payload
+            spec.effective_secondary_payload if mode == "secondary" else spec.sample_payload
         )
 
         def _fill(cpath: str, _val: str) -> str:
@@ -714,7 +688,7 @@ def _build_sample_deck(registry: Mapping[str, TemplateSpec]) -> PresentationDeck
     return _build_deck_from_resolver(
         registry,
         lambda _tid, spec, mode: (
-            effective_secondary_payload(spec) if mode == "secondary" else spec.sample_payload
+            spec.effective_secondary_payload if mode == "secondary" else spec.sample_payload
         ),
         "標準サンプル",
     )

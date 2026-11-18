@@ -39,6 +39,7 @@ __all__ = [
     "ImmutableSeq",
     "PresentationDeck",
     "SafeText",
+    "SecondaryVariant",
     "SlideDefinition",
     "SlideLayoutType",
     "StrictModel",
@@ -76,6 +77,7 @@ type _SummaryJa = Annotated[
 ]
 type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+$")]
 type SlideLayoutType = Literal["cover", "agenda", "body"]
+type SecondaryVariant = Literal["none", "split", "dense"]
 type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
 
 
@@ -153,6 +155,22 @@ class TemplateSpec(StrictModel):
     extra_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
     invalid_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
 
+    @property
+    def secondary_variant(self) -> SecondaryVariant:
+        """Classify this template's secondary layout mode ('split', 'dense', or 'none')."""
+        if self.supports_split:
+            return "split"
+        return "dense" if self.secondary_sample_payload is not None else "none"
+
+    @property
+    def effective_secondary_payload(self) -> Mapping[str, Any]:
+        """Return secondary sample payload when present, falling back to sample_payload."""
+        return (
+            self.secondary_sample_payload
+            if self.secondary_sample_payload is not None
+            else self.sample_payload
+        )
+
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
         """Enforce plugin sample consistency, field extras, and single-violation invalid samples."""
@@ -160,11 +178,7 @@ class TemplateSpec(StrictModel):
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
             raise ValueError("secondary_sample_payload must differ from sample_payload.")
-        if (
-            not self.supports_split
-            and self.secondary_sample_payload is not None
-            and not self.secondary_mode_label
-        ):
+        if self.secondary_variant == "dense" and not self.secondary_mode_label:
             raise ValueError(
                 "Non-split templates with secondary_sample_payload require secondary_mode_label."
             )

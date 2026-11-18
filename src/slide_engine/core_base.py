@@ -594,4 +594,6 @@ class ShapeBuilder:
             lbl_w = Length(_emu((box.width * ratio) / len(items), min_val=1))
             lbl_box = BoundingBox(box.left, box.top, lbl_w, box.height)
             for text in items:
-                cls.notify_paragraph_stack(lbl_box, (ParagraphSpec(text, pt, bold=True),))
+                cls.notify_paragraph_stack(
+                    lbl_box, (ParagraphSpec(text, pt, max_lines=1, is_heading=True),)
+                )

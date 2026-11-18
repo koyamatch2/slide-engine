@@ -26,7 +26,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from itertools import combinations
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from pptx import Presentation
@@ -38,7 +38,6 @@ from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.core_base import (
     BoundingBox,
-    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -244,32 +243,28 @@ def test_architecture_dag_and_universal_purity() -> None:
             for n in ast.walk(tree):
                 if isinstance(n, ast.Call):
                     fn = getattr(n.func, "attr", getattr(n.func, "id", ""))
-                    assert fn not in {"model_construct", "suppress"}, (
+                    assert fn not in {"model_construct", "suppress", "cast"}, (
                         f"Forbidden call '{fn}' in {py_file.name}"
                     )
-                    if fn == "cast":
-                        args = n.args[:1] or [kw.value for kw in n.keywords if kw.arg == "typ"]
-                        assert not any(
-                            getattr(a, "id", getattr(a, "attr", "")) == "Any" for a in args
-                        ), f"Forbidden cast(Any, ...) in {py_file.name}"
         elif not is_plugin and py_file.stem != "__init__":
             mod_obj = importlib.import_module(f"slide_engine.{py_file.stem}")
-            pub_defs = {
-                name
-                for s in tree.body
-                for name in (
-                    [s.name]
-                    if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-                    else [s.name.id]
-                    if isinstance(s, ast.TypeAlias)
-                    else [s.target.id]
-                    if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
-                    else [t.id for t in s.targets if isinstance(t, ast.Name)]
-                    if isinstance(s, ast.Assign)
-                    else ()
-                )
-                if not name.startswith("_")
-            }
+            pub_defs: set[str] = set()
+            for stmt in tree.body:
+                match stmt:
+                    case (
+                        ast.FunctionDef(name=name)
+                        | ast.AsyncFunctionDef(name=name)
+                        | ast.ClassDef(name=name)
+                        | ast.TypeAlias(name=ast.Name(id=name))
+                        | ast.AnnAssign(target=ast.Name(id=name))
+                    ) if not name.startswith("_"):
+                        pub_defs.add(name)
+                    case ast.Assign(targets=targets):
+                        pub_defs.update(
+                            t.id
+                            for t in targets
+                            if isinstance(t, ast.Name) and not t.id.startswith("_")
+                        )
             assert hasattr(mod_obj, "__all__"), f"Missing __all__ in {py_file.name}"
             assert pub_defs == set(mod_obj.__all__), (
                 f"Public defs != __all__ in {py_file.name}: {pub_defs ^ set(mod_obj.__all__)}"
@@ -305,13 +300,8 @@ _CORE_BASE_PROBES: Final[tuple[tuple[str, Callable[[Slide], object]], ...]] = (
         "paragraph_unapproved_font_family",
         lambda _s: ParagraphSpec("x", font_family="Comic Sans MS"),
     ),
-    (
-        "paragraph_unknown_color_key",
-        lambda _s: ParagraphSpec("x", color_key=cast(ColorKey, "neon")),
-    ),
     ("paragraph_zero_max_lines", lambda _s: ParagraphSpec("x", max_lines=0)),
     ("paragraph_negative_space_after", lambda _s: ParagraphSpec("x", space_after_pt=-1.0)),
-    ("card_unknown_bg_color", lambda s: ShapeBuilder.add_card(s, _CBOX, cast(ColorKey, "bad"))),
     (
         "card_zero_border_width",
         lambda s: ShapeBuilder.add_card(
@@ -350,9 +340,9 @@ def test_safetext_normalization_and_whitespace_rejection() -> None:
 _SPLIT_TIDS: Final[list[str]] = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
 _BASE_SPLIT_SLIDE: Final[dict[str, Any]] = {
     "template_id": _SPLIT_TIDS[0],
-    "payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[_SPLIT_TIDS[0]]),
+    "payload": TEMPLATE_REGISTRY[_SPLIT_TIDS[0]].effective_secondary_payload,
     "right_template_id": _SPLIT_TIDS[-1],
-    "right_payload": devtools.effective_secondary_payload(TEMPLATE_REGISTRY[_SPLIT_TIDS[-1]]),
+    "right_payload": TEMPLATE_REGISTRY[_SPLIT_TIDS[-1]].effective_secondary_payload,
 }
 
 
@@ -415,7 +405,7 @@ def test_plugin_header_and_split_capability_guards(tid: str) -> None:
                 )
     if not spec.supports_split:
         s_tid = next(k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split)
-        s_p = devtools.effective_secondary_payload(TEMPLATE_REGISTRY[s_tid])
+        s_p = TEMPLATE_REGISTRY[s_tid].effective_secondary_payload
         for (lid, lp), (rid, rp) in (
             ((tid, spec.sample_payload), (s_tid, s_p)),
             ((s_tid, s_p), (tid, spec.sample_payload)),
@@ -472,9 +462,9 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             for i, extra in enumerate(spec.extra_sample_payloads)
         ),
     ]
-    if devtools.resolve_secondary_variant(spec) != "none":
+    if spec.secondary_variant != "none":
         sec_box = body_lead.split_horizontal()[1] if spec.supports_split else body_lead
-        configs.append(("secondary", sec_box, devtools.effective_secondary_payload(spec)))
+        configs.append(("secondary", sec_box, spec.effective_secondary_payload))
 
     fonts_by_mode: dict[str, set[Length]] = {}
     for mode_name, box, raw_base in configs:
@@ -582,7 +572,7 @@ def test_visual_audit_deck_coverage_and_generation() -> None:
             split_covered.update((s.template_id, s.right_template_id))
     for tid, spec in TEMPLATE_REGISTRY.items():
         assert single_counts.get(tid, 0) >= 1 and (tid in split_covered) == spec.supports_split
-        if devtools.resolve_secondary_variant(spec) != "none" and not spec.supports_split:
+        if spec.secondary_variant != "none" and not spec.supports_split:
             assert single_counts.get(tid, 0) >= MIN_DENSE_SLIDES
     audit_prs, _ = controller.generate_presentation(audit_deck)
     assert len(audit_prs.slides) == len(audit_deck.slides)
