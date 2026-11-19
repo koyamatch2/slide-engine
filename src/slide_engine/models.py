@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Final, Literal, Self, override
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -15,18 +15,14 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    PositiveInt,
     SerializeAsAny,
     StringConstraints,
-    ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
 from pydantic import FiniteFloat as _PydanticFiniteFloat
-from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
-from pydantic_core import core_schema
 
 from slide_engine.core_base import natural_sort_key
 
@@ -50,7 +46,6 @@ __all__ = [
 
 MAX_SLIDES_PER_DECK: Final[int] = 100
 MAX_TEXT_LEN: Final[int] = 1000
-_QUOTA_PAIR_LEN: Final[int] = 2
 
 
 def _normalize_line_breaks(value: Any) -> Any:
@@ -70,10 +65,6 @@ type SafeText = Annotated[
     StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
 ]
 type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
-type _SummaryJa = Annotated[
-    SafeText,
-    StringConstraints(min_length=5, pattern=r"[\u3040-\u30ff\u4e00-\u9fff]"),
-]
 type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+$")]
 type SlideLayoutType = Literal["cover", "agenda", "body"]
 type SecondaryVariant = Literal["none", "split", "dense"]
@@ -90,61 +81,12 @@ class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
 
 
-class _FieldExtras(StrictModel):
-    """Validated json_schema_extra metadata contract for template payload fields."""
-
-    quota: ImmutableSeq[PositiveInt] | None = Field(
-        default=None, min_length=_QUOTA_PAIR_LEN, max_length=_QUOTA_PAIR_LEN
-    )
-    rule_group: SafeText | None = None
-
-    @field_validator("quota", mode="after")
-    @classmethod
-    def _validate_quota_bounds(cls, value: Sequence[int] | None) -> Sequence[int] | None:
-        """Require quota bounds 1 <= rec <= max."""
-        if value is not None and value[0] < value[1]:
-            raise ValueError(f"Invalid 'quota' bounds {value!r}: require 1 <= rec <= max.")
-        return value
-
-    @classmethod
-    def validate_model(cls, model_cls: type[BaseModel]) -> None:
-        """Validate all json_schema_extra declarations across a model and its nested sub-models."""
-        model_cls.model_json_schema(schema_generator=_FieldExtrasSchemaValidator)
-
-
-class _FieldExtrasSchemaValidator(GenerateJsonSchema):
-    """Traverse Pydantic field schemas solely to validate json_schema_extra via _FieldExtras."""
-
-    @override
-    def model_field_schema(self, schema: core_schema.ModelField) -> JsonSchemaValue:
-        extra = schema.get("metadata", {}).get("pydantic_js_extra")
-        if extra is not None:
-            _FieldExtras.model_validate(extra)
-        return super().model_field_schema(schema)
-
-
-def _assert_invalid_samples(
-    payload_type: type[BasePayload], samples: Sequence[Mapping[str, Any]]
-) -> None:
-    """Verify every declared invalid sample raises ValidationError with exactly one violation."""
-    for idx, inv in enumerate(samples):
-        try:
-            payload_type.model_validate(inv)
-        except ValidationError as exc:
-            if len(exc.errors()) != 1:
-                raise ValueError(
-                    f"invalid_sample_payloads[{idx}] must violate 1 constraint, got {len(exc.errors())}."
-                ) from exc
-        else:
-            raise ValueError(f"invalid_sample_payloads[{idx}] unexpectedly passed validation.")
-
-
 class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
 
     payload_type: type[BasePayload]
     description: SafeText
-    summary_ja: _SummaryJa
+    summary_ja: SafeText
     sample_payload: Mapping[str, Any]
     supports_split: bool = True
     renders_header: bool = True
@@ -172,7 +114,7 @@ class TemplateSpec(StrictModel):
 
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
-        """Enforce plugin sample consistency, field extras, and single-violation invalid samples."""
+        """Enforce lightweight structural consistency on declared plugin metadata."""
         if not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
@@ -181,15 +123,6 @@ class TemplateSpec(StrictModel):
             raise ValueError(
                 "secondary_mode_label must be set if and only if secondary_variant is 'dense'."
             )
-        _FieldExtras.validate_model(self.payload_type)
-        for sample in (
-            self.sample_payload,
-            self.secondary_sample_payload,
-            *self.extra_sample_payloads,
-        ):
-            if sample is not None:
-                self.payload_type.model_validate(sample)
-        _assert_invalid_samples(self.payload_type, self.invalid_sample_payloads)
         return self
 
 

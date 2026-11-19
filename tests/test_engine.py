@@ -374,7 +374,7 @@ def test_invalid_theme_name_rejected(inv_theme: str) -> None:
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
 def test_plugin_strict_model_and_field_rejections(tid: str) -> None:
-    """Verify every plugin model and nested sub-model enforces StrictModel and SafeText."""
+    """Verify every plugin enforces StrictModel, SafeText, and declared invalid_sample_payloads."""
     spec = TEMPLATE_REGISTRY[tid]
     model_cls = spec.payload_type
     metas = devtools.extract_field_metadata(model_cls)
@@ -390,6 +390,14 @@ def test_plugin_strict_model_and_field_rejections(tid: str) -> None:
     for bad_p in _iter_invalid_text_payloads(spec.sample_payload, metas):
         with pytest.raises(ValidationError):
             model_cls.model_validate(bad_p)
+    for idx, inv_p in enumerate(spec.invalid_sample_payloads):
+        with pytest.raises(ValidationError) as exc_info:
+            model_cls.model_validate(inv_p)
+        errs = exc_info.value.errors()
+        assert len(errs) == 1, (
+            f"{tid} invalid_sample_payloads[{idx}] must violate 1 constraint, "
+            f"got {len(errs)}: {errs}"
+        )
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))

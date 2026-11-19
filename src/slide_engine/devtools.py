@@ -21,9 +21,11 @@ from functools import cache
 from itertools import batched
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, override
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, PositiveInt, field_validator
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+from pydantic_core import core_schema
 
 from slide_engine.controller import (
     add_clean_slide,
@@ -41,8 +43,11 @@ from slide_engine.core_base import (
 )
 from slide_engine.models import (
     BasePayload,
+    ImmutableSeq,
     PresentationDeck,
+    SafeText,
     SlideDefinition,
+    StrictModel,
     TemplateSpec,
     get_template_registry,
 )
@@ -70,6 +75,7 @@ _HEIGHT_TOL_PT: Final[float] = 1e-6
 _HEADING_SAFETY_FACTOR: Final[float] = 0.90
 _BODY_SAFETY_FACTOR: Final[float] = 0.80
 _SPLIT_PAIR_SIZE: Final[int] = 2
+_QUOTA_PAIR_LEN: Final[int] = 2
 
 _SAMPLE_JAPANESE_SEED: Final[str] = (
     "次世代エンタープライズ統合データ基盤刷新計画の策定と段階的移行アプローチに関する戦略的提言。"
@@ -157,10 +163,38 @@ def _collect_schema_metadata(
     return results
 
 
+class _FieldExtras(StrictModel):
+    """Validated json_schema_extra metadata contract for template payload fields."""
+
+    quota: ImmutableSeq[PositiveInt] | None = Field(
+        default=None, min_length=_QUOTA_PAIR_LEN, max_length=_QUOTA_PAIR_LEN
+    )
+    rule_group: SafeText | None = None
+
+    @field_validator("quota", mode="after")
+    @classmethod
+    def _validate_quota_bounds(cls, value: Sequence[int] | None) -> Sequence[int] | None:
+        """Require quota bounds 1 <= rec <= max."""
+        if value is not None and value[0] < value[1]:
+            raise ValueError(f"Invalid 'quota' bounds {value!r}: require 1 <= rec <= max.")
+        return value
+
+
+class _FieldExtrasSchemaValidator(GenerateJsonSchema):
+    """Traverse Pydantic field schemas to validate json_schema_extra via _FieldExtras."""
+
+    @override
+    def model_field_schema(self, schema: core_schema.ModelField) -> JsonSchemaValue:
+        extra = schema.get("metadata", {}).get("pydantic_js_extra")
+        if extra is not None:
+            _FieldExtras.model_validate(extra)
+        return super().model_field_schema(schema)
+
+
 @cache
 def extract_field_metadata(model_cls: type[BaseModel]) -> Mapping[str, FieldMeta]:
-    """Recursively extract immutable field metadata and rule_group aliases via Pydantic JSON Schema."""
-    schema = model_cls.model_json_schema()
+    """Validate field extras and extract immutable metadata and rule_group aliases."""
+    schema = model_cls.model_json_schema(schema_generator=_FieldExtrasSchemaValidator)
     results = _collect_schema_metadata(schema.get("properties", {}), schema.get("$defs", {}))
     return MappingProxyType(results)
 
