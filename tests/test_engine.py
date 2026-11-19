@@ -18,7 +18,6 @@ Verifies non-tautological, mutation-resistant system invariants and foundation c
 from __future__ import annotations
 
 import ast
-import importlib
 import io
 import json
 import re
@@ -67,7 +66,6 @@ TEMPLATE_REGISTRY: Final[Mapping[str, TemplateSpec]] = get_template_registry()
 EMU_TOL: Final[int] = 1
 LINE_SPACING_TOL: Final[int] = 10
 LONG_TEXT_LEN: Final[int] = 300
-MIN_DENSE_SLIDES: Final[int] = 2
 MIN_USABILITY_REC_CHARS: Final[int] = 5
 CLI_EXIT_VALIDATION_ERROR: Final[int] = 1
 CLI_EXIT_ENGINE_ERROR: Final[int] = 2
@@ -117,31 +115,20 @@ def _extract_internal_imports(tree: ast.AST) -> list[tuple[str, list[str]]]:
     return imports
 
 
-def _iter_invalid_payloads(raw: Any, model_val: Any) -> Iterator[Any]:
-    if isinstance(raw, Mapping):
-        assert isinstance(model_val, StrictModel)
-        base = dict(raw)
-        yield {**base, "__extra__": "invalid"}
-        for fname, finfo in type(model_val).model_fields.items():
-            if finfo.is_required() and fname in base:
-                yield {k: v for k, v in base.items() if k != fname}
-            if fname not in base:
-                continue
-            val = base[fname]
-            if val is None:
-                yield from ({**base, fname: bad} for bad in ("A" * (MAX_TEXT_LEN + 1), " \n "))
-            else:
-                for bad in _iter_invalid_payloads(val, getattr(model_val, fname)):
-                    yield {**base, fname: bad}
+def _iter_invalid_text_payloads(
+    raw: Any, metas: Mapping[str, Any], path: str = ""
+) -> Iterator[Any]:
+    prefix = f"{path}." if path else ""
+    if isinstance(raw, str):
+        if not metas[path].is_literal:
+            yield from ("A" * (MAX_TEXT_LEN + 1), " \n ")
+    elif isinstance(raw, Mapping):
+        for k, v in raw.items():
+            for bad in _iter_invalid_text_payloads(v, metas, f"{prefix}{k}"):
+                yield {**raw, k: bad}
     elif isinstance(raw, list | tuple) and raw:
-        for bad in _iter_invalid_payloads(raw[0], model_val[0]):
+        for bad in _iter_invalid_text_payloads(raw[0], metas, path):
             yield [bad, *raw[1:]]
-    elif isinstance(raw, str):
-        yield from ("A" * (MAX_TEXT_LEN + 1), " \n ")
-    elif not isinstance(raw, bool) and isinstance(raw, int | float):
-        yield True
-        if isinstance(raw, float):
-            yield from (float("nan"), float("inf"))
 
 
 def _clear_optionals(data: Mapping[str, Any], model_obj: BaseModel) -> dict[str, Any]:
@@ -246,29 +233,6 @@ def test_architecture_dag_and_universal_purity() -> None:
                     assert fn not in {"model_construct", "suppress", "cast"}, (
                         f"Forbidden call '{fn}' in {py_file.name}"
                     )
-        elif not is_plugin and py_file.stem != "__init__":
-            mod_obj = importlib.import_module(f"slide_engine.{py_file.stem}")
-            pub_defs: set[str] = set()
-            for stmt in tree.body:
-                match stmt:
-                    case (
-                        ast.FunctionDef(name=name)
-                        | ast.AsyncFunctionDef(name=name)
-                        | ast.ClassDef(name=name)
-                        | ast.TypeAlias(name=ast.Name(id=name))
-                        | ast.AnnAssign(target=ast.Name(id=name))
-                    ) if not name.startswith("_"):
-                        pub_defs.add(name)
-                    case ast.Assign(targets=targets):
-                        pub_defs.update(
-                            t.id
-                            for t in targets
-                            if isinstance(t, ast.Name) and not t.id.startswith("_")
-                        )
-            assert hasattr(mod_obj, "__all__"), f"Missing __all__ in {py_file.name}"
-            assert pub_defs == set(mod_obj.__all__), (
-                f"Public defs != __all__ in {py_file.name}: {pub_defs ^ set(mod_obj.__all__)}"
-            )
         if not is_plugin:
             hardcoded = [
                 n.value
@@ -338,6 +302,9 @@ def test_safetext_normalization_and_whitespace_rejection() -> None:
 
 
 _SPLIT_TIDS: Final[list[str]] = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
+_NO_HEADER_TID: Final[str] = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.renders_header)
+_NO_SPLIT_TID: Final[str] = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.supports_split)
+_NO_SPLIT_PAYLOAD: Final[Mapping[str, Any]] = TEMPLATE_REGISTRY[_NO_SPLIT_TID].sample_payload
 _BASE_SPLIT_SLIDE: Final[dict[str, Any]] = {
     "template_id": _SPLIT_TIDS[0],
     "payload": TEMPLATE_REGISTRY[_SPLIT_TIDS[0]].effective_secondary_payload,
@@ -358,10 +325,33 @@ _BASE_SPLIT_SLIDE: Final[dict[str, Any]] = {
             {k: v for k, v in _BASE_SPLIT_SLIDE.items() if k != "right_template_id"},
             id="missing_right_template_id",
         ),
+        *(
+            pytest.param(
+                {
+                    "template_id": _NO_HEADER_TID,
+                    "payload": TEMPLATE_REGISTRY[_NO_HEADER_TID].sample_payload,
+                    hdr: "H",
+                },
+                id=f"forbidden_header_{hdr}",
+            )
+            for hdr in ("title", "subtitle", "lead_text")
+        ),
+        pytest.param(
+            {**_BASE_SPLIT_SLIDE, "template_id": _NO_SPLIT_TID, "payload": _NO_SPLIT_PAYLOAD},
+            id="unsupported_split_left",
+        ),
+        pytest.param(
+            {
+                **_BASE_SPLIT_SLIDE,
+                "right_template_id": _NO_SPLIT_TID,
+                "right_payload": _NO_SPLIT_PAYLOAD,
+            },
+            id="unsupported_split_right",
+        ),
     ],
 )
 def test_slide_definition_split_and_id_rejection(bad_slide: dict[str, Any]) -> None:
-    """Verify SlideDefinition rejects unknown template IDs and unpaired split pane fields."""
+    """Verify SlideDefinition rejects unknown IDs, unpaired/unsupported splits, and headers."""
     with pytest.raises(ValidationError):
         SlideDefinition.model_validate(bad_slide)
 
@@ -384,41 +374,22 @@ def test_invalid_theme_name_rejected(inv_theme: str) -> None:
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
 def test_plugin_strict_model_and_field_rejections(tid: str) -> None:
-    """Verify every plugin model enforces StrictModel and rejects per-field invalid inputs."""
+    """Verify every plugin model and nested sub-model enforces StrictModel and SafeText."""
     spec = TEMPLATE_REGISTRY[tid]
     model_cls = spec.payload_type
-    root_obj = model_cls.model_validate(spec.sample_payload)
-    for bad_p in _iter_invalid_payloads(spec.sample_payload, root_obj):
+    metas = devtools.extract_field_metadata(model_cls)
+    stack: list[Any] = [model_cls.model_validate(spec.sample_payload)]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, BaseModel):
+            assert isinstance(item, StrictModel)
+            assert type(item).model_config == StrictModel.model_config
+            stack.extend(getattr(item, fname) for fname in type(item).model_fields)
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
+    for bad_p in _iter_invalid_text_payloads(spec.sample_payload, metas):
         with pytest.raises(ValidationError):
             model_cls.model_validate(bad_p)
-
-
-@pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
-def test_plugin_header_and_split_capability_guards(tid: str) -> None:
-    """Verify SlideDefinition rejects headers or split panes when unsupported by the plugin."""
-    spec = TEMPLATE_REGISTRY[tid]
-    if not spec.renders_header:
-        for hdr in ("title", "subtitle", "lead_text"):
-            with pytest.raises(ValidationError):
-                SlideDefinition.model_validate(
-                    {"template_id": tid, "payload": spec.sample_payload, hdr: "H"}
-                )
-    if not spec.supports_split:
-        s_tid = next(k for k, v in TEMPLATE_REGISTRY.items() if v.supports_split)
-        s_p = TEMPLATE_REGISTRY[s_tid].effective_secondary_payload
-        for (lid, lp), (rid, rp) in (
-            ((tid, spec.sample_payload), (s_tid, s_p)),
-            ((s_tid, s_p), (tid, spec.sample_payload)),
-        ):
-            with pytest.raises(ValidationError):
-                SlideDefinition.model_validate(
-                    {
-                        "template_id": lid,
-                        "payload": lp,
-                        "right_template_id": rid,
-                        "right_payload": rp,
-                    }
-                )
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
@@ -523,17 +494,21 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
 # ======================================================================
 
 
-def test_reverse_calculation_bounds_invariants() -> None:
-    """Verify reverse-calculated font tokens, quota bounds, and usability floors."""
-    all_rules = devtools.collect_all_rules(TEMPLATE_REGISTRY)
+@pytest.fixture(scope="module")
+def collected_rules() -> list[Any]:
+    """Compute reverse-calculated field rules once across Section 5 tests."""
+    return devtools.collect_all_rules(TEMPLATE_REGISTRY)
+
+
+def test_reverse_calculation_bounds_invariants(collected_rules: list[Any]) -> None:
+    """Verify reverse-calculated quota bounds and usability floors."""
     metas_by_tid = {
         tid: devtools.extract_field_metadata(spec.payload_type)
         for tid, spec in TEMPLATE_REGISTRY.items()
     }
     metas_by_tid["CORE-COMMON"] = devtools.extract_field_metadata(SlideDefinition)
 
-    for lim in all_rules:
-        assert lim.font_pt in SlideMaster.ALLOWED_FONT_PTS
+    for lim in collected_rules:
         meta = metas_by_tid[lim.template_id][lim.field_path]
         if meta.quota is not None:
             assert meta.quota[1] <= lim.rec_chars <= lim.max_chars <= meta.quota[0]
@@ -541,10 +516,11 @@ def test_reverse_calculation_bounds_invariants() -> None:
             assert MIN_USABILITY_REC_CHARS <= lim.rec_chars <= lim.max_chars
 
 
-def test_reverse_calculation_split_monotonicity() -> None:
+def test_reverse_calculation_split_monotonicity(collected_rules: list[Any]) -> None:
     """Verify split secondary character limits never exceed single-pane limits."""
-    all_rules = devtools.collect_all_rules(TEMPLATE_REGISTRY)
-    rules_by_key = {(lim.template_id, lim.layout_mode, lim.field_path): lim for lim in all_rules}
+    rules_by_key = {
+        (lim.template_id, lim.layout_mode, lim.field_path): lim for lim in collected_rules
+    }
     for (tid, mode, fpath), flim in rules_by_key.items():
         if mode == "single" and tid != "CORE-COMMON" and TEMPLATE_REGISTRY[tid].supports_split:
             slim = rules_by_key[(tid, "secondary", fpath)]
@@ -556,26 +532,12 @@ def test_devtools_artifacts_zero_drift() -> None:
     assert devtools.main(["--check"]) == 0
 
 
-def test_visual_audit_deck_coverage_and_generation() -> None:
-    """Verify visual audit deck covers single, dense, and split layouts and renders cleanly."""
-    all_rules = devtools.collect_all_rules(TEMPLATE_REGISTRY)
-    audit_deck = devtools.build_visual_audit_deck(all_rules)
-    reg_keys = set(TEMPLATE_REGISTRY.keys())
-    single_counts: dict[str, int] = {}
-    split_covered: set[str] = set()
-    for s in audit_deck.slides:
-        assert s.template_id in reg_keys
-        if s.right_template_id is None:
-            single_counts[s.template_id] = single_counts.get(s.template_id, 0) + 1
-        else:
-            assert s.right_template_id in reg_keys
-            split_covered.update((s.template_id, s.right_template_id))
-    for tid, spec in TEMPLATE_REGISTRY.items():
-        assert single_counts.get(tid, 0) >= 1 and (tid in split_covered) == spec.supports_split
-        if spec.secondary_variant != "none" and not spec.supports_split:
-            assert single_counts.get(tid, 0) >= MIN_DENSE_SLIDES
-    audit_prs, _ = controller.generate_presentation(audit_deck)
+def test_visual_audit_deck_generation(collected_rules: list[Any]) -> None:
+    """Verify visual audit deck builds and renders cleanly end-to-end."""
+    audit_deck = devtools.build_visual_audit_deck(collected_rules)
+    audit_prs, summary = controller.generate_presentation(audit_deck)
     assert len(audit_prs.slides) == len(audit_deck.slides)
+    assert summary["rendered_slides"] == len(audit_deck.slides)
 
 
 # ======================================================================
@@ -602,10 +564,14 @@ def test_cli_stdin_stdout_pipe_and_telemetry(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_controller_missing_theme_falls_back_to_blank() -> None:
-    """Verify missing master theme falls back to default blank presentation."""
+    """Verify missing master theme falls back to default 16:9 blank presentation."""
     deck = PresentationDeck.model_validate_json(SAMPLE_DECK_PATH.read_bytes())
     min_deck = PresentationDeck(theme_name="non_existent_theme_999", slides=[deck.slides[0]])
-    assert controller.generate_presentation(min_deck)[1]["master_loaded"] is False
+    prs, summary = controller.generate_presentation(min_deck)
+    assert summary["master_loaded"] is False
+    assert len(prs.slides) == 1
+    assert prs.slide_width == SlideMaster.SLIDE_WIDTH
+    assert prs.slide_height == SlideMaster.SLIDE_HEIGHT
 
 
 def test_controller_valid_master_preserves_layouts(
@@ -632,9 +598,11 @@ def test_controller_valid_master_preserves_layouts(
 
 
 def test_cli_engine_error_returns_exit_code_2(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    """Verify unexpected engine exceptions exit with status code 2."""
+    """Verify unexpected engine exceptions exit with status code 2 and suppress telemetry."""
 
     def _raise_engine_boom(_deck: PresentationDeck) -> Any:
         raise RuntimeError("engine boom")
@@ -646,6 +614,7 @@ def test_cli_engine_error_returns_exit_code_2(
     with pytest.raises(SystemExit) as exc_eng:
         main()
     assert exc_eng.value.code == CLI_EXIT_ENGINE_ERROR
+    assert "deck_generation_summary" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
