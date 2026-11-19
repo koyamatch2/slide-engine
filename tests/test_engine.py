@@ -116,7 +116,7 @@ def _extract_internal_imports(tree: ast.AST) -> list[tuple[str, list[str]]]:
 
 
 def _iter_invalid_text_payloads(
-    raw: Any, metas: Mapping[str, Any], path: str = ""
+    raw: Any, metas: Mapping[str, devtools.FieldMeta], path: str = ""
 ) -> Iterator[Any]:
     prefix = f"{path}." if path else ""
     if isinstance(raw, str):
@@ -494,13 +494,7 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
 # ======================================================================
 
 
-@pytest.fixture(scope="module")
-def collected_rules() -> list[Any]:
-    """Compute reverse-calculated field rules once across Section 5 tests."""
-    return devtools.collect_all_rules(TEMPLATE_REGISTRY)
-
-
-def test_reverse_calculation_bounds_invariants(collected_rules: list[Any]) -> None:
+def test_reverse_calculation_bounds_invariants() -> None:
     """Verify reverse-calculated quota bounds and usability floors."""
     metas_by_tid = {
         tid: devtools.extract_field_metadata(spec.payload_type)
@@ -508,7 +502,7 @@ def test_reverse_calculation_bounds_invariants(collected_rules: list[Any]) -> No
     }
     metas_by_tid["CORE-COMMON"] = devtools.extract_field_metadata(SlideDefinition)
 
-    for lim in collected_rules:
+    for lim in devtools.collect_all_rules():
         meta = metas_by_tid[lim.template_id][lim.field_path]
         if meta.quota is not None:
             assert meta.quota[1] <= lim.rec_chars <= lim.max_chars <= meta.quota[0]
@@ -516,10 +510,11 @@ def test_reverse_calculation_bounds_invariants(collected_rules: list[Any]) -> No
             assert MIN_USABILITY_REC_CHARS <= lim.rec_chars <= lim.max_chars
 
 
-def test_reverse_calculation_split_monotonicity(collected_rules: list[Any]) -> None:
+def test_reverse_calculation_split_monotonicity() -> None:
     """Verify split secondary character limits never exceed single-pane limits."""
     rules_by_key = {
-        (lim.template_id, lim.layout_mode, lim.field_path): lim for lim in collected_rules
+        (lim.template_id, lim.layout_mode, lim.field_path): lim
+        for lim in devtools.collect_all_rules()
     }
     for (tid, mode, fpath), flim in rules_by_key.items():
         if mode == "single" and tid != "CORE-COMMON" and TEMPLATE_REGISTRY[tid].supports_split:
@@ -532,9 +527,9 @@ def test_devtools_artifacts_zero_drift() -> None:
     assert devtools.main(["--check"]) == 0
 
 
-def test_visual_audit_deck_generation(collected_rules: list[Any]) -> None:
+def test_visual_audit_deck_generation() -> None:
     """Verify visual audit deck builds and renders cleanly end-to-end."""
-    audit_deck = devtools.build_visual_audit_deck(collected_rules)
+    audit_deck = devtools.build_visual_audit_deck()
     audit_prs, summary = controller.generate_presentation(audit_deck)
     assert len(audit_prs.slides) == len(audit_deck.slides)
     assert summary["rendered_slides"] == len(audit_deck.slides)

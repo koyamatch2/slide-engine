@@ -34,7 +34,6 @@ __all__ = [
     "MAX_SLIDES_PER_DECK",
     "MAX_TEXT_LEN",
     "BasePayload",
-    "FieldExtras",
     "FiniteFloat",
     "ImmutableSeq",
     "PresentationDeck",
@@ -91,7 +90,7 @@ class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
 
 
-class FieldExtras(StrictModel):
+class _FieldExtras(StrictModel):
     """Validated json_schema_extra metadata contract for template payload fields."""
 
     quota: ImmutableSeq[PositiveInt] | None = Field(
@@ -114,13 +113,13 @@ class FieldExtras(StrictModel):
 
 
 class _FieldExtrasSchemaValidator(GenerateJsonSchema):
-    """Traverse Pydantic field schemas solely to validate json_schema_extra via FieldExtras."""
+    """Traverse Pydantic field schemas solely to validate json_schema_extra via _FieldExtras."""
 
     @override
     def model_field_schema(self, schema: core_schema.ModelField) -> JsonSchemaValue:
         extra = schema.get("metadata", {}).get("pydantic_js_extra")
         if extra is not None:
-            FieldExtras.model_validate(extra)
+            _FieldExtras.model_validate(extra)
         return super().model_field_schema(schema)
 
 
@@ -182,7 +181,7 @@ class TemplateSpec(StrictModel):
             raise ValueError(
                 "Non-split templates with secondary_sample_payload require secondary_mode_label."
             )
-        FieldExtras.validate_model(self.payload_type)
+        _FieldExtras.validate_model(self.payload_type)
         for sample in (
             self.sample_payload,
             self.secondary_sample_payload,
