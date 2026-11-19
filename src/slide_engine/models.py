@@ -34,7 +34,6 @@ __all__ = [
     "ImmutableSeq",
     "PresentationDeck",
     "SafeText",
-    "SecondaryVariant",
     "SlideDefinition",
     "SlideLayoutType",
     "StrictModel",
@@ -66,8 +65,7 @@ type SafeText = Annotated[
 ]
 type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
 type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+$")]
-type SlideLayoutType = Literal["cover", "agenda", "body"]
-type SecondaryVariant = Literal["none", "split", "dense"]
+type SlideLayoutType = Literal["cover", "body"]
 type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
 
 
@@ -92,16 +90,8 @@ class TemplateSpec(StrictModel):
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
-    secondary_mode_label: SafeText | None = None
     extra_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
     invalid_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
-
-    @property
-    def secondary_variant(self) -> SecondaryVariant:
-        """Classify this template's secondary layout mode ('split', 'dense', or 'none')."""
-        if self.supports_split:
-            return "split"
-        return "dense" if self.secondary_sample_payload is not None else "none"
 
     @property
     def effective_secondary_payload(self) -> Mapping[str, Any]:
@@ -119,10 +109,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
             raise ValueError("secondary_sample_payload must differ from sample_payload.")
-        if (self.secondary_variant == "dense") != (self.secondary_mode_label is not None):
-            raise ValueError(
-                "secondary_mode_label must be set if and only if secondary_variant is 'dense'."
-            )
+        if not self.supports_split and self.secondary_sample_payload is not None:
+            raise ValueError("secondary_sample_payload requires supports_split=True.")
         return self
 
 

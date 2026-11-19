@@ -210,7 +210,7 @@ python -m slide_engine.devtools
 このモジュールが全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下を一括同期します。
 
 - `artifacts/AI_SLIDE_RULES.md`（最新の推奨文字数が反映されたAI用プロンプト仕様書）
-- `examples/sample_deck.json`（登録済み全テンプレートの標準・高密度・左右分割サンプルJSON）
+- `examples/sample_deck.json`（登録済み全テンプレートの単体・左右分割サンプルJSON）
 - `README.md`（標準テンプレートカタログ一覧テーブルおよび登録数）
 - `artifacts/visual_check_deck.pptx`（最新の推奨文字数を詰め込んだ目視確認用スライド）
 

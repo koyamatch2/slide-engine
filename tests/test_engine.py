@@ -441,11 +441,10 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             for i, extra in enumerate(spec.extra_sample_payloads)
         ),
     ]
-    if spec.secondary_variant != "none":
-        sec_box = (
-            body_lead.split_horizontal()[1] if spec.secondary_variant == "split" else body_lead
+    if spec.supports_split:
+        configs.append(
+            ("secondary", body_lead.split_horizontal()[1], spec.effective_secondary_payload)
         )
-        configs.append(("secondary", sec_box, spec.effective_secondary_payload))
 
     fonts_by_mode: dict[str, set[Length]] = {}
     for mode_name, box, raw_base in configs:

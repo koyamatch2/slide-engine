@@ -22,7 +22,8 @@ RUN pip install --no-cache-dir hatchling \
 FROM python:3.12-slim-bookworm AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    SLIDE_ENGINE_ASSETS_DIR=/app/assets
 
 RUN groupadd -g 1000 appuser && \
     useradd -u 1000 -g appuser -s /bin/bash -m appuser

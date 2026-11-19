@@ -471,15 +471,13 @@ def _calculate_header_limits(prs: PresentationType) -> list[FieldLimit]:
 
 
 def _resolve_probe_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
-    """Resolve effective body bounding box for single, split, or dense layout probing."""
+    """Resolve effective body bounding box for single or split layout probing."""
     base_box = (
         SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
         if spec.renders_header
         else SlideMaster.CONTENT_BOX
     )
-    if layout_mode == "secondary" and spec.secondary_variant == "split":
-        return base_box.split_horizontal()[0]
-    return base_box
+    return base_box.split_horizontal()[0] if layout_mode == "secondary" else base_box
 
 
 def _run_template_reverse_calculation(
@@ -535,7 +533,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
         modes: tuple[LayoutMode, ...] = (
-            ("single",) if spec.secondary_variant == "none" else ("single", "secondary")
+            ("single", "secondary") if spec.supports_split else ("single",)
         )
         for layout_mode in modes:
             all_limits.extend(
@@ -551,14 +549,11 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
 # ----------------------------------------------------------------------
 
 
-def _resolve_layout_label(lim: FieldLimit, registry: Mapping[str, TemplateSpec]) -> str:
+def _resolve_layout_label(lim: FieldLimit) -> str:
     """Resolve display label for a FieldLimit's template and layout mode."""
     if lim.template_id == "CORE-COMMON":
         return "全スライド共通"
-    if lim.layout_mode == "single":
-        return "単体全幅 (100%)"
-    spec = registry[lim.template_id]
-    return spec.secondary_mode_label or "左右分割 (50%)"
+    return "単体全幅 (100%)" if lim.layout_mode == "single" else "左右分割 (50%)"
 
 
 def _format_catalog_table_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
@@ -633,7 +628,7 @@ def _generate_rules_markdown(
         "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
     ]
     rows = [
-        f"| `{lim.template_id}` | `{lim.field_path}` | {_resolve_layout_label(lim, registry)} | "
+        f"| `{lim.template_id}` | `{lim.field_path}` | {_resolve_layout_label(lim)} | "
         f"**{lim.rec_chars}** 字 | {lim.max_chars} 字 | {lim.font_pt:.1f} pt | "
         f"{'見出し' if lim.is_heading else '本文/セル'} | {lim.notes} |"
         for lim in all_limits
@@ -657,30 +652,23 @@ def _build_deck_from_resolver(
     payload_fn: Callable[[str, TemplateSpec, LayoutMode], Any],
     single_suffix: str,
 ) -> PresentationDeck:
-    """Construct complete single, dense, and paired split verification slides from payload_fn."""
+    """Construct complete single and paired split verification slides from payload_fn."""
     ordered_tids = sorted(registry, key=natural_sort_key)
     slides: list[SlideDefinition] = []
     for tid in ordered_tids:
         spec = registry[tid]
-        modes: list[tuple[LayoutMode, str | None, str]] = [
-            ("single", single_suffix, spec.summary_ja)
-        ]
-        if spec.secondary_variant == "dense":
-            lbl = spec.secondary_mode_label
-            modes.append(("secondary", lbl, f"{spec.description} ({lbl}) の視覚的境界検証。"))
         has_hdr = spec.renders_header
-        for mode, label, lead in modes:
-            slides.append(
-                SlideDefinition(
-                    template_id=tid,
-                    title=f"{spec.description} — {label}" if has_hdr else None,
-                    subtitle=spec.description.upper() if has_hdr else None,
-                    lead_text=lead if has_hdr else None,
-                    payload=payload_fn(tid, spec, mode),
-                )
+        slides.append(
+            SlideDefinition(
+                template_id=tid,
+                title=f"{spec.description} — {single_suffix}" if has_hdr else None,
+                subtitle=spec.description.upper() if has_hdr else None,
+                lead_text=spec.summary_ja if has_hdr else None,
+                payload=payload_fn(tid, spec, "single"),
             )
+        )
 
-    split_tids = [tid for tid in ordered_tids if registry[tid].secondary_variant == "split"]
+    split_tids = [tid for tid in ordered_tids if registry[tid].supports_split]
     for pair in batched(split_tids, _SPLIT_PAIR_SIZE):
         left_tid, right_tid = pair if len(pair) == _SPLIT_PAIR_SIZE else (pair[0], split_tids[0])
         left_spec = registry[left_tid]
@@ -766,26 +754,21 @@ def _check_artifacts_sync() -> list[str]:
     ]
 
 
-def _sync_all_artifacts(*, write_pptx: bool) -> dict[str, Path]:
-    """Synchronize all build-time rules, sample JSON, README catalog, and optional visual PPTX."""
-    written: dict[str, Path] = {}
+def _sync_all_artifacts() -> None:
+    """Synchronize all build-time rules, sample JSON, README catalog, and visual PPTX."""
     for file_path, content in _compute_expected_text_artifacts().items():
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8", newline="\n")
-        written[file_path.relative_to(_REPO_ROOT).as_posix()] = file_path
         print(f"[OK] Synchronized: {file_path.resolve()}")
 
-    if write_pptx:
-        prs, summary = generate_presentation(build_visual_audit_deck())
-        deck_path = _REPO_ROOT / "artifacts" / "visual_check_deck.pptx"
-        deck_path.parent.mkdir(parents=True, exist_ok=True)
-        prs.save(str(deck_path))
-        written["artifacts/visual_check_deck.pptx"] = deck_path
-        print(
-            f"[OK] Generated visual check deck: {deck_path.resolve()} "
-            f"({summary['rendered_slides']} slides, {summary['duration_ms']}ms)"
-        )
-    return written
+    prs, summary = generate_presentation(build_visual_audit_deck())
+    deck_path = _REPO_ROOT / "artifacts" / "visual_check_deck.pptx"
+    deck_path.parent.mkdir(parents=True, exist_ok=True)
+    prs.save(str(deck_path))
+    print(
+        f"[OK] Generated visual check deck: {deck_path.resolve()} "
+        f"({summary['rendered_slides']} slides, {summary['duration_ms']}ms)"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -798,9 +781,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Verify zero-drift across derived files without modifying disk (exit 1 on drift)",
     )
-    parser.add_argument(
-        "--no-pptx", action="store_true", help="Skip generating artifacts/visual_check_deck.pptx"
-    )
     args = parser.parse_args(argv)
 
     if args.check:
@@ -811,7 +791,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("[OK] All derived files are synchronized (zero drift).")
         return 0
     print(">>> Slide Engine Devtools: Running reverse calculations and synchronizing artifacts...")
-    _sync_all_artifacts(write_pptx=not args.no_pptx)
+    _sync_all_artifacts()
     return 0
 
 

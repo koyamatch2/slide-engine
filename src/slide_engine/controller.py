@@ -61,7 +61,6 @@ _FALLBACK_BLANK_INDEX: Final[int] = 6
 _LAYOUT_SPECS: Final[Mapping[SlideLayoutType, tuple[tuple[str, ...], int]]] = MappingProxyType(
     {
         "cover": (("title", "cover", "タイトル", "表紙"), 0),
-        "agenda": (("section", "header", "中扉", "セクション"), _FALLBACK_BLANK_INDEX),
         "body": (("blank", "title and content", "白紙", "コンテンツ"), _FALLBACK_BLANK_INDEX),
     }
 )
@@ -179,7 +178,6 @@ def _resolve_safe_asset_path(theme_name: str) -> Path | None:
     env_dir = os.environ.get("SLIDE_ENGINE_ASSETS_DIR")
     search_dirs: tuple[Path, ...] = (
         *((Path(env_dir),) if env_dir else ()),
-        Path("/app/assets"),
         Path("assets"),
         _REPO_ASSETS_DIR,
     )

@@ -40,40 +40,6 @@
             "title": "戦略フェーズ 4: 全社データ基盤の統合",
             "description": "クラウドネイティブ基盤への段階的移行",
             "is_active": false
-          }
-        ]
-      }
-    },
-    {
-      "template_id": "CORE-02",
-      "title": "Agenda / Section — 高密度 (6項目)",
-      "subtitle": "AGENDA / SECTION",
-      "lead_text": "Agenda / Section (高密度 (6項目)) の視覚的境界検証。",
-      "payload": {
-        "items": [
-          {
-            "number": "01",
-            "title": "戦略フェーズ 1: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": true
-          },
-          {
-            "number": "02",
-            "title": "戦略フェーズ 2: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
-          },
-          {
-            "number": "03",
-            "title": "戦略フェーズ 3: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
-          },
-          {
-            "number": "04",
-            "title": "戦略フェーズ 4: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
           },
           {
             "number": "05",
@@ -313,42 +279,6 @@
       "title": "Waterfall Chart — 標準サンプル",
       "subtitle": "WATERFALL CHART",
       "lead_text": "累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続)",
-      "payload": {
-        "unit": "億円",
-        "steps": [
-          {
-            "label": "前期売上高",
-            "value": 500.0,
-            "is_total": true
-          },
-          {
-            "label": "既存事業伸長",
-            "value": 120.0,
-            "is_total": false
-          },
-          {
-            "label": "新規クラウド",
-            "value": 85.0,
-            "is_total": false
-          },
-          {
-            "label": "為替変動影響",
-            "value": -25.0,
-            "is_total": false
-          },
-          {
-            "label": "当期着地予測",
-            "value": 680.0,
-            "is_total": true
-          }
-        ]
-      }
-    },
-    {
-      "template_id": "CORE-80",
-      "title": "Waterfall Chart — 高密度 (8ステップ)",
-      "subtitle": "WATERFALL CHART",
-      "lead_text": "Waterfall Chart (高密度 (8ステップ)) の視覚的境界検証。",
       "payload": {
         "unit": "億円",
         "steps": [

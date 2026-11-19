@@ -59,10 +59,8 @@ SPEC = TemplateSpec(
     supports_split=False,
     description="Agenda / Section",
     summary_ja="目次・セクション中扉・現在地ハイライト (1〜6項目)",
-    sample_payload={"items": _AGENDA_ITEMS[:4]},
-    secondary_sample_payload={"items": _AGENDA_ITEMS},
-    layout_type="agenda",
-    secondary_mode_label="高密度 (6項目)",
+    sample_payload={"items": _AGENDA_ITEMS},
+    extra_sample_payloads=[{"items": _AGENDA_ITEMS[:4]}],
 )
 
 BADGE_WIDTH: Final[Length] = Inches(0.850)

@@ -103,14 +103,6 @@ SPEC = TemplateSpec(
         "unit": "億円",
         "steps": [
             *_BASE_STEPS,
-            {"label": "為替変動影響", "value": -25.0, "is_total": False},
-            {"label": "当期着地予測", "value": 680.0, "is_total": True},
-        ],
-    },
-    secondary_sample_payload={
-        "unit": "億円",
-        "steps": [
-            *_BASE_STEPS,
             {"label": "原材料高騰", "value": -45.0, "is_total": False},
             {"label": "為替変動影響", "value": -25.0, "is_total": False},
             {"label": "人件費見直し", "value": -30.0, "is_total": False},
@@ -118,7 +110,6 @@ SPEC = TemplateSpec(
             {"label": "当期着地予測", "value": 645.0, "is_total": True},
         ],
     },
-    secondary_mode_label="高密度 (8ステップ)",
     invalid_sample_payloads=[
         {
             "unit": "億円",
@@ -237,7 +228,6 @@ class _StepLabelSpec:
     height: Length
     text: str
     color: ColorKey
-    font_family: str
 
 
 def _resolve_step_geometry(
@@ -280,12 +270,8 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
 
         val_y = Length(bar_box.top - VAL_H) if step.is_upward else bar_box.bottom
         labels = (
-            _StepLabelSpec(
-                val_y, VAL_H, step.value_text, "primary", SlideMaster.FONT_FAMILY_SECONDARY
-            ),
-            _StepLabelSpec(
-                lbl_top, LABEL_H, step.label, "text_dark", SlideMaster.FONT_FAMILY_PRIMARY
-            ),
+            _StepLabelSpec(val_y, VAL_H, step.value_text, "primary"),
+            _StepLabelSpec(lbl_top, LABEL_H, step.label, "text_dark"),
         )
         for lbl in labels:
             spec = ParagraphSpec(
@@ -294,7 +280,6 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
                 lbl.color,
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
-                font_family=lbl.font_family,
                 max_lines=1,
             )
             ShapeBuilder.add_styled_textbox(
