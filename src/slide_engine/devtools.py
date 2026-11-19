@@ -356,7 +356,7 @@ def _calculate_stack_limits(
     results: list[FieldLimit] = []
     for spec in active_specs:
         max_c = _compute_spec_max_chars(box, spec, body_h_pt)
-        safety = _HEADING_SAFETY_FACTOR if spec.effective_is_heading else _BODY_SAFETY_FACTOR
+        safety = _HEADING_SAFETY_FACTOR if spec.is_heading else _BODY_SAFETY_FACTOR
         for m_lim in _extract_marker_limits(spec.text or "", max_c, safety, metas):
             meta = metas.get(m_lim.field_path)
             notes = (
@@ -372,7 +372,7 @@ def _calculate_stack_limits(
                     font_pt=spec.font_pt,
                     max_chars=m_lim.max_chars,
                     rec_chars=m_lim.rec_chars,
-                    is_heading=spec.effective_is_heading,
+                    is_heading=spec.is_heading,
                     notes=notes,
                     ascii_only=spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY,
                 )
@@ -416,13 +416,13 @@ def _observe_and_calculate(
                 ascii_only=prev.ascii_only or lim.ascii_only,
             )
         )
-    return list(grouped.values())
+    return sorted(grouped.values(), key=lambda lim: lim.field_path)
 
 
 def _calculate_header_limits(prs: PresentationType) -> list[FieldLimit]:
     """Calculate reverse character limits for standard slide header and lead text."""
     slide = add_clean_slide(prs)
-    limits = _observe_and_calculate(
+    return _observe_and_calculate(
         lambda: render_standard_header(
             slide,
             _encode_marker("title"),
@@ -434,7 +434,6 @@ def _calculate_header_limits(prs: PresentationType) -> list[FieldLimit]:
         extract_field_metadata(SlideDefinition),
         {},
     )
-    return sorted(limits, key=lambda lim: lim.field_path)
 
 
 def _resolve_probe_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
@@ -452,15 +451,16 @@ def _resolve_probe_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingB
 def _run_template_reverse_calculation(
     template_id: str,
     spec: TemplateSpec,
-    is_secondary: bool,
+    layout_mode: LayoutMode,
     dispatch_table: Mapping[str, Any],
     prs: PresentationType,
 ) -> list[FieldLimit]:
     """Execute dummy rendering and calculate reverse character limits for a template."""
     renderer = dispatch_table[template_id]
-    layout_mode: LayoutMode = "secondary" if is_secondary else "single"
     box = _resolve_probe_box(spec, layout_mode)
-    base_sample = spec.effective_secondary_payload if is_secondary else spec.sample_payload
+    base_sample = (
+        spec.effective_secondary_payload if layout_mode == "secondary" else spec.sample_payload
+    )
     base_obj = spec.payload_type.model_validate(base_sample)
     metas = extract_field_metadata(spec.payload_type)
     expected_paths: set[str] = set()
@@ -489,17 +489,25 @@ def _run_template_reverse_calculation(
 
 @cache
 def collect_all_rules() -> tuple[FieldLimit, ...]:
-    """Run reverse calculations for all registered templates across single and split layouts."""
+    """Run reverse calculations and return limits in canonical order.
+
+    Ordered by CORE-COMMON first, then template ID in natural order, layout mode
+    ('single' before 'secondary'), and field_path.
+    """
     registry = get_template_registry()
     dispatch_table = build_dynamic_dispatch_table()
     scratch_prs = create_presentation()
     all_limits = _calculate_header_limits(scratch_prs)
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
-        modes = (False, True) if spec.secondary_variant != "none" else (False,)
-        for is_sec in modes:
+        modes: tuple[LayoutMode, ...] = (
+            ("single",) if spec.secondary_variant == "none" else ("single", "secondary")
+        )
+        for layout_mode in modes:
             all_limits.extend(
-                _run_template_reverse_calculation(tid, spec, is_sec, dispatch_table, scratch_prs)
+                _run_template_reverse_calculation(
+                    tid, spec, layout_mode, dispatch_table, scratch_prs
+                )
             )
     return tuple(all_limits)
 
@@ -590,20 +598,11 @@ def _generate_rules_markdown(
         "| テンプレート | フィールド名 | 配置モード | 推奨文字数 | 物理上限 | フォント | 種別 | 説明・執筆ガイド |",
         "| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |",
     ]
-    sorted_limits = sorted(
-        all_limits,
-        key=lambda lim: (
-            lim.template_id != "CORE-COMMON",
-            natural_sort_key(lim.template_id),
-            lim.layout_mode != "single",
-            lim.field_path,
-        ),
-    )
     rows = [
         f"| `{lim.template_id}` | `{lim.field_path}` | {_resolve_layout_label(lim, registry)} | "
         f"**{lim.rec_chars}** 字 | {lim.max_chars} 字 | {lim.font_pt:.1f} pt | "
         f"{'見出し' if lim.is_heading else '本文/セル'} | {lim.notes} |"
-        for lim in sorted_limits
+        for lim in all_limits
     ]
     return "\n".join([*lines, *rows, ""])
 

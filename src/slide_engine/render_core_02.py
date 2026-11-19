@@ -123,14 +123,19 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
                 max_lines=1,
-                is_heading=False,
             ),
         )
         ShapeBuilder.add_styled_paragraph_stack(
             slide,
             content_box,
             [
-                ParagraphSpec(item.title, SlideMaster.FONT_PT_CARD_TITLE, style.title, bold=True),
+                ParagraphSpec(
+                    item.title,
+                    SlideMaster.FONT_PT_CARD_TITLE,
+                    style.title,
+                    bold=True,
+                    is_heading=True,
+                ),
                 ParagraphSpec(item.description, SlideMaster.FONT_PT_BODY, style.description),
             ],
         )

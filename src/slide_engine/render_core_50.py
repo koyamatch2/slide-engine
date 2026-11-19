@@ -60,7 +60,6 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
             bold=True,
             alignment=PP_ALIGN.CENTER,
             max_lines=1,
-            is_heading=False,
         ),
     )
     if caption_box is not None:

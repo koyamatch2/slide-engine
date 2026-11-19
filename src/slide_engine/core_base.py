@@ -343,7 +343,7 @@ class ParagraphSpec:
     font_family: str = SlideMaster.FONT_FAMILY_PRIMARY
     space_after_pt: float | None = None
     max_lines: int | None = None
-    is_heading: bool | None = None
+    is_heading: bool = False
     hanging_indent_pt: float | None = None
 
     def __post_init__(self) -> None:
@@ -365,16 +365,11 @@ class ParagraphSpec:
         return bool(self.text and self.text.strip())
 
     @property
-    def effective_is_heading(self) -> bool:
-        """Resolve whether this paragraph acts as a heading (90% safety margin)."""
-        return self.bold if self.is_heading is None else self.is_heading
-
-    @property
     def effective_max_lines(self) -> int | None:
         """Resolve explicit line limit (1 for headings by default unless overridden)."""
         if self.max_lines is not None:
             return self.max_lines
-        return 1 if self.effective_is_heading else None
+        return 1 if self.is_heading else None
 
 
 type LayoutObserver = Callable[[BoundingBox, Sequence[ParagraphSpec]], None]
@@ -594,6 +589,4 @@ class ShapeBuilder:
             lbl_w = Length(_emu((box.width * ratio) / len(items), min_val=1))
             lbl_box = BoundingBox(box.left, box.top, lbl_w, box.height)
             for text in items:
-                cls.notify_paragraph_stack(
-                    lbl_box, (ParagraphSpec(text, pt, max_lines=1, is_heading=True),)
-                )
+                cls.notify_paragraph_stack(lbl_box, (ParagraphSpec(text, pt, is_heading=True),))

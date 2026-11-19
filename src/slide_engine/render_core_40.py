@@ -100,7 +100,6 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
             bold=True,
             alignment=PP_ALIGN.CENTER,
             max_lines=1,
-            is_heading=False,
         ),
     )
 
@@ -120,6 +119,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                     "primary",
                     bold=True,
                     space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+                    is_heading=True,
                 ),
                 ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],

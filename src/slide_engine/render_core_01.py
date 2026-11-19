@@ -70,6 +70,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 bold=True,
                 space_after_pt=SlideMaster.SPACE_AFTER_COVER_PT,
                 max_lines=2,
+                is_heading=True,
             ),
             ParagraphSpec(
                 payload.subtitle,
@@ -89,6 +90,5 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 "text_muted",
                 bold=True,
                 max_lines=1,
-                is_heading=False,
             ),
         )

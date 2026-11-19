@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 from pptx.util import Inches, Length
 from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -68,6 +71,24 @@ SPEC = TemplateSpec(
 MIN_SIDE_BY_SIDE_WIDTH: Final[Length] = Inches(6.000)
 
 
+@dataclass(frozen=True, slots=True)
+class _ColumnStyle:
+    """Cohesive color and border styling for highlighted vs. standard comparison columns."""
+
+    header_color: ColorKey
+    bg_color: ColorKey
+    border_color: ColorKey
+    border_width_pt: float
+
+
+COLUMN_STYLES: Final[Mapping[bool, _ColumnStyle]] = MappingProxyType(
+    {
+        True: _ColumnStyle("accent", "bg_white", "accent", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT),
+        False: _ColumnStyle("primary", "bg_light", "border", SlideMaster.BORDER_WIDTH_DEFAULT_PT),
+    }
+)
+
+
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
     """Render side-by-side comparison boxes or stack vertically inside narrow split panes."""
     columns = (payload.left_column, payload.right_column)
@@ -76,6 +97,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
     grid = box.sub_grid(rows, cols, SlideMaster.GRID_GAP)
     for col, col_box in zip(columns, grid, strict=True):
         last_idx = len(col.points) - 1
+        style = COLUMN_STYLES[col.is_highlighted]
         ShapeBuilder.add_styled_card(
             slide,
             col_box,
@@ -83,13 +105,14 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                 ParagraphSpec(
                     col.header,
                     SlideMaster.FONT_PT_CARD_TITLE,
-                    "accent" if col.is_highlighted else "primary",
+                    style.header_color,
                     bold=True,
                     space_after_pt=(
                         SlideMaster.SPACE_AFTER_COMPACT_PT
                         if col.sub_header
                         else SlideMaster.SPACE_AFTER_TITLE_PT
                     ),
+                    is_heading=True,
                 ),
                 ParagraphSpec(
                     col.sub_header,
@@ -97,6 +120,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                     "text_muted",
                     bold=True,
                     space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+                    is_heading=True,
                 ),
                 *[
                     ParagraphSpec(
@@ -109,11 +133,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                     for idx, pt in enumerate(col.points)
                 ],
             ],
-            bg_color="bg_white" if col.is_highlighted else "bg_light",
-            border_color="accent" if col.is_highlighted else "border",
-            border_width_pt=(
-                SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
-                if col.is_highlighted
-                else SlideMaster.BORDER_WIDTH_DEFAULT_PT
-            ),
+            bg_color=style.bg_color,
+            border_color=style.border_color,
+            border_width_pt=style.border_width_pt,
         )

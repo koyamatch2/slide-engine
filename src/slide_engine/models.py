@@ -177,9 +177,9 @@ class TemplateSpec(StrictModel):
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
             raise ValueError("secondary_sample_payload must differ from sample_payload.")
-        if self.secondary_variant == "dense" and not self.secondary_mode_label:
+        if (self.secondary_variant == "dense") != (self.secondary_mode_label is not None):
             raise ValueError(
-                "Non-split templates with secondary_sample_payload require secondary_mode_label."
+                "secondary_mode_label must be set if and only if secondary_variant is 'dense'."
             )
         _FieldExtras.validate_model(self.payload_type)
         for sample in (

@@ -86,7 +86,6 @@ def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> No
                 "text_light",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
-                max_lines=1,
                 is_heading=True,
             ),
             "primary",
@@ -97,10 +96,5 @@ def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> No
     for r_idx, row_data in enumerate(payload.rows):
         is_hl = payload.highlight_row_index == r_idx
         fg, bg = HIGHLIGHT_ROW_COLORS if is_hl else STRIPE_ROW_COLORS[r_idx % 2]
-        data_rows.append(
-            [
-                (ParagraphSpec(val, cell_pt, fg, bold=is_hl, is_heading=False), bg)
-                for val in row_data
-            ]
-        )
+        data_rows.append([(ParagraphSpec(val, cell_pt, fg, bold=is_hl), bg) for val in row_data])
     ShapeBuilder.add_table(slide, box, [header_row, *data_rows])

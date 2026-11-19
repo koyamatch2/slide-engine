@@ -278,11 +278,7 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
         bar_box = BoundingBox(col.left, geom.bar_top, col.width, geom.bar_h)
         ShapeBuilder.add_card(slide, bar_box, step.bar_color)
 
-        val_y = (
-            clamp_length(bar_box.top - VAL_H, min_val=box.top)
-            if step.is_upward
-            else clamp_length(bar_box.bottom, max_val=lbl_top - VAL_H)
-        )
+        val_y = Length(bar_box.top - VAL_H) if step.is_upward else bar_box.bottom
         labels = (
             _StepLabelSpec(
                 val_y, VAL_H, step.value_text, "primary", SlideMaster.FONT_FAMILY_SECONDARY
@@ -300,7 +296,6 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
                 alignment=PP_ALIGN.CENTER,
                 font_family=lbl.font_family,
                 max_lines=1,
-                is_heading=False,
             )
             ShapeBuilder.add_styled_textbox(
                 slide, BoundingBox(col.left, lbl.top, col.width, lbl.height), spec

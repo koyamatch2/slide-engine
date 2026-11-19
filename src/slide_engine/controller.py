@@ -23,6 +23,7 @@ from slide_engine.models import (
     BasePayload,
     PresentationDeck,
     SlideDefinition,
+    SlideLayoutType,
     TemplateSpec,
     get_template_registry,
 )
@@ -56,15 +57,14 @@ class DeckGenerationSummary(TypedDict):
     master_loaded: bool
 
 
-_LAYOUT_NAME_TARGETS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+_FALLBACK_BLANK_INDEX: Final[int] = 6
+_LAYOUT_SPECS: Final[Mapping[SlideLayoutType, tuple[tuple[str, ...], int]]] = MappingProxyType(
     {
-        "cover": ("title", "cover", "タイトル", "表紙"),
-        "agenda": ("section", "header", "中扉", "セクション"),
-        "body": ("blank", "title and content", "白紙", "コンテンツ"),
+        "cover": (("title", "cover", "タイトル", "表紙"), 0),
+        "agenda": (("section", "header", "中扉", "セクション"), _FALLBACK_BLANK_INDEX),
+        "body": (("blank", "title and content", "白紙", "コンテンツ"), _FALLBACK_BLANK_INDEX),
     }
 )
-
-_FALLBACK_BLANK_INDEX: Final[int] = 6
 _MS_PER_SECOND: Final[float] = 1000.0
 _REPO_ASSETS_DIR: Final[Path] = Path(__file__).resolve().parent.parent.parent / "assets"
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
@@ -79,20 +79,16 @@ class MasterAssetError(OSError):
     """Raised when a master presentation asset exists but fails to load or parse."""
 
 
-def _resolve_slide_layout(prs: PresentationType, slide_type: str) -> SlideLayout:
+def _resolve_slide_layout(prs: PresentationType, slide_type: SlideLayoutType) -> SlideLayout:
     """Resolve the appropriate master slide layout by name or fallback index."""
-    if (targets := _LAYOUT_NAME_TARGETS.get(slide_type)) is None:
+    if (spec := _LAYOUT_SPECS.get(slide_type)) is None:
         raise ValueError(f"Unknown slide_type: {slide_type!r}.")
+    targets, fallback_idx = spec
     layouts = prs.slide_layouts
     matched = next((lay for t in targets for lay in layouts if t in lay.name.lower()), None)
     if matched is not None:
         return matched
-    fallback = (
-        0
-        if slide_type == "cover" or len(layouts) <= _FALLBACK_BLANK_INDEX
-        else _FALLBACK_BLANK_INDEX
-    )
-    return layouts[fallback]
+    return layouts[0 if len(layouts) <= fallback_idx else fallback_idx]
 
 
 def create_presentation(master_path: Path | None = None) -> PresentationType:
@@ -114,7 +110,7 @@ def create_presentation(master_path: Path | None = None) -> PresentationType:
     return prs
 
 
-def add_clean_slide(prs: PresentationType, slide_type: str = "body") -> Slide:
+def add_clean_slide(prs: PresentationType, slide_type: SlideLayoutType = "body") -> Slide:
     """Resolve layout, append a new slide, and purge default placeholder shapes."""
     slide: Slide = prs.slides.add_slide(_resolve_slide_layout(prs, slide_type))
     ShapeBuilder.clean_slide_canvas(slide)
@@ -136,9 +132,15 @@ def render_standard_header(
                 "secondary",
                 bold=True,
                 space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+                is_heading=True,
             ),
             ParagraphSpec(
-                title, SlideMaster.FONT_PT_SLIDE_TITLE, "primary", bold=True, max_lines=2
+                title,
+                SlideMaster.FONT_PT_SLIDE_TITLE,
+                "primary",
+                bold=True,
+                max_lines=2,
+                is_heading=True,
             ),
         ),
     )
@@ -150,7 +152,6 @@ def render_standard_header(
             "secondary",
             bold=True,
             max_lines=1,
-            is_heading=False,
         )
         ShapeBuilder.add_styled_card(
             slide, lead_box, (lead_spec,), border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT

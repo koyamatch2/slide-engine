@@ -434,7 +434,9 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
         ),
     ]
     if spec.secondary_variant != "none":
-        sec_box = body_lead.split_horizontal()[1] if spec.supports_split else body_lead
+        sec_box = (
+            body_lead.split_horizontal()[1] if spec.secondary_variant == "split" else body_lead
+        )
         configs.append(("secondary", sec_box, spec.effective_secondary_payload))
 
     fonts_by_mode: dict[str, set[Length]] = {}

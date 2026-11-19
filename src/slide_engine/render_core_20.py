@@ -66,6 +66,7 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
                     "secondary",
                     bold=True,
                     space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+                    is_heading=True,
                 ),
                 ParagraphSpec(
                     step.title,
@@ -73,6 +74,7 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
                     "primary",
                     bold=True,
                     space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+                    is_heading=True,
                 ),
                 ParagraphSpec(step.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],
