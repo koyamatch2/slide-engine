@@ -6,8 +6,7 @@
 
 > **関連ドキュメント（SSOT）:**
 >
-> - 最上位の設計原則・責務分界・禁止アンチパターン ➔ **`Rule.md`** を参照。
-> - 新規テンプレート（`CORE-XX`）の追加・レイアウト改修リファレンス ➔ **`TEMPLATE_DEV_GUIDE.md`** を参照。
+> - アーキテクチャ憲法・設計原則・テンプレート開発契約・テスト規約 ➔ **`AGENTS.md`** を参照。
 
 ---
 
@@ -56,8 +55,7 @@ slide-engine/
 ├── Dockerfile                    # マルチステージ・非root実行コンテナ定義
 ├── docker-compose.yml            # ローカル実行・ボリュームマウント定義
 ├── pyproject.toml                # 依存関係・Ruff (TID251, SLF001, C901等)・Mypy strict 設定
-├── Rule.md                       # 最上位アーキテクチャ憲法
-├── TEMPLATE_DEV_GUIDE.md         # テンプレート新規開発・改修リファレンス
+├── AGENTS.md                     # アーキテクチャ憲法・設計原則・テンプレート開発＆テスト規約（正本）
 └── README.md                     # 本ドキュメント（運用・実行マニュアル）
 ```
 

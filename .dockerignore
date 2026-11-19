@@ -16,6 +16,5 @@ dist
 build
 *.egg-info
 .DS_Store
-Rule.md
-TEMPLATE_DEV_GUIDE.md
+AGENTS.md
 tests/
