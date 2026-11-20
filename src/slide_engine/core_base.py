@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, TypeGuard, final
+from typing import TYPE_CHECKING, Any, Final, Literal, final
 
 from pptx.chart.data import ChartData
 from pptx.dml.color import RGBColor
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 __all__ = [
     "BoundingBox",
     "ColorKey",
+    "FontFamily",
     "LayoutObserver",
     "ParagraphSpec",
     "ShapeBuilder",
@@ -43,7 +44,6 @@ __all__ = [
 
 _MIN_INSET_W: Final[Length] = Inches(0.400)
 _MIN_INSET_H: Final[Length] = Inches(0.300)
-_MAX_BOX_SPAN_EMU: Final[int] = int(Inches(50.0))
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
 _CHART_SER_WIDTH_RATIO: Final[float] = 0.80
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
@@ -54,44 +54,17 @@ def _require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def _pos_int(value: object, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive int, got {value!r}.")
-    return value
-
-
-def _is_finite_num(value: object) -> TypeGuard[int | float]:
-    """Return True if value is a finite int or float (excluding bool)."""
-    return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value)
-
-
-def _non_neg_float(value: object, name: str) -> float:
-    if not _is_finite_num(value) or value < 0.0:
-        raise ValueError(f"{name} must be a finite non-negative float, got {value!r}.")
-    return float(value)
-
-
 def _pt(size: float) -> Length:
     """Convert a point size to EMU Length."""
     return Length(Pt(size))
 
 
 def _emu(value: int | float | Length, *, min_val: int | None = None) -> int:
-    """Convert an EMU/numeric value to int while rejecting bools, non-finite numbers, and underflows."""
-    if not _is_finite_num(value):
-        raise ValueError(f"Expected finite numeric EMU value, got {value!r}.")
+    """Convert an EMU/numeric value to int while rejecting underflows."""
     ival = int(value)
     if min_val is not None and ival < min_val:
         raise ValueError(f"Expected EMU length >= {min_val}, got {value!r}.")
     return ival
-
-
-def _resolve_color(key: ColorKey) -> RGBColor:
-    """Resolve a ColorKey token via SlideMaster.COLORS with explicit ValueError on mismatch."""
-    rgb = SlideMaster.COLORS.get(key)
-    if rgb is None:
-        raise ValueError(f"Unknown ColorKey: {key!r}.")
-    return rgb
 
 
 def clamp_length(
@@ -126,8 +99,7 @@ class BoundingBox:
 
     def __post_init__(self) -> None:
         for val, lo in ((self.left, 0), (self.top, 0), (self.width, 1), (self.height, 1)):
-            if _emu(val, min_val=lo) > _MAX_BOX_SPAN_EMU:
-                raise ValueError("BoundingBox coordinates out of physical bounds.")
+            _emu(val, min_val=lo)
 
     @property
     def right(self) -> Length:
@@ -180,17 +152,16 @@ class BoundingBox:
         self, rows: int, cols: int, gap_x: Length, gap_y: Length | None = None
     ) -> list[BoundingBox]:
         """Compute sub-bounding boxes for a regular grid in row-major order."""
-        r_cnt = _pos_int(rows, "rows")
-        c_cnt = _pos_int(cols, "cols")
+        _require(rows > 0 and cols > 0, "sub_grid rows and cols must be positive.")
         gx = _emu(gap_x, min_val=0)
         gy = _emu(gap_x if gap_y is None else gap_y, min_val=0)
-        cw = Length(int((self.width - gx * (c_cnt - 1)) / c_cnt))
-        ch = Length(int((self.height - gy * (r_cnt - 1)) / r_cnt))
+        cw = Length(int((self.width - gx * (cols - 1)) / cols))
+        ch = Length(int((self.height - gy * (rows - 1)) / rows))
         _require(cw >= 1 and ch >= 1, "sub_grid cell dimensions must be positive.")
         return [
             BoundingBox(Length(self.left + c * (cw + gx)), Length(self.top + r * (ch + gy)), cw, ch)
-            for r in range(r_cnt)
-            for c in range(c_cnt)
+            for r in range(rows)
+            for c in range(cols)
         ]
 
     def adaptive_grid(
@@ -202,15 +173,15 @@ class BoundingBox:
         balance_rows: bool = True,
     ) -> list[BoundingBox]:
         """Compute adaptive sub-grid bounding boxes adapting columns and rows to available width."""
-        n = _pos_int(num_items, "num_items")
+        _require(num_items > 0, "adaptive_grid num_items must be positive.")
         min_w = _emu(min_col_width, min_val=1)
         gx = _emu(gap_x, min_val=0)
-        max_cols = max(1, min(n, int(self.width / min_w)))
-        rows = math.ceil(n / max_cols)
-        cols = math.ceil(n / rows) if balance_rows else max_cols
+        max_cols = max(1, min(num_items, int(self.width / min_w)))
+        rows = math.ceil(num_items / max_cols)
+        cols = math.ceil(num_items / rows) if balance_rows else max_cols
         eff_gx = clamp_length(gx, max_val=self.width * SlideMaster.MAX_GAP_X_RATIO)
         eff_gy = clamp_length(gx, max_val=self.height * SlideMaster.MAX_GAP_Y_RATIO)
-        return self.sub_grid(rows, cols, eff_gx, eff_gy)[:n]
+        return self.sub_grid(rows, cols, eff_gx, eff_gy)[:num_items]
 
 
 type ColorKey = Literal[
@@ -225,6 +196,7 @@ type ColorKey = Literal[
     "border",
     "fallback_bg",
 ]
+type FontFamily = Literal["Meiryo UI", "Arial"]
 
 
 @final
@@ -281,8 +253,8 @@ class SlideMaster:
         }
     )
 
-    FONT_FAMILY_PRIMARY: Final[str] = "Meiryo UI"
-    FONT_FAMILY_SECONDARY: Final[str] = "Arial"
+    FONT_FAMILY_PRIMARY: Final[FontFamily] = "Meiryo UI"
+    FONT_FAMILY_SECONDARY: Final[FontFamily] = "Arial"
     FONT_WIDTH_RATIO_SECONDARY: Final[float] = 0.60
 
     FONT_PT_COVER_TITLE: Final[float] = 28.0
@@ -318,9 +290,6 @@ class SlideMaster:
             FONT_PT_KPI_SPLIT,
         }
     )
-    ALLOWED_FONT_FAMILIES: Final[frozenset[str]] = frozenset(
-        {FONT_FAMILY_PRIMARY, FONT_FAMILY_SECONDARY}
-    )
 
     @classmethod
     def get_body_box_with_lead(cls, has_lead_text: bool) -> tuple[BoundingBox | None, BoundingBox]:
@@ -340,24 +309,15 @@ class ParagraphSpec:
     _: KW_ONLY
     bold: bool = False
     alignment: PP_ALIGN | None = None
-    font_family: str = SlideMaster.FONT_FAMILY_PRIMARY
+    font_family: FontFamily = SlideMaster.FONT_FAMILY_PRIMARY
     space_after_pt: float | None = None
     max_lines: int | None = None
     is_heading: bool = False
     hanging_indent_pt: float | None = None
 
     def __post_init__(self) -> None:
-        if not _is_finite_num(self.font_pt) or self.font_pt not in SlideMaster.ALLOWED_FONT_PTS:
+        if self.font_pt not in SlideMaster.ALLOWED_FONT_PTS:
             raise ValueError(f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.")
-        if self.font_family not in SlideMaster.ALLOWED_FONT_FAMILIES:
-            raise ValueError(f"Forbidden font_family={self.font_family!r}.")
-        _resolve_color(self.color_key)
-        if self.space_after_pt is not None:
-            _non_neg_float(self.space_after_pt, "space_after_pt")
-        if self.max_lines is not None:
-            _pos_int(self.max_lines, "max_lines")
-        if self.hanging_indent_pt is not None:
-            _non_neg_float(self.hanging_indent_pt, "hanging_indent_pt")
 
     @property
     def has_content(self) -> bool:
@@ -421,7 +381,7 @@ class ShapeBuilder:
         p.font.size = _pt(spec.font_pt)
         p.line_spacing = _pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
         p.font.bold = spec.bold
-        p.font.color.rgb = _resolve_color(spec.color_key)
+        p.font.color.rgb = SlideMaster.COLORS[spec.color_key]
         if spec.alignment is not None:
             p.alignment = spec.alignment
         if spec.space_after_pt is not None:
@@ -445,11 +405,9 @@ class ShapeBuilder:
             MSO_SHAPE.ROUNDED_RECTANGLE, box.left, box.top, box.width, box.height
         )
         shape.fill.solid()
-        shape.fill.fore_color.rgb = _resolve_color(bg_color)
+        shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
         if border_color is not None:
-            if not _is_finite_num(border_width_pt) or border_width_pt <= 0.0:
-                raise ValueError("border_width_pt must be > 0 when border_color is set.")
-            shape.line.color.rgb = _resolve_color(border_color)
+            shape.line.color.rgb = SlideMaster.COLORS[border_color]
             shape.line.width = _pt(border_width_pt)
         else:
             shape.line.fill.background()
@@ -507,34 +465,28 @@ class ShapeBuilder:
         cell_grid: Sequence[Sequence[tuple[ParagraphSpec, ColorKey]]],
     ) -> None:
         """Render a 2D grid of (ParagraphSpec, fill ColorKey) cells and notify observers."""
-        _require(bool(cell_grid) and bool(cell_grid[0]), "Table cell_grid must be non-empty.")
         num_rows = len(cell_grid)
         num_cols = len(cell_grid[0])
-        _require(
-            all(len(row) == num_cols for row in cell_grid),
-            "All table rows must have uniform column count.",
-        )
         col_w = Length(int(box.width / num_cols))
         row_h = Length(int(box.height / num_rows))
         pad_x = _pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
         pad_y = _pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
         eff_w = Length(_emu(col_w - pad_x * 2, min_val=1))
         eff_h = Length(_emu(row_h - pad_y * 2, min_val=1))
-        resolved = [[(spec, _resolve_color(bg)) for spec, bg in row] for row in cell_grid]
         frame = slide.shapes.add_table(num_rows, num_cols, box.left, box.top, box.width, box.height)
         for c in range(num_cols):
             frame.table.columns[c].width = col_w
         x0 = box.left + pad_x
         y0 = box.top + pad_y
-        for r, (table_row, row) in enumerate(zip(frame.table.rows, resolved, strict=True)):
+        for r, (table_row, row) in enumerate(zip(frame.table.rows, cell_grid, strict=True)):
             table_row.height = row_h
-            for c, (spec, bg_rgb) in enumerate(row):
+            for c, (spec, bg) in enumerate(row):
                 cbox = BoundingBox(Length(x0 + c * col_w), Length(y0 + r * row_h), eff_w, eff_h)
                 cls.notify_paragraph_stack(cbox, (spec,))
                 cell = frame.table.cell(r, c)
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                 cell.fill.solid()
-                cell.fill.fore_color.rgb = bg_rgb
+                cell.fill.fore_color.rgb = SlideMaster.COLORS[bg]
                 cell.margin_left = cell.margin_right = pad_x
                 cell.margin_top = cell.margin_bottom = pad_y
                 cell.text_frame.word_wrap = True
@@ -568,10 +520,7 @@ class ShapeBuilder:
         series_colors: Sequence[ColorKey],
     ) -> None:
         """Add styled OpenXML chart and notify label observers."""
-        _require(bool(categories), "Chart categories must be non-empty.")
-        _require(bool(series), "Chart series must be non-empty.")
-        _require(bool(series_colors), "Chart series_colors must be non-empty.")
-        colors = [_resolve_color(k) for k in series_colors]
+        colors = [SlideMaster.COLORS[k] for k in series_colors]
         chart_data = ChartData()
         chart_data.categories = list(categories)
         for name, values in series:

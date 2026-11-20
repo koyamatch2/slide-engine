@@ -59,7 +59,6 @@ __all__ = [
     "FieldLimit",
     "FieldMeta",
     "LayoutMode",
-    "build_visual_audit_deck",
     "collect_all_rules",
     "extract_field_metadata",
     "main",
@@ -687,7 +686,7 @@ def _build_deck_from_resolver(
     return PresentationDeck(theme_name="corporate_blue", slides=slides)
 
 
-def build_visual_audit_deck() -> PresentationDeck:
+def _build_visual_audit_deck() -> PresentationDeck:
     """Construct full visual audit presentation deck containing all verification slides."""
     limits_map = {(r.template_id, r.layout_mode, r.field_path): r for r in collect_all_rules()}
 
@@ -761,7 +760,7 @@ def _sync_all_artifacts() -> None:
         file_path.write_text(content, encoding="utf-8", newline="\n")
         print(f"[OK] Synchronized: {file_path.resolve()}")
 
-    prs, summary = generate_presentation(build_visual_audit_deck())
+    prs, summary = generate_presentation(_build_visual_audit_deck())
     deck_path = _REPO_ROOT / "artifacts" / "visual_check_deck.pptx"
     deck_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(deck_path))
@@ -788,6 +787,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             msg = "Out-of-sync derived files detected (run 'python -m slide_engine.devtools'): "
             sys.stderr.write(f"{msg}{', '.join(drifted)}\n")
             return 1
+        generate_presentation(_build_visual_audit_deck())
         print("[OK] All derived files are synchronized (zero drift).")
         return 0
     print(">>> Slide Engine Devtools: Running reverse calculations and synchronizing artifacts...")
