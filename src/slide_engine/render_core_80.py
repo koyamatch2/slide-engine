@@ -110,6 +110,17 @@ SPEC = TemplateSpec(
             {"label": "当期着地予測", "value": 645.0, "is_total": True},
         ],
     },
+    extra_sample_payloads=[
+        {
+            "unit": "億円",
+            "steps": [
+                {"label": "期首残高", "value": 100.0, "is_total": True},
+                {"label": "一時費用", "value": -160.0, "is_total": False},
+                {"label": "事業改善", "value": 90.0, "is_total": False},
+                {"label": "期末残高", "value": 30.0, "is_total": True},
+            ],
+        }
+    ],
     invalid_sample_payloads=[
         {
             "unit": "億円",
@@ -220,16 +231,6 @@ class _StepGeometry:
     conn_y: Length
 
 
-@dataclass(frozen=True, slots=True)
-class _StepLabelSpec:
-    """Placement and typography parameters for a waterfall step label."""
-
-    top: Length
-    height: Length
-    text: str
-    color: ColorKey
-
-
 def _resolve_step_geometry(
     step: _NormalizedStep,
     scale: float,
@@ -249,12 +250,18 @@ def _resolve_step_geometry(
 
 
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
-    """Render dynamic waterfall chart using relative shape coordinates."""
+    """Render dynamic waterfall chart with baseline and top-aligned polarity labels."""
     steps, max_v, min_v = _normalize_steps(payload.steps, payload.unit)
     lbl_top = Length(box.bottom - LABEL_H)
     chart_top = Length(box.top + VAL_H)
-    chart_bottom = Length(lbl_top - VAL_H - CHART_GAP_Y)
+    chart_bottom = Length(lbl_top - CHART_GAP_Y - SlideMaster.RULE_THICKNESS)
     usable_h = Length(chart_bottom - chart_top)
+
+    ShapeBuilder.add_rect(
+        slide,
+        BoundingBox(box.left, chart_bottom, box.width, SlideMaster.RULE_THICKNESS),
+        "text_muted",
+    )
 
     val_range = max_v - min_v
     scale = float(usable_h / val_range) if val_range > 0.0 else 0.0
@@ -266,27 +273,26 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     for idx, (col, step) in enumerate(zip(cols, steps, strict=True)):
         geom = _resolve_step_geometry(step, scale, max_v, origin_y, (chart_top, chart_bottom))
         bar_box = BoundingBox(col.left, geom.bar_top, col.width, geom.bar_h)
-        ShapeBuilder.add_card(slide, bar_box, step.bar_color)
+        ShapeBuilder.add_rect(slide, bar_box, step.bar_color)
 
-        val_y = Length(bar_box.top - VAL_H) if step.is_upward else bar_box.bottom
-        labels = (
-            _StepLabelSpec(val_y, VAL_H, step.value_text, "primary"),
-            _StepLabelSpec(lbl_top, LABEL_H, step.label, "text_dark"),
+        labels: tuple[tuple[Length, Length, str, ColorKey], ...] = (
+            (Length(bar_box.top - VAL_H), VAL_H, step.value_text, step.bar_color),
+            (lbl_top, LABEL_H, step.label, "text_dark"),
         )
-        for lbl in labels:
+        for lbl_y, lbl_h, text, color in labels:
             spec = ParagraphSpec(
-                lbl.text,
+                text,
                 SlideMaster.FONT_PT_CAPTION,
-                lbl.color,
+                color,
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
                 max_lines=1,
             )
             ShapeBuilder.add_styled_textbox(
-                slide, BoundingBox(col.left, lbl.top, col.width, lbl.height), spec
+                slide, BoundingBox(col.left, lbl_y, col.width, lbl_h), spec
             )
         if idx < len(cols) - 1:
-            ShapeBuilder.add_card(
+            ShapeBuilder.add_rect(
                 slide,
                 BoundingBox(col.right, geom.conn_y, gap_x, CONNECTOR_THICKNESS),
                 "border",

@@ -18,11 +18,11 @@ class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
     headers: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=6, description="テーブル列ヘッダー"
+        min_length=1, max_length=5, description="テーブル列ヘッダー"
     )
     rows: ImmutableSeq[ImmutableSeq[SafeText]] = Field(
         min_length=1,
-        max_length=10,
+        max_length=8,
         description="テーブルデータセル",
     )
     highlight_row_index: NonNegativeInt | None = Field(
@@ -52,18 +52,18 @@ def _table_sample(cols: int, rows: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
     description="Data Table",
-    summary_ja="可変構造化表 (1〜6列 × 1〜10行)・特定行ハイライト",
+    summary_ja="可変構造化表 (1〜5列 × 1〜8行)・特定行ハイライト",
     sample_payload=_table_sample(4, 6),
-    secondary_sample_payload=_table_sample(6, 10),
+    secondary_sample_payload=_table_sample(5, 8),
     invalid_sample_payloads=[
         {"headers": ["A", "B"], "rows": [["1"]]},
         {"headers": ["A"], "rows": [["1"]], "highlight_row_index": 5},
     ],
 )
 
-COMPACT_ROW_THRESHOLD: Final[int] = 8
+COMPACT_ROW_THRESHOLD: Final[int] = 6
 COMPACT_COL_THRESHOLD: Final[int] = 4
-HIGHLIGHT_ROW_COLORS: Final[tuple[ColorKey, ColorKey]] = ("primary", "fallback_bg")
+HIGHLIGHT_ROW_COLORS: Final[tuple[ColorKey, ColorKey]] = ("primary", "highlight_bg")
 STRIPE_ROW_COLORS: Final[tuple[tuple[ColorKey, ColorKey], tuple[ColorKey, ColorKey]]] = (
     ("text_dark", "bg_white"),
     ("text_dark", "bg_light"),

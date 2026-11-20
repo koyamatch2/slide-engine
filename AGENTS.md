@@ -18,7 +18,7 @@
 - **構造エラーのみ遮断**: OpenXML 破壊・実行時クラッシュ・1,000文字超を防ぐ構造的エラーのみ Pydantic で即遮断する（Exit Code 1）。
 - **文字数超過は無条件素通し**: 推奨/物理文字数超過（1,000文字以内）や左右分割時の密度超過は遮断・警告・退避置換せずそのまま描画し、微調整は人間の PowerPoint 操作に委ねる。
 - **動的フォント切替の2特例**: 入力文字数に応じたスタイル分岐は厳禁。幾何・要素密度による固定トークン切替のみ以下2箇所を許可する。
-  - `CORE-10`（データテーブル）: 行数 > 8、列数 > 4、または左右分割時（`box.width < SlideMaster.CONTENT_BOX.width`）に `FONT_PT_TABLE_COMPACT`、標準時は `FONT_PT_TABLE_CELL`。
+  - `CORE-10`（データテーブル）: 行数 > 6、列数 > 4、または左右分割時（`box.width < SlideMaster.CONTENT_BOX.width`）に `FONT_PT_TABLE_COMPACT`、標準時は `FONT_PT_TABLE_CELL`。
   - `CORE-60`（KPI サマリー）: 左右分割時に `FONT_PT_KPI_SPLIT`、単体時は `FONT_PT_KPI_VALUE`。
 
 ### セキュリティ・CLI 境界憲法
@@ -59,7 +59,7 @@
   - ペイロードは `BasePayload`、文字列フィールドは `SafeText` を継承・使用し、`SPEC = TemplateSpec(...)` を定義する。
   - フォントサイズ・余白・色は必ず `SlideMaster` 定数と `ColorKey` のみを参照する（独自数値のハードコード禁止）。
   - エントリーポイントは `render_core_<数値>(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None` とし、`box` 起点の相対座標で全図形を 1 EMU 以内に収める。
-  - カード内の見出しと本文は別ボックスに分割せず、`ShapeBuilder.add_styled_paragraph_stack`（または `add_styled_card` / `add_styled_textbox` / `add_table` / `add_chart`）に統一し、`devtools.py` の `observe_layout()` 傍受経路に乗せる。
+  - カード内の見出しと本文は別ボックスに分割せず、`ShapeBuilder.add_styled_paragraph_stack`（または `add_styled_card` / `add_headed_card` / `add_styled_textbox` / `add_table` / `add_chart`）に統一し、図形・矢印描画には `add_rect` / `add_arrow` を使用して `devtools.py` の `observe_layout()` 傍受経路に乗せる。
 - **実装上の落とし穴**:
   - **EMU 二重スケーリング厳禁**: `box.left` 等はすでに EMU（`Length`）のため `Inches(box.left + ...)` は厳禁。EMU 演算結果は必ず `Length(int(...))` でラップする。
   - **`ParagraphSpec` の宣言的組版指定**: `bold` と `is_heading`（既定 `False`）は独立であり、見出し（安全率90%・既定1行）には `is_heading=True` を明示し、非見出しの1行固定ラベルには `max_lines=1` を明示する。

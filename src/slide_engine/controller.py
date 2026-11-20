@@ -16,9 +16,17 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
 
 from pptx import Presentation
+from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
+from pptx.util import Inches, Length
 
-from slide_engine.core_base import BoundingBox, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.core_base import (
+    BoundingBox,
+    CardStyle,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+)
 from slide_engine.models import (
     BasePayload,
     PresentationDeck,
@@ -66,11 +74,19 @@ _LAYOUT_SPECS: Final[Mapping[SlideLayoutType, tuple[tuple[str, ...], int]]] = Ma
 )
 _MS_PER_SECOND: Final[float] = 1000.0
 _REPO_ASSETS_DIR: Final[Path] = Path(__file__).resolve().parent.parent.parent / "assets"
+_HEADER_RULE_OFFSET: Final[Length] = Inches(0.040)
+_LEAD_ACCENT_WIDTH: Final[Length] = Inches(0.070)
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.MARGIN_LEFT,
     SlideMaster.MARGIN_TOP,
     SlideMaster.CONTENT_BOX.width,
     SlideMaster.HEADER_HEIGHT,
+)
+_HEADER_RULE_BOX: Final[BoundingBox] = BoundingBox(
+    SlideMaster.MARGIN_LEFT,
+    Length(SlideMaster.MARGIN_TOP + SlideMaster.HEADER_HEIGHT + _HEADER_RULE_OFFSET),
+    SlideMaster.CONTENT_BOX.width,
+    SlideMaster.RULE_THICKNESS,
 )
 
 
@@ -143,17 +159,25 @@ def render_standard_header(
             ),
         ),
     )
+    ShapeBuilder.add_rect(slide, _HEADER_RULE_BOX, "border")
     lead_box, body_box = SlideMaster.get_body_box_with_lead(bool(lead_text))
     if lead_box is not None:
+        accent_box, lead_bg_box = lead_box.split_horizontal_left(_LEAD_ACCENT_WIDTH, Length(0))
+        ShapeBuilder.add_rect(slide, accent_box, "primary")
         lead_spec = ParagraphSpec(
             lead_text,
             SlideMaster.FONT_PT_LEAD,
-            "secondary",
+            "primary",
             bold=True,
             max_lines=1,
         )
         ShapeBuilder.add_styled_card(
-            slide, lead_box, (lead_spec,), border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT
+            slide,
+            lead_bg_box,
+            (lead_spec,),
+            style=CardStyle(
+                bg_color="bg_light", border_color=None, vertical_anchor=MSO_ANCHOR.MIDDLE
+            ),
         )
     return body_box
 

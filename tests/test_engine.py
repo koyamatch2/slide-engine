@@ -373,7 +373,7 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
     ]
     if spec.supports_split:
         configs.append(
-            ("secondary", body_lead.split_horizontal()[1], spec.effective_secondary_payload)
+            ("secondary", single_box.split_horizontal()[1], spec.effective_secondary_payload)
         )
 
     fonts_by_mode: dict[str, set[Length]] = {}

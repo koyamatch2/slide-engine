@@ -7,12 +7,13 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
+    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
@@ -40,7 +41,7 @@ class Core02Payload(BasePayload):
     """Payload for Agenda / Section slide (CORE-02)."""
 
     items: ImmutableSeq[AgendaItem] = Field(
-        min_length=1, max_length=6, description="アジェンダ項目リスト (1〜6項目)"
+        min_length=1, max_length=5, description="アジェンダ項目リスト (1〜5項目)"
     )
 
 
@@ -51,89 +52,102 @@ _AGENDA_ITEMS: list[dict[str, Any]] = [
         "description": "クラウドネイティブ基盤への段階的移行",
         "is_active": i == 1,
     }
-    for i in range(1, 7)
+    for i in range(1, 6)
 ]
 
 SPEC = TemplateSpec(
     payload_type=Core02Payload,
     supports_split=False,
     description="Agenda / Section",
-    summary_ja="目次・セクション中扉・現在地ハイライト (1〜6項目)",
+    summary_ja="目次・セクション中扉・現在地ハイライト (1〜5項目)",
     sample_payload={"items": _AGENDA_ITEMS},
-    extra_sample_payloads=[{"items": _AGENDA_ITEMS[:4]}],
+    extra_sample_payloads=[{"items": _AGENDA_ITEMS[:3]}],
 )
 
-BADGE_WIDTH: Final[Length] = Inches(0.850)
-BADGE_HEIGHT: Final[Length] = Inches(0.420)
+BADGE_WIDTH: Final[Length] = Inches(1.000)
+BADGE_GAP: Final[Length] = Inches(0.140)
+MAX_ROW_HEIGHT: Final[Length] = Inches(0.820)
 DEFAULT_MAX_GAP_RATIO: Final[float] = 0.03
 DENSE_GAP_THRESHOLD: Final[int] = 5
 DENSE_MAX_GAP_RATIO: Final[float] = 0.015
-CARD_MAX_RATIO_Y: Final[float] = 0.15
 
 
 @dataclass(frozen=True, slots=True)
 class _AgendaRowStyle:
     """Cohesive color palette for active vs. inactive agenda rows."""
 
-    card_bg: ColorKey
-    card_border: ColorKey
-    badge: ColorKey
+    badge_bg: ColorKey
+    card_style: CardStyle
     title: ColorKey
     description: ColorKey
 
 
 AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = MappingProxyType(
     {
-        True: _AgendaRowStyle("primary", "primary", "accent", "text_light", "bg_light"),
-        False: _AgendaRowStyle("bg_light", "border", "secondary", "text_dark", "text_muted"),
+        True: _AgendaRowStyle(
+            badge_bg="accent",
+            card_style=CardStyle(
+                bg_color="highlight_bg",
+                border_color="primary",
+                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+            ),
+            title="primary",
+            description="text_dark",
+        ),
+        False: _AgendaRowStyle(
+            badge_bg="primary",
+            card_style=CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE),
+            title="text_dark",
+            description="text_muted",
+        ),
     }
 )
 
 
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
-    """Render numbered agenda items with active highlighting."""
+    """Render numbered agenda items with separated square badges and active highlighting."""
     num_items = len(payload.items)
     gap_ratio = DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO
     gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * gap_ratio)
+    used_h = clamp_length(
+        int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1), max_val=box.height
+    )
+    list_box = BoundingBox(
+        box.left, Length(int(box.top + (box.height - used_h) / 2)), box.width, used_h
+    )
 
     for item, row_box in zip(
-        payload.items, box.sub_grid(num_items, 1, Inches(0), gap), strict=True
+        payload.items, list_box.sub_grid(num_items, 1, Inches(0), gap), strict=True
     ):
         style = AGENDA_ROW_STYLES[item.is_active]
-        ShapeBuilder.add_card(slide, row_box, style.card_bg, style.card_border)
-        pad_y = clamp_length(SlideMaster.CARD_PADDING_Y, max_val=row_box.height * CARD_MAX_RATIO_Y)
-        inner = row_box.inset(SlideMaster.CARD_PADDING_X, pad_y)
-        badge_area, content_box = inner.split_horizontal_left(BADGE_WIDTH, SlideMaster.GRID_GAP)
-        badge_h = clamp_length(BADGE_HEIGHT, max_val=inner.height)
-        badge_box = BoundingBox(
-            badge_area.left,
-            Length(int(row_box.top + (row_box.height - badge_h) / 2)),
-            BADGE_WIDTH,
-            badge_h,
-        )
+        badge_box, card_box = row_box.split_horizontal_left(BADGE_WIDTH, BADGE_GAP)
+        ShapeBuilder.add_rect(slide, badge_box, style.badge_bg)
         ShapeBuilder.add_styled_textbox(
             slide,
             badge_box,
             ParagraphSpec(
                 item.number,
                 SlideMaster.FONT_PT_CARD_TITLE,
-                style.badge,
+                "text_light",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
                 max_lines=1,
             ),
         )
-        ShapeBuilder.add_styled_paragraph_stack(
+        ShapeBuilder.add_styled_card(
             slide,
-            content_box,
+            card_box,
             [
                 ParagraphSpec(
                     item.title,
                     SlideMaster.FONT_PT_CARD_TITLE,
                     style.title,
                     bold=True,
+                    space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                     is_heading=True,
                 ),
                 ParagraphSpec(item.description, SlideMaster.FONT_PT_BODY, style.description),
             ],
+            style=style.card_style,
         )

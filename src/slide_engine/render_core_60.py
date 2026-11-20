@@ -6,10 +6,19 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.core_base import (
+    BoundingBox,
+    CardStyle,
+    ColorKey,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+    clamp_length,
+)
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -75,6 +84,9 @@ SPEC = TemplateSpec(
 )
 
 MIN_KPI_COL_WIDTH: Final[Length] = Inches(1.850)
+MAX_KPI_CARD_HEIGHT: Final[Length] = Inches(2.500)
+KPI_ACCENT_HEIGHT: Final[Length] = Inches(0.070)
+KPI_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
 TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
     {
         True: "secondary",
@@ -85,7 +97,7 @@ TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
 
 
 def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
-    """Render KPI cards dynamically using single-row or grid layout."""
+    """Render KPI cards with polarity top accent bars and vertically centered typography."""
     val_pt = (
         SlideMaster.FONT_PT_KPI_SPLIT
         if box.width < SlideMaster.CONTENT_BOX.width
@@ -96,16 +108,26 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
     )
     for metric, card_box in zip(payload.metrics, grid, strict=True):
         trend_col = TREND_COLOR_MAP[metric.is_positive]
+        card_h = clamp_length(card_box.height, max_val=MAX_KPI_CARD_HEIGHT)
+        fitted_box = BoundingBox(
+            card_box.left,
+            Length(int(card_box.top + (card_box.height - card_h) / 2)),
+            card_box.width,
+            card_h,
+        )
+        accent_box, body_box = fitted_box.split_vertical_top(KPI_ACCENT_HEIGHT, Length(0))
+        ShapeBuilder.add_rect(slide, accent_box, trend_col)
         ShapeBuilder.add_styled_card(
             slide,
-            card_box,
+            body_box,
             [
                 ParagraphSpec(
                     metric.label,
                     SlideMaster.FONT_PT_CAPTION,
                     "text_muted",
                     bold=True,
-                    space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+                    alignment=PP_ALIGN.CENTER,
+                    space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
                     is_heading=True,
                 ),
                 ParagraphSpec(
@@ -113,8 +135,9 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     val_pt,
                     "primary",
                     bold=True,
+                    alignment=PP_ALIGN.CENTER,
                     font_family=SlideMaster.FONT_FAMILY_SECONDARY,
-                    space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+                    space_after_pt=0.0,
                     max_lines=1,
                 ),
                 ParagraphSpec(
@@ -122,10 +145,18 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_BODY,
                     "text_muted",
                     bold=True,
+                    alignment=PP_ALIGN.CENTER,
                     space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
                     max_lines=1,
                 ),
-                ParagraphSpec(metric.trend, SlideMaster.FONT_PT_BODY, trend_col, max_lines=1),
+                ParagraphSpec(
+                    metric.trend,
+                    SlideMaster.FONT_PT_BODY,
+                    trend_col,
+                    bold=True,
+                    alignment=PP_ALIGN.CENTER,
+                    max_lines=1,
+                ),
             ],
-            bg_color="bg_white",
+            style=KPI_CARD_STYLE,
         )

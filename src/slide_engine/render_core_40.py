@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field
 
@@ -75,18 +75,55 @@ SPEC = TemplateSpec(
     sample_payload=_SAMPLE_CORE40,
 )
 
-AXIS_LABEL_SIZE: Final[Length] = Inches(0.350)
-AXIS_TOP_OFFSET: Final[Length] = Inches(0.080)
+Y_AXIS_WIDTH: Final[Length] = Inches(1.000)
+X_AXIS_HEIGHT: Final[Length] = Inches(0.400)
+AXIS_GAP: Final[Length] = Inches(0.100)
+AXIS_LINE_THICKNESS: Final[Length] = Inches(0.025)
+AXIS_LINE_GAP: Final[Length] = Inches(0.060)
+Y_AXIS_MAX_LINES: Final[int] = 3
 
 
 def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> None:
-    """Render 2x2 matrix with axis headers."""
-    axis_box, quad_area = box.split_vertical_top(AXIS_LABEL_SIZE, AXIS_TOP_OFFSET)
+    """Render 2x2 matrix with separated Y/X axes and headed quadrant cards."""
+    y_axis_col, right_col = box.split_horizontal_left(Y_AXIS_WIDTH, AXIS_GAP)
+    quad_area, x_axis_area = right_col.split_vertical_bottom(X_AXIS_HEIGHT, AXIS_GAP)
+
+    y_area = BoundingBox(y_axis_col.left, quad_area.top, y_axis_col.width, quad_area.height)
+    y_label_w = Length(int(y_area.width - AXIS_LINE_THICKNESS - AXIS_LINE_GAP))
+    y_label_box, y_line_box = y_area.split_horizontal_left(y_label_w, AXIS_LINE_GAP)
+    ShapeBuilder.add_rect(slide, y_line_box, "secondary")
+    ShapeBuilder.add_styled_paragraph_stack(
+        slide,
+        y_label_box,
+        [
+            ParagraphSpec(
+                "▲",
+                SlideMaster.FONT_PT_SUBTITLE,
+                "secondary",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+                is_heading=True,
+            ),
+            ParagraphSpec(
+                payload.y_axis_label,
+                SlideMaster.FONT_PT_SUBTITLE,
+                "secondary",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                max_lines=Y_AXIS_MAX_LINES,
+            ),
+        ],
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+
+    x_line_box, x_label_box = x_axis_area.split_vertical_top(AXIS_LINE_THICKNESS, AXIS_LINE_GAP)
+    ShapeBuilder.add_rect(slide, x_line_box, "secondary")
     ShapeBuilder.add_styled_textbox(
         slide,
-        axis_box,
+        x_label_box,
         ParagraphSpec(
-            f"◀ {payload.x_axis_label}  |  {payload.y_axis_label} ▶",
+            f"{payload.x_axis_label}  ▶",
             SlideMaster.FONT_PT_SUBTITLE,
             "secondary",
             bold=True,
@@ -95,24 +132,25 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         ),
     )
 
-    gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * SlideMaster.MAX_GAP_Y_RATIO)
+    gap_y = clamp_length(
+        SlideMaster.GRID_GAP, max_val=quad_area.height * SlideMaster.MAX_GAP_Y_RATIO
+    )
     quadrants = (payload.top_left, payload.top_right, payload.bottom_left, payload.bottom_right)
     for quad, cell_box in zip(
         quadrants, quad_area.sub_grid(2, 2, SlideMaster.GRID_GAP, gap_y), strict=True
     ):
         header_text = f"[{quad.badge}] {quad.title}" if quad.badge else quad.title
-        ShapeBuilder.add_styled_card(
+        ShapeBuilder.add_headed_card(
             slide,
             cell_box,
             [
                 ParagraphSpec(
                     header_text,
                     SlideMaster.FONT_PT_CARD_TITLE,
-                    "primary",
+                    "text_light",
                     bold=True,
-                    space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
                     is_heading=True,
                 ),
-                ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark"),
             ],
+            [ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark")],
         )

@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pptx.util import Inches, Length
 from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.core_base import (
+    BoundingBox,
+    CardStyle,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+)
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -23,7 +29,7 @@ class ComparisonColumn(BasePayload):
     header: SafeText = Field(description="比較列メイン見出し")
     sub_header: SafeText | None = Field(default=None, description="比較列サブ見出し")
     points: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=6, description="箇条書きポイント文"
+        min_length=1, max_length=5, description="箇条書きポイント文"
     )
     is_highlighted: bool = Field(default=False, description="強調表示フラグ")
 
@@ -59,62 +65,73 @@ def _comparison_sample(num_points: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core70Payload,
     description="Comparison Box",
-    summary_ja="Before/After・As-Is/To-Be 比較ボックス (各列1〜6ポイント)",
+    summary_ja="Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント)",
     sample_payload=_comparison_sample(4),
-    secondary_sample_payload=_comparison_sample(6),
+    secondary_sample_payload=_comparison_sample(5),
 )
 
 MIN_SIDE_BY_SIDE_WIDTH: Final[Length] = Inches(6.000)
+WIDE_ARROW_GAP: Final[Length] = Inches(0.360)
+STACKED_ARROW_GAP: Final[Length] = Inches(0.240)
+WIDE_HEADER_HEIGHT: Final[Length] = Inches(0.420)
+STACKED_HEADER_HEIGHT: Final[Length] = Inches(0.380)
+WIDE_ARROW_W: Final[Length] = Inches(0.200)
+WIDE_ARROW_H: Final[Length] = Inches(0.340)
+STACKED_ARROW_W: Final[Length] = Inches(0.320)
+STACKED_ARROW_H: Final[Length] = Inches(0.140)
 
-
-@dataclass(frozen=True, slots=True)
-class _ColumnStyle:
-    """Cohesive color and border styling for highlighted vs. standard comparison columns."""
-
-    header_color: ColorKey
-    bg_color: ColorKey
-    border_color: ColorKey
-    border_width_pt: float
-
-
-COLUMN_STYLES: Final[Mapping[bool, _ColumnStyle]] = MappingProxyType(
+COLUMN_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
-        True: _ColumnStyle("accent", "bg_white", "accent", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT),
-        False: _ColumnStyle("primary", "bg_light", "border", SlideMaster.BORDER_WIDTH_DEFAULT_PT),
+        True: CardStyle(
+            border_color="accent",
+            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+            header_bg="accent",
+        ),
+        False: CardStyle(header_bg="secondary"),
     }
 )
 
 
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
-    """Render side-by-side comparison boxes or stack vertically inside narrow split panes."""
+    """Render headed comparison boxes with a directional transition arrow."""
     columns = (payload.left_column, payload.right_column)
     is_wide = box.width >= MIN_SIDE_BY_SIDE_WIDTH
+    hdr_h = WIDE_HEADER_HEIGHT if is_wide else STACKED_HEADER_HEIGHT
     bullet_gap = SlideMaster.SPACE_AFTER_BODY_PT if is_wide else None
-    rows, cols = (1, 2) if is_wide else (2, 1)
-    grid = box.sub_grid(rows, cols, SlideMaster.GRID_GAP)
+    direction: Literal["right", "down"]
+    if is_wide:
+        grid = box.sub_grid(1, 2, WIDE_ARROW_GAP)
+        arrow_x = int(grid[0].right + (WIDE_ARROW_GAP - WIDE_ARROW_W) / 2)
+        arrow_y = int(box.top + (box.height - WIDE_ARROW_H) / 2)
+        arrow_w, arrow_h, direction = WIDE_ARROW_W, WIDE_ARROW_H, "right"
+    else:
+        grid = box.sub_grid(2, 1, Inches(0), STACKED_ARROW_GAP)
+        arrow_x = int(box.left + (box.width - STACKED_ARROW_W) / 2)
+        arrow_y = int(grid[0].bottom + (STACKED_ARROW_GAP - STACKED_ARROW_H) / 2)
+        arrow_w, arrow_h, direction = STACKED_ARROW_W, STACKED_ARROW_H, "down"
+    arrow_box = BoundingBox(Length(arrow_x), Length(arrow_y), arrow_w, arrow_h)
+    ShapeBuilder.add_arrow(slide, arrow_box, "accent", direction=direction)
+
     for col, col_box in zip(columns, grid, strict=True):
         last_idx = len(col.points) - 1
-        style = COLUMN_STYLES[col.is_highlighted]
-        ShapeBuilder.add_styled_card(
+        style = replace(COLUMN_STYLES[col.is_highlighted], header_height=hdr_h)
+        ShapeBuilder.add_headed_card(
             slide,
             col_box,
             [
                 ParagraphSpec(
                     col.header,
                     SlideMaster.FONT_PT_CARD_TITLE,
-                    style.header_color,
+                    "text_light",
                     bold=True,
-                    space_after_pt=(
-                        SlideMaster.SPACE_AFTER_COMPACT_PT
-                        if col.sub_header
-                        else SlideMaster.SPACE_AFTER_TITLE_PT
-                    ),
                     is_heading=True,
                 ),
+            ],
+            [
                 ParagraphSpec(
                     col.sub_header,
                     SlideMaster.FONT_PT_SUBTITLE,
-                    "text_muted",
+                    style.header_bg,
                     bold=True,
                     space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
                     is_heading=True,
@@ -130,7 +147,5 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                     for idx, pt in enumerate(col.points)
                 ],
             ],
-            bg_color=style.bg_color,
-            border_color=style.border_color,
-            border_width_pt=style.border_width_pt,
+            style=style,
         )

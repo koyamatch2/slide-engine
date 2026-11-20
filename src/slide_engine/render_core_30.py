@@ -75,8 +75,11 @@ SPEC = TemplateSpec(
     description="Native Chart",
     summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ)",
     sample_payload=_chart_sample(4, 2),
-    secondary_sample_payload=_chart_sample(6, 3),
-    extra_sample_payloads=[{**_chart_sample(4, 1), "chart_type": "pie"}],
+    secondary_sample_payload=_chart_sample(5, 3),
+    extra_sample_payloads=[
+        {**_chart_sample(4, 1), "chart_type": "pie"},
+        {**_chart_sample(4, 2), "chart_type": "line"},
+    ],
     invalid_sample_payloads=[
         {
             "chart_type": "column",
@@ -103,9 +106,9 @@ SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
     "primary",
     "secondary",
     "accent",
-    "border",
+    "secondary_light",
     "text_muted",
-    "fallback_bg",
+    "border",
 )
 
 

@@ -119,14 +119,12 @@ class SlideDefinition(StrictModel):
 
     template_id: TemplateId
     title: SafeText | None = Field(
-        default=None, description="スライドメインタイトル (20pt, 1〜2行、端的な結論)"
+        default=None, description="スライドメインタイトル (1〜2行、端的な結論)"
     )
     subtitle: SafeText | None = Field(
-        default=None, description="カテゴリ・トラッカー表示 (10pt, 英大文字推奨)"
+        default=None, description="カテゴリ・トラッカー表示 (英大文字推奨)"
     )
-    lead_text: SafeText | None = Field(
-        default=None, description="要約・示唆リード文 (10.5pt, 1行厳守)"
-    )
+    lead_text: SafeText | None = Field(default=None, description="要約・示唆リード文 (1行厳守)")
     payload: SerializeAsAny[BasePayload]
     right_template_id: TemplateId | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None

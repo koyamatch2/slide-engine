@@ -43,12 +43,13 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
     else:
         frame_box = box
         caption_box = None
-    ShapeBuilder.add_card(
+    ShapeBuilder.add_rect(
         slide,
         frame_box,
         "bg_light",
         "border",
         border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+        dashed=True,
     )
     ShapeBuilder.add_styled_textbox(
         slide,

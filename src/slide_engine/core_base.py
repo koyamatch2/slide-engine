@@ -19,8 +19,11 @@ from typing import TYPE_CHECKING, Any, Final, Literal, final
 from pptx.chart.data import ChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Inches, Length, Pt
 
 if TYPE_CHECKING:
@@ -31,6 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BoundingBox",
+    "CardStyle",
     "ColorKey",
     "FontFamily",
     "LayoutObserver",
@@ -44,6 +48,7 @@ __all__ = [
 
 _MIN_INSET_W: Final[Length] = Inches(0.400)
 _MIN_INSET_H: Final[Length] = Inches(0.300)
+_HEADER_BAND_PAD_Y: Final[Length] = Inches(0.050)
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
 _CHART_SER_WIDTH_RATIO: Final[float] = 0.80
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
@@ -187,6 +192,7 @@ class BoundingBox:
 type ColorKey = Literal[
     "primary",
     "secondary",
+    "secondary_light",
     "accent",
     "text_dark",
     "text_light",
@@ -194,7 +200,7 @@ type ColorKey = Literal[
     "bg_light",
     "bg_white",
     "border",
-    "fallback_bg",
+    "highlight_bg",
 ]
 type FontFamily = Literal["Meiryo UI", "Arial"]
 
@@ -222,18 +228,21 @@ class SlideMaster:
     LEAD_TEXT_HEIGHT: Final[Length] = Inches(0.600)
     LEAD_TEXT_GAP: Final[Length] = Inches(0.250)
     GRID_GAP: Final[Length] = Inches(0.200)
-    CARD_PADDING_X: Final[Length] = Inches(0.200)
-    CARD_PADDING_Y: Final[Length] = Inches(0.160)
+    CARD_PADDING_X: Final[Length] = Inches(0.180)
+    CARD_PADDING_Y: Final[Length] = Inches(0.120)
     SPLIT_GAP: Final[Length] = Inches(0.400)
+    RULE_THICKNESS: Final[Length] = Inches(0.015)
+    HEADER_BAND_HEIGHT: Final[Length] = Inches(0.400)
     MAX_GAP_X_RATIO: Final[float] = 0.03
     MAX_GAP_Y_RATIO: Final[float] = 0.04
 
-    TABLE_CELL_MARGIN_X_PT: Final[float] = 3.0
-    TABLE_CELL_MARGIN_Y_PT: Final[float] = 1.5
+    TABLE_CELL_MARGIN_X_PT: Final[float] = 4.0
+    TABLE_CELL_MARGIN_Y_PT: Final[float] = 2.0
     SPACE_AFTER_COMPACT_PT: Final[float] = 2.0
     SPACE_AFTER_BODY_PT: Final[float] = 3.0
     SPACE_AFTER_TITLE_PT: Final[float] = 4.0
     SPACE_AFTER_COVER_PT: Final[float] = 14.0
+    BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
     BORDER_WIDTH_THIN_PT: Final[float] = 0.75
     BORDER_WIDTH_DEFAULT_PT: Final[float] = 1.0
     BORDER_WIDTH_HIGHLIGHT_PT: Final[float] = 1.5
@@ -241,15 +250,16 @@ class SlideMaster:
     COLORS: Final[Mapping[ColorKey, RGBColor]] = MappingProxyType(
         {
             "primary": RGBColor(16, 44, 87),
-            "secondary": RGBColor(53, 95, 142),
-            "accent": RGBColor(218, 98, 43),
-            "text_dark": RGBColor(33, 37, 41),
-            "text_light": RGBColor(248, 249, 250),
-            "text_muted": RGBColor(108, 117, 125),
-            "bg_light": RGBColor(245, 247, 250),
+            "secondary": RGBColor(45, 92, 143),
+            "secondary_light": RGBColor(122, 158, 196),
+            "accent": RGBColor(212, 88, 38),
+            "text_dark": RGBColor(30, 36, 43),
+            "text_light": RGBColor(255, 255, 255),
+            "text_muted": RGBColor(100, 110, 122),
+            "bg_light": RGBColor(244, 246, 249),
             "bg_white": RGBColor(255, 255, 255),
-            "border": RGBColor(222, 226, 230),
-            "fallback_bg": RGBColor(255, 243, 205),
+            "border": RGBColor(212, 218, 226),
+            "highlight_bg": RGBColor(232, 240, 250),
         }
     )
 
@@ -257,20 +267,20 @@ class SlideMaster:
     FONT_FAMILY_SECONDARY: Final[FontFamily] = "Arial"
     FONT_WIDTH_RATIO_SECONDARY: Final[float] = 0.60
 
-    FONT_PT_COVER_TITLE: Final[float] = 28.0
-    FONT_PT_COVER_SUB: Final[float] = 14.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 20.0
-    FONT_PT_SUBTITLE: Final[float] = 10.0
-    FONT_PT_LEAD: Final[float] = 10.5
-    FONT_PT_CARD_TITLE: Final[float] = 12.0
-    FONT_PT_BODY: Final[float] = 10.0
-    FONT_PT_TABLE_HEADER: Final[float] = 10.0
-    FONT_PT_TABLE_CELL: Final[float] = 9.5
-    FONT_PT_TABLE_COMPACT: Final[float] = 8.5
-    FONT_PT_CAPTION: Final[float] = 9.0
-    FONT_PT_KPI_VALUE: Final[float] = 32.0
-    FONT_PT_KPI_SPLIT: Final[float] = 24.0
-    LINE_HEIGHT_MULTIPLIER: Final[float] = 1.3
+    FONT_PT_COVER_TITLE: Final[float] = 32.0
+    FONT_PT_COVER_SUB: Final[float] = 16.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 22.0
+    FONT_PT_SUBTITLE: Final[float] = 11.0
+    FONT_PT_LEAD: Final[float] = 12.0
+    FONT_PT_CARD_TITLE: Final[float] = 14.0
+    FONT_PT_BODY: Final[float] = 12.0
+    FONT_PT_TABLE_HEADER: Final[float] = 11.0
+    FONT_PT_TABLE_CELL: Final[float] = 11.0
+    FONT_PT_TABLE_COMPACT: Final[float] = 10.0
+    FONT_PT_CAPTION: Final[float] = 10.0
+    FONT_PT_KPI_VALUE: Final[float] = 36.0
+    FONT_PT_KPI_SPLIT: Final[float] = 26.0
+    LINE_HEIGHT_MULTIPLIER: Final[float] = 1.25
     BULLET_HANGING_INDENT_PT: Final[float] = 14.0
 
     ALLOWED_FONT_PTS: Final[frozenset[float]] = frozenset(
@@ -350,6 +360,64 @@ def observe_layout(observer: LayoutObserver) -> Iterator[None]:
         _LAYOUT_OBSERVERS.reset(token)
 
 
+@dataclass(frozen=True, slots=True)
+class CardStyle:
+    """Visual styling tokens for rectangular cards and optional header bands."""
+
+    bg_color: ColorKey = "bg_white"
+    border_color: ColorKey | None = "border"
+    border_width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
+    vertical_anchor: MSO_ANCHOR | None = None
+    header_bg: ColorKey = "primary"
+    header_height: Length = SlideMaster.HEADER_BAND_HEIGHT
+
+
+_DEFAULT_CARD_STYLE: Final[CardStyle] = CardStyle()
+
+
+def _apply_booktabs_borders(cell: Any, row_idx: int, num_rows: int) -> None:
+    """Apply horizontal-only booktabs borders to a table cell before fill setup."""
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for side in ("lnL", "lnR", "lnT"):
+        tc_pr.append(parse_xml(f"<a:{side} {nsdecls('a')}><a:noFill/></a:{side}>"))
+    color = SlideMaster.COLORS["primary" if row_idx in (0, num_rows - 1) else "border"]
+    w_pt = (
+        SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+        if row_idx == 0
+        else SlideMaster.BORDER_WIDTH_DEFAULT_PT
+        if row_idx == num_rows - 1
+        else SlideMaster.BORDER_WIDTH_HAIRLINE_PT
+    )
+    tc_pr.append(
+        parse_xml(
+            f'<a:lnB {nsdecls("a")} w="{int(_pt(w_pt))}" cap="flat" cmpd="sng" algn="ctr">'
+            f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:lnB>'
+        )
+    )
+
+
+def _add_solid_shape(
+    slide: Slide, shape_type: MSO_SHAPE, box: BoundingBox, bg_color: ColorKey
+) -> Any:
+    shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
+    shape.line.fill.background()
+    return shape
+
+
+def _set_chart_font(font: Any, color_key: ColorKey | None = None) -> None:
+    font.name = SlideMaster.FONT_FAMILY_PRIMARY
+    font.size = _pt(SlideMaster.FONT_PT_CAPTION)
+    if color_key is not None:
+        font.color.rgb = SlideMaster.COLORS[color_key]
+
+
+def _set_line(line: Any, color: RGBColor, width_pt: float) -> None:
+    line.color.rgb = color
+    line.width = _pt(width_pt)
+
+
 class ShapeBuilder:
     """Type-safe, self-validating primitives for OpenXML shapes, tables, and charts."""
 
@@ -367,7 +435,7 @@ class ShapeBuilder:
             del prs.slides._sldIdLst[i]
 
     @staticmethod
-    def notify_paragraph_stack(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
+    def _notify_paragraph_stack(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> None:
         """Notify registered layout observers of a paragraph stack and its bounding box."""
         for observer in _LAYOUT_OBSERVERS.get():
             observer(box, specs)
@@ -393,24 +461,37 @@ class ShapeBuilder:
             p_pr.set("indent", str(-indent_emu))
 
     @staticmethod
-    def add_card(
+    def add_rect(
         slide: Slide,
         box: BoundingBox,
         bg_color: ColorKey,
         border_color: ColorKey | None = None,
-        border_width_pt: float = SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+        *,
+        border_width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT,
+        dashed: bool = False,
     ) -> None:
-        """Add a rounded rectangular card shape accepting only SlideMaster ColorKey tokens."""
-        shape = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE, box.left, box.top, box.width, box.height
-        )
-        shape.fill.solid()
-        shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
+        """Add a sharp rectangular shape accepting only SlideMaster ColorKey tokens."""
+        shape = _add_solid_shape(slide, MSO_SHAPE.RECTANGLE, box, bg_color)
         if border_color is not None:
-            shape.line.color.rgb = SlideMaster.COLORS[border_color]
-            shape.line.width = _pt(border_width_pt)
-        else:
-            shape.line.fill.background()
+            _set_line(shape.line, SlideMaster.COLORS[border_color], border_width_pt)
+            if dashed:
+                shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+
+    @staticmethod
+    def add_arrow(
+        slide: Slide,
+        box: BoundingBox,
+        bg_color: ColorKey,
+        *,
+        direction: Literal["right", "down"] = "right",
+    ) -> None:
+        """Add a directional chevron or down-arrow shape without outline."""
+        _add_solid_shape(
+            slide,
+            MSO_SHAPE.CHEVRON if direction == "right" else MSO_SHAPE.DOWN_ARROW,
+            box,
+            bg_color,
+        )
 
     @classmethod
     def add_styled_paragraph_stack(
@@ -426,7 +507,7 @@ class ShapeBuilder:
         active_specs = tuple(s for s in specs if s.has_content)
         if not active_specs:
             return
-        cls.notify_paragraph_stack(box, active_specs)
+        cls._notify_paragraph_stack(box, active_specs)
         tb = slide.shapes.add_textbox(box.left, box.top, box.width, box.height)
         tf = tb.text_frame
         tf.word_wrap = True
@@ -448,14 +529,35 @@ class ShapeBuilder:
         box: BoundingBox,
         specs: Sequence[ParagraphSpec],
         *,
-        bg_color: ColorKey = "bg_light",
-        border_color: ColorKey | None = "border",
-        border_width_pt: float = SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+        style: CardStyle = _DEFAULT_CARD_STYLE,
     ) -> None:
-        """Render a rounded card and populate an inset paragraph stack."""
+        """Render a rectangular card and populate an inset paragraph stack."""
         inner = box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
-        cls.add_card(slide, box, bg_color, border_color, border_width_pt)
-        cls.add_styled_paragraph_stack(slide, inner, specs)
+        cls.add_rect(
+            slide, box, style.bg_color, style.border_color, border_width_pt=style.border_width_pt
+        )
+        cls.add_styled_paragraph_stack(slide, inner, specs, vertical_anchor=style.vertical_anchor)
+
+    @classmethod
+    def add_headed_card(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        header_specs: Sequence[ParagraphSpec],
+        body_specs: Sequence[ParagraphSpec],
+        *,
+        style: CardStyle = _DEFAULT_CARD_STYLE,
+    ) -> None:
+        """Render a rectangular card topped by a non-overlapping solid header band."""
+        header_box, body_box = box.split_vertical_top(style.header_height, Length(0))
+        cls.add_rect(slide, header_box, style.header_bg)
+        cls.add_styled_paragraph_stack(
+            slide,
+            header_box.inset(SlideMaster.CARD_PADDING_X, _HEADER_BAND_PAD_Y),
+            header_specs,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        )
+        cls.add_styled_card(slide, body_box, body_specs, style=style)
 
     @classmethod
     def add_table(
@@ -474,16 +576,22 @@ class ShapeBuilder:
         eff_w = Length(_emu(col_w - pad_x * 2, min_val=1))
         eff_h = Length(_emu(row_h - pad_y * 2, min_val=1))
         frame = slide.shapes.add_table(num_rows, num_cols, box.left, box.top, box.width, box.height)
+        table = frame.table
+        table.first_row = table.horz_banding = False
+        tbl_pr = table._tbl.tblPr
+        if tbl_pr is not None and (style_el := tbl_pr.find(qn("a:tableStyleId"))) is not None:
+            tbl_pr.remove(style_el)
         for c in range(num_cols):
-            frame.table.columns[c].width = col_w
+            table.columns[c].width = col_w
         x0 = box.left + pad_x
         y0 = box.top + pad_y
-        for r, (table_row, row) in enumerate(zip(frame.table.rows, cell_grid, strict=True)):
+        for r, (table_row, row) in enumerate(zip(table.rows, cell_grid, strict=True)):
             table_row.height = row_h
             for c, (spec, bg) in enumerate(row):
                 cbox = BoundingBox(Length(x0 + c * col_w), Length(y0 + r * row_h), eff_w, eff_h)
-                cls.notify_paragraph_stack(cbox, (spec,))
-                cell = frame.table.cell(r, c)
+                cls._notify_paragraph_stack(cbox, (spec,))
+                cell = table.cell(r, c)
+                _apply_booktabs_borders(cell, r, num_rows)
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = SlideMaster.COLORS[bg]
@@ -496,18 +604,35 @@ class ShapeBuilder:
     def _style_chart(chart: Chart, chart_type: XL_CHART_TYPE, colors: Sequence[RGBColor]) -> None:
         chart.has_legend = True
         chart.legend.position = XL_LEGEND_POSITION.TOP
-        chart.legend.include_in_layout = False
-        chart.legend.font.name = SlideMaster.FONT_FAMILY_PRIMARY
-        chart.legend.font.size = _pt(SlideMaster.FONT_PT_CAPTION)
+        chart.legend.include_in_layout = True
+        _set_chart_font(chart.legend.font, "text_dark")
         if chart_type != XL_CHART_TYPE.PIE:
             for axis in (chart.category_axis, chart.value_axis):
-                tick_font = axis.tick_labels.font
-                tick_font.name = SlideMaster.FONT_FAMILY_PRIMARY
-                tick_font.size = _pt(SlideMaster.FONT_PT_TABLE_COMPACT)
+                _set_chart_font(axis.tick_labels.font, "text_muted")
+                _set_line(
+                    axis.format.line, SlideMaster.COLORS["border"], SlideMaster.BORDER_WIDTH_THIN_PT
+                )
+            chart.category_axis.has_major_gridlines = False
+            chart.value_axis.has_major_gridlines = True
+            _set_line(
+                chart.value_axis.major_gridlines.format.line,
+                SlideMaster.COLORS["border"],
+                SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
+            )
         targets = chart.series[0].points if chart_type == XL_CHART_TYPE.PIE else chart.series
         for idx, target in enumerate(targets):
-            target.format.fill.solid()
-            target.format.fill.fore_color.rgb = colors[idx % len(colors)]
+            color = colors[idx % len(colors)]
+            if chart_type == XL_CHART_TYPE.LINE_MARKERS:
+                _set_line(target.format.line, color, SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT)
+            else:
+                target.format.fill.solid()
+                target.format.fill.fore_color.rgb = color
+        if chart_type == XL_CHART_TYPE.PIE:
+            plot = chart.plots[0]
+            plot.has_data_labels = True
+            plot.data_labels.show_percentage = True
+            plot.data_labels.show_value = False
+            _set_chart_font(plot.data_labels.font)
 
     @classmethod
     def add_chart(
@@ -530,12 +655,13 @@ class ShapeBuilder:
         )
         cls._style_chart(frame.chart, chart_type, colors)
         series_names = [name for name, _ in series]
-        groups = (
-            (categories, _CHART_CAT_WIDTH_RATIO, SlideMaster.FONT_PT_TABLE_COMPACT),
-            (series_names, _CHART_SER_WIDTH_RATIO, SlideMaster.FONT_PT_CAPTION),
-        )
-        for items, ratio, pt in groups:
+        for items, ratio in (
+            (categories, _CHART_CAT_WIDTH_RATIO),
+            (series_names, _CHART_SER_WIDTH_RATIO),
+        ):
             lbl_w = Length(_emu((box.width * ratio) / len(items), min_val=1))
             lbl_box = BoundingBox(box.left, box.top, lbl_w, box.height)
             for text in items:
-                cls.notify_paragraph_stack(lbl_box, (ParagraphSpec(text, pt, is_heading=True),))
+                cls._notify_paragraph_stack(
+                    lbl_box, (ParagraphSpec(text, SlideMaster.FONT_PT_CAPTION, is_heading=True),)
+                )
