@@ -18,12 +18,12 @@ class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
     headers: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=6, description="テーブル列ヘッダー ({num_headers}列)"
+        min_length=1, max_length=6, description="テーブル列ヘッダー"
     )
     rows: ImmutableSeq[ImmutableSeq[SafeText]] = Field(
         min_length=1,
         max_length=10,
-        description="テーブルデータセル ({num_headers}列 × {num_rows}行)",
+        description="テーブルデータセル",
     )
     highlight_row_index: NonNegativeInt | None = Field(
         default=None, description="強調表示する行インデックス (0始まり)"

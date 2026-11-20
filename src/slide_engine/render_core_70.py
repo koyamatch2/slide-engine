@@ -31,12 +31,8 @@ class ComparisonColumn(BasePayload):
 class Core70Payload(BasePayload):
     """Payload for Comparison / Before-After slide (CORE-70)."""
 
-    left_column: ComparisonColumn = Field(
-        description="比較左列データ", json_schema_extra={"rule_group": "column"}
-    )
-    right_column: ComparisonColumn = Field(
-        description="比較右列データ", json_schema_extra={"rule_group": "column"}
-    )
+    left_column: ComparisonColumn = Field(description="比較左列データ")
+    right_column: ComparisonColumn = Field(description="比較右列データ")
 
 
 def _comparison_sample(num_points: int) -> dict[str, Any]:
@@ -93,6 +89,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
     """Render side-by-side comparison boxes or stack vertically inside narrow split panes."""
     columns = (payload.left_column, payload.right_column)
     is_wide = box.width >= MIN_SIDE_BY_SIDE_WIDTH
+    bullet_gap = SlideMaster.SPACE_AFTER_BODY_PT if is_wide else None
     rows, cols = (1, 2) if is_wide else (2, 1)
     grid = box.sub_grid(rows, cols, SlideMaster.GRID_GAP)
     for col, col_box in zip(columns, grid, strict=True):
@@ -127,7 +124,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                         f"•  {pt}",
                         SlideMaster.FONT_PT_BODY,
                         "text_dark",
-                        space_after_pt=None if idx == last_idx else SlideMaster.SPACE_AFTER_BODY_PT,
+                        space_after_pt=None if idx == last_idx else bullet_gap,
                         hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
                     )
                     for idx, pt in enumerate(col.points)

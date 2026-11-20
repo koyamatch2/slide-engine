@@ -54,7 +54,7 @@
 - **正本参照先（API・実装様式はコード自体を正本として直接参照せよ）**:
   - 基盤・定数・描画プリミティブ: `src/slide_engine/core_base.py`
   - 基底型・`TemplateSpec` 契約: `src/slide_engine/models.py`
-  - 実装例: `src/slide_engine/render_core_40.py`（基本構成）、`src/slide_engine/render_core_30.py`（`@model_validator`・左右分割・`extra_sample_payloads`・`invalid_sample_payloads`・動的プレースホルダー）
+  - 実装例: `src/slide_engine/render_core_40.py`（基本構成）、`src/slide_engine/render_core_30.py`（`@model_validator`・左右分割・`extra_sample_payloads`・`invalid_sample_payloads`）
 - **最小契約**:
   - ペイロードは `BasePayload`、文字列フィールドは `SafeText` を継承・使用し、`SPEC = TemplateSpec(...)` を定義する。
   - フォントサイズ・余白・色は必ず `SlideMaster` 定数と `ColorKey` のみを参照する（独自数値のハードコード禁止）。
@@ -63,7 +63,7 @@
 - **実装上の落とし穴**:
   - **EMU 二重スケーリング厳禁**: `box.left` 等はすでに EMU（`Length`）のため `Inches(box.left + ...)` は厳禁。EMU 演算結果は必ず `Length(int(...))` でラップする。
   - **`ParagraphSpec` の宣言的組版指定**: `bold` と `is_heading`（既定 `False`）は独立であり、見出し（安全率90%・既定1行）には `is_heading=True` を明示し、非見出しの1行固定ラベルには `max_lines=1` を明示する。
-  - **メタデータ書式**: `Field(description="...{num_<field_name>}...")`、`json_schema_extra={"quota": [max, rec], "rule_group": "..."}`（`quota` はリスト表記）。
+  - **メタデータ書式**: `Field(description="...")`、`json_schema_extra={"quota": [max, rec]}`（`quota` はリスト表記）。
 
 ---
 

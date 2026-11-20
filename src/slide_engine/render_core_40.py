@@ -36,18 +36,10 @@ class Core40Payload(BasePayload):
 
     x_axis_label: SafeText = Field(description="横軸（X軸）評価軸ラベル")
     y_axis_label: SafeText = Field(description="縦軸（Y軸）評価軸ラベル")
-    top_left: MatrixQuadrant = Field(
-        description="左上象限データ", json_schema_extra={"rule_group": "quadrants"}
-    )
-    top_right: MatrixQuadrant = Field(
-        description="右上象限データ", json_schema_extra={"rule_group": "quadrants"}
-    )
-    bottom_left: MatrixQuadrant = Field(
-        description="左下象限データ", json_schema_extra={"rule_group": "quadrants"}
-    )
-    bottom_right: MatrixQuadrant = Field(
-        description="右下象限データ", json_schema_extra={"rule_group": "quadrants"}
-    )
+    top_left: MatrixQuadrant = Field(description="左上象限データ")
+    top_right: MatrixQuadrant = Field(description="右上象限データ")
+    bottom_left: MatrixQuadrant = Field(description="左下象限データ")
+    bottom_right: MatrixQuadrant = Field(description="右下象限データ")
 
 
 _SAMPLE_CORE40: dict[str, Any] = {

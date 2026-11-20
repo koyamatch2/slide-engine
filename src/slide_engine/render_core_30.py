@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 class ChartSeries(BasePayload):
     """Data series for native charts."""
 
-    name: SafeText = Field(description="凡例・系列名 ({num_series}系列)")
+    name: SafeText = Field(description="凡例・系列名")
     values: ImmutableSeq[FiniteFloat] = Field(
         min_length=1, max_length=8, description="系列データ数値リスト"
     )
@@ -33,7 +33,7 @@ class Core30Payload(BasePayload):
 
     chart_type: ChartType = Field(description="チャート種別 (column, bar, line, pie)")
     categories: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=8, description="X軸カテゴリラベル ({num_categories}項目)"
+        min_length=1, max_length=8, description="X軸カテゴリラベル"
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1, max_length=4, description="データ系列リスト"
