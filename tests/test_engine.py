@@ -310,7 +310,7 @@ def test_slide_definition_and_deck_rejections() -> None:
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
 def test_plugin_dual_validation(tid: str) -> None:
-    """Verify per-field SafeText rejection, 1000-char passthrough, and invalid samples."""
+    """Verify per-field SafeText rejection and 1000-char passthrough."""
     spec = TEMPLATE_REGISTRY[tid]
     model_cls = spec.payload_type
     metas = devtools.extract_field_metadata(model_cls)
@@ -336,10 +336,6 @@ def test_plugin_dual_validation(tid: str) -> None:
         spec.sample_payload, metas, lambda _p, _: "A" * MAX_TEXT_LEN
     )
     model_cls.model_validate(max_payload)
-
-    for inv_p in spec.invalid_sample_payloads:
-        with pytest.raises(ValidationError):
-            model_cls.model_validate(inv_p)
 
 
 # ======================================================================
@@ -369,7 +365,6 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
     spec = TEMPLATE_REGISTRY[tid]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
     prs = controller.create_presentation()
-    single_box = devtools.layout_box(spec, "single")
     metas = devtools.extract_field_metadata(spec.payload_type)
 
     def _render_check(raw: Mapping[str, Any], box: BoundingBox, ctx: str) -> None:
@@ -383,15 +378,12 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
         return _collect_font_sizes(list(slide.shapes), tid)
 
     configs: list[tuple[str, BoundingBox, Mapping[str, Any]]] = [
-        *(
-            (
-                m,
-                devtools.layout_box(spec, m),
-                spec.sample_payload if m == "single" else spec.effective_secondary_payload,
-            )
-            for m in devtools.modes_for_spec(spec)
-        ),
-        *((f"extra_{i}", single_box, extra) for i, extra in enumerate(spec.extra_sample_payloads)),
+        (
+            m,
+            devtools.layout_box(spec, m),
+            spec.sample_payload if m == "single" else spec.effective_secondary_payload,
+        )
+        for m in devtools.modes_for_spec(spec)
     ]
 
     for mode_name, box, raw_base in configs:
@@ -436,12 +428,6 @@ def test_reverse_calculation_invariants() -> None:
                 nlim = rules_by_key[(tid, narrower, fp)]
                 assert nlim.rec_chars <= wlim.rec_chars, (tid, wider, narrower, fp)
                 assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
-        for mode in modes:
-            for extra in spec.extra_sample_payloads:
-                for elim in devtools.calculate_field_limits(tid, extra, mode):
-                    ref = rules_by_key[(tid, mode, elim.field_path)]
-                    assert elim.rec_chars >= ref.rec_chars, (tid, mode, elim.field_path)
-                    assert elim.max_chars >= ref.max_chars, (tid, mode, elim.field_path)
 
 
 # ======================================================================

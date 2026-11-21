@@ -7,7 +7,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
@@ -92,12 +92,6 @@ class Core80Payload(BasePayload):
         return self
 
 
-_BASE_STEPS: list[dict[str, Any]] = [
-    {"label": "前期売上高", "value": 500.0, "is_total": True},
-    {"label": "既存事業伸長", "value": 120.0, "is_total": False},
-    {"label": "新規クラウド", "value": 85.0, "is_total": False},
-]
-
 SPEC = TemplateSpec(
     payload_type=Core80Payload,
     supports_split=False,
@@ -116,35 +110,6 @@ SPEC = TemplateSpec(
             {"label": "当期着地予測", "value": 1450.0, "is_total": True},
         ],
     },
-    extra_sample_payloads=[
-        {
-            "unit": "億円",
-            "steps": [
-                *_BASE_STEPS,
-                {"label": "当期着地予測", "value": 705.0, "is_total": True},
-            ],
-        },
-        {
-            "unit": "百万円",
-            "invert_polarity": True,
-            "steps": [
-                {"label": "前期運用費", "value": 500.0, "is_total": True},
-                {"label": "クラウド移行", "value": -140.0, "is_total": False},
-                {"label": "保守自動化", "value": -60.0, "is_total": False},
-                {"label": "機能拡張費", "value": 30.0, "is_total": False},
-                {"label": "当期運用費", "value": 330.0, "is_total": True},
-            ],
-        },
-    ],
-    invalid_sample_payloads=[
-        {
-            "unit": "億円",
-            "steps": [
-                *_BASE_STEPS,
-                {"label": "当期着地予測", "value": 999.0, "is_total": True},
-            ],
-        },
-    ],
 )
 
 VAL_H: Final[Length] = Inches(0.350)

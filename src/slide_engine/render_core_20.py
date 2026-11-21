@@ -67,7 +67,6 @@ SPEC = TemplateSpec(
     summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階)",
     sample_payload=_process_steps(5, 3),
     secondary_sample_payload=_process_steps(4, 2),
-    extra_sample_payloads=[_process_steps(3, 2)],
 )
 
 STEP_GAP_X: Final[Length] = Inches(0.260)

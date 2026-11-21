@@ -46,7 +46,6 @@ __all__ = [
     "FieldLimit",
     "FieldMeta",
     "LayoutMode",
-    "calculate_field_limits",
     "collect_all_rules",
     "extract_field_metadata",
     "layout_box",
@@ -375,7 +374,7 @@ def layout_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
     return base_box
 
 
-def calculate_field_limits(
+def _calculate_field_limits(
     template_id: str,
     raw_payload: Mapping[str, Any],
     layout_mode: LayoutMode = "single",
@@ -425,7 +424,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
         for mode in modes_for_spec(spec):
-            all_limits.extend(calculate_field_limits(tid, _sample_for_mode(spec, mode), mode))
+            all_limits.extend(_calculate_field_limits(tid, _sample_for_mode(spec, mode), mode))
     return tuple(all_limits)
 
 
@@ -638,7 +637,7 @@ def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
     }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main() -> int:
     """Execute devtools CLI: synchronize or check rules, sample deck, and README catalog."""
     parser = argparse.ArgumentParser(
         description="Slide Engine Devtools - Automated artifact & rule synchronization CLI"
@@ -648,7 +647,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Verify zero-drift across derived files without modifying disk (exit 1 on drift)",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     repo_root = _resolve_repo_root()
     expected = _expected_text_artifacts(repo_root)
 

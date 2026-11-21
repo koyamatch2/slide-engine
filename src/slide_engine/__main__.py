@@ -10,7 +10,6 @@ import argparse
 import io
 import json
 import sys
-from collections.abc import Sequence
 from enum import IntEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -51,7 +50,7 @@ def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
     sys.stdout.buffer.flush()
 
 
-def _run(argv: Sequence[str] | None = None) -> _ExitCode:
+def _run() -> _ExitCode:
     """Run CLI pipeline and return deterministic exit code without premature telemetry."""
     parser = argparse.ArgumentParser(
         description="Slide Engine - Production automated PowerPoint generation CLI"
@@ -70,7 +69,7 @@ def _run(argv: Sequence[str] | None = None) -> _ExitCode:
         type=Path,
         help="Output .pptx file path (defaults to STDOUT)",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
 
     try:
         deck = _load_deck(args.input_file)

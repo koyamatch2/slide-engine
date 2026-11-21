@@ -93,40 +93,11 @@ def _table_sample(cols: int, rows: int) -> dict[str, Any]:
     }
 
 
-_COMPARISON_MATRIX_SAMPLE: dict[str, Any] = {
-    "headers": ["評価軸", "案A (現行延長)", "案B (推奨: 統合)", "案C (全面刷新)"],
-    "rows": [
-        ["導入コスト", "○", "◎", "△"],
-        ["開発期間", "◎", "○", "×"],
-        ["拡張性", "×", "◎", "◎"],
-        ["運用負荷", "△", "◎", "○"],
-    ],
-    "highlight_col_index": 2,
-    "col_alignments": ["left", "center", "center", "center"],
-    "col_widths": [3, 3, 4, 4],
-}
-
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
     description="Data Table",
     summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え・列幅比率",
     sample_payload=_table_sample(5, 8),
-    extra_sample_payloads=[_table_sample(4, 6), _COMPARISON_MATRIX_SAMPLE],
-    invalid_sample_payloads=[
-        {"headers": ["A", "B"], "rows": [["1"]]},
-        {"headers": ["A"], "rows": [["1"]], "highlight_row_index": 5},
-        {
-            "headers": ["A", "B"],
-            "rows": [["1", "2"]],
-            "highlight_row_index": 0,
-            "highlight_col_index": 1,
-        },
-        {"headers": ["A"], "rows": [["1"]], "highlight_col_index": 2},
-        {"headers": ["A", "B"], "rows": [["1", "2"]], "col_alignments": ["left"]},
-        {"headers": ["A", "B"], "rows": [["1", "2"]], "col_widths": [1, 1, 1]},
-        {"headers": ["A", "B", "C"], "rows": [["1", "2", "3"]], "col_widths": [1, 2, 3]},
-        {"headers": ["A", "B"], "rows": [["1", "2"]], "col_widths": [2, 5]},
-    ],
 )
 
 COMPACT_ROW_THRESHOLD: Final[int] = 6

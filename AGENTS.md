@@ -39,9 +39,9 @@
    - YAGNI 徹底：現存テンプレートで発生しない仮定ケースへの先行回避コードを `src/` に入れない。
    - 設計・逆算・境界検証時の容量破綻を最小値クランプ等で 1 以上に偽装・隠蔽しない。既存式・順序を正しく差し替え、破綻時は本体・`devtools.py` で即座に例外送出する（正常な視覚表現上の最小寸法定数と混同しない）。
    - 複数関数・モジュール間の重複ロジックは汎用ヘルパーへ統合して SSOT 化する。
-2. **Step 2（`SPEC` データと宣言的制約で吸収）**
-   - テンプレート固有の複合・相関制約は `render_core_XX.py` の `@model_validator` と `SPEC.invalid_sample_payloads` で宣言的に完結させ、`tests/` へ個別検証を持ち込まない。
-   - 未到達の極性・密度・バリエーション分岐は、まず `SPEC.sample_payload` / `secondary_sample_payload` / `extra_sample_payloads` の代表値選定で踏ませる。
+2. **Step 2（宣言的制約で吸収）**
+   - テンプレート固有の複合・相関制約は `render_core_XX.py` の `@model_validator` で宣言的に完結させ、`tests/` へ個別検証を持ち込まない。
+   - 未到達の極性・密度・バリエーション分岐は、まず `SPEC.sample_payload` / `secondary_sample_payload` の代表値選定で踏ませる。
    - `tests/` の汎用変成は型非依存の `1_char` / `300_chars` / `opt_none` に限定し、型アノテーション走査や数値変成ヘルパーを足さない。
 3. **Step 3（創発的性質と基盤境界契約のみ `tests/` へ）**
    - Dumb Renderer 原則を守るため本番に入れない全体整合性（1 EMU 幾何包含・2D 非重複、1文字 vs 300文字フォント不変性、逆算単調性・実用文字数下限、ゼロドリフト）と基盤層公開 API の Fail-Fast 契約に限り `tests/` の6大不変条件内で検証する。
@@ -54,7 +54,7 @@
 - **正本参照先（API・実装様式はコード自体を正本として直接参照せよ）**:
   - 基盤・定数・描画プリミティブ: `src/slide_engine/core_base.py`
   - 基底型・`TemplateSpec` 契約: `src/slide_engine/models.py`
-  - 実装例: `src/slide_engine/render_core_40.py`（基本構成）、`src/slide_engine/render_core_30.py`（`@model_validator`・左右分割・`extra_sample_payloads`・`invalid_sample_payloads`）
+  - 実装例: `src/slide_engine/render_core_40.py`（基本構成）、`src/slide_engine/render_core_30.py`（`@model_validator`・左右分割）
 - **最小契約**:
   - ペイロードは `BasePayload`、文字列フィールドは `SafeText` を継承・使用し、`SPEC = TemplateSpec(...)` を定義する。
   - フォントサイズ・余白・色は必ず `SlideMaster` 定数と `ColorKey` のみを参照する（独自数値のハードコード禁止）。

@@ -91,22 +91,12 @@ _SAMPLE_CORE40: dict[str, Any] = {
     },
 }
 
-_EXTRA_COMPACT_CORE40: dict[str, Any] = {
-    "x_axis_label": _SAMPLE_CORE40["x_axis_label"],
-    "y_axis_label": _SAMPLE_CORE40["y_axis_label"],
-    **{
-        quad_key: {**_SAMPLE_CORE40[quad_key], "points": _SAMPLE_CORE40[quad_key]["points"][:2]}
-        for quad_key in ("top_left", "top_right", "bottom_left", "bottom_right")
-    },
-}
-
 SPEC = TemplateSpec(
     payload_type=Core40Payload,
     supports_split=False,
     description="2x2 Matrix",
     summary_ja="縦軸・横軸ラベル付き4象限ポジショニングマップ (各象限1〜3点箇条書き)",
     sample_payload=_SAMPLE_CORE40,
-    extra_sample_payloads=[_EXTRA_COMPACT_CORE40],
 )
 
 Y_AXIS_WIDTH: Final[Length] = Inches(1.000)

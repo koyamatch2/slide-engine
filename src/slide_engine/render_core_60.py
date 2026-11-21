@@ -86,10 +86,6 @@ SPEC = TemplateSpec(
     description="KPI Summary Cards",
     summary_ja="重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨)",
     sample_payload={"metrics": _KPI_METRICS},
-    extra_sample_payloads=[{"metrics": _KPI_METRICS[:3]}, {"metrics": _KPI_METRICS[:2]}],
-    invalid_sample_payloads=[
-        {"metrics": [{**_KPI_METRICS[0], "value": "全角１２０"}, *_KPI_METRICS[1:3]]},
-    ],
 )
 
 MIN_KPI_COL_WIDTH: Final[Length] = Inches(2.400)

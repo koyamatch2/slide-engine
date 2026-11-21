@@ -67,7 +67,6 @@ SPEC = TemplateSpec(
     description="Structured Takeaways",
     summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目、単体全幅2カラム／左右分割縦積み対応)",
     sample_payload=_takeaway_sample(3, 3),
-    extra_sample_payloads=[_takeaway_sample(2, 3)],
 )
 
 BLOCK_ACCENT_WIDTH: Final[Length] = Inches(0.070)

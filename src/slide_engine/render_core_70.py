@@ -103,10 +103,6 @@ SPEC = TemplateSpec(
     description="Comparison Box",
     summary_ja="観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点)",
     sample_payload=_comparison_sample(5),
-    extra_sample_payloads=[
-        _comparison_sample(3, highlight_side="none", show_transition_arrow=False),
-        _comparison_sample(2, highlight_side="left", show_transition_arrow=True),
-    ],
 )
 
 HEADER_HEIGHT: Final[Length] = Inches(0.420)

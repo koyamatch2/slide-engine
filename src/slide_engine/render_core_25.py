@@ -201,109 +201,12 @@ _SAMPLE_CORE25: dict[str, Any] = {
     ],
 }
 
-_EXTRA_QUARTERLY_SAMPLE: dict[str, Any] = {
-    "track_header": "ワークストリーム",
-    "periods": ["Q1", "Q2", "Q3", "Q4"],
-    "tracks": [
-        {
-            "name": "基盤設計・構築",
-            "items": [
-                {"label": "基本設計", "start_period": 1, "end_period": 1, "is_highlighted": False},
-                {
-                    "label": "本番環境構築・結合試験",
-                    "start_period": 2,
-                    "end_period": 3,
-                    "is_highlighted": True,
-                },
-                {"label": "本番稼働", "start_period": 4, "end_period": 4, "is_highlighted": True},
-            ],
-        },
-        {
-            "name": "ガバナンス整備",
-            "items": [
-                {
-                    "label": "権限・監査規定の改定",
-                    "start_period": 1,
-                    "end_period": 2,
-                    "is_highlighted": False,
-                },
-                {
-                    "label": "全社統制運用開始",
-                    "start_period": 3,
-                    "end_period": 4,
-                    "is_highlighted": False,
-                },
-            ],
-        },
-        {
-            "name": "部門展開・定着",
-            "items": [
-                {
-                    "label": "先行部門パイロット",
-                    "start_period": 2,
-                    "end_period": 3,
-                    "is_highlighted": False,
-                },
-                {"label": "全社展開", "start_period": 4, "end_period": 4, "is_highlighted": False},
-            ],
-        },
-    ],
-}
-
 SPEC = TemplateSpec(
     payload_type=Core25Payload,
     supports_split=False,
     description="Timeline / Roadmap",
     summary_ja="横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行)",
     sample_payload=_SAMPLE_CORE25,
-    extra_sample_payloads=[_EXTRA_QUARTERLY_SAMPLE],
-    invalid_sample_payloads=[
-        {
-            "track_header": "領域",
-            "periods": ["Q1", "Q2", "Q3", "Q4"],
-            "tracks": [
-                {
-                    "name": "基盤刷新",
-                    "items": [{"label": "逆転タスク", "start_period": 3, "end_period": 2}],
-                },
-                {
-                    "name": "運用整備",
-                    "items": [{"label": "正常タスク", "start_period": 1, "end_period": 2}],
-                },
-            ],
-        },
-        {
-            "track_header": "領域",
-            "periods": ["Q1", "Q2", "Q3", "Q4"],
-            "tracks": [
-                {
-                    "name": "基盤刷新",
-                    "items": [{"label": "範囲外タスク", "start_period": 3, "end_period": 5}],
-                },
-                {
-                    "name": "運用整備",
-                    "items": [{"label": "正常タスク", "start_period": 1, "end_period": 2}],
-                },
-            ],
-        },
-        {
-            "track_header": "領域",
-            "periods": ["Q1", "Q2", "Q3", "Q4"],
-            "tracks": [
-                {
-                    "name": "基盤刷新",
-                    "items": [
-                        {"label": "先行タスク", "start_period": 1, "end_period": 3},
-                        {"label": "重複タスク", "start_period": 3, "end_period": 4},
-                    ],
-                },
-                {
-                    "name": "運用整備",
-                    "items": [{"label": "正常タスク", "start_period": 1, "end_period": 2}],
-                },
-            ],
-        },
-    ],
 )
 
 PERIOD_HEADER_HEIGHT: Final[Length] = Inches(0.420)

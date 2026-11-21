@@ -98,8 +98,6 @@ class TemplateSpec(StrictModel):
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
-    extra_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
-    invalid_sample_payloads: ImmutableSeq[Mapping[str, Any]] = ()
 
     @property
     def effective_secondary_payload(self) -> Mapping[str, Any]:

@@ -80,7 +80,6 @@ SPEC = TemplateSpec(
     description="Executive Summary",
     summary_ja="統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント)",
     sample_payload=_pillar_sample(4),
-    extra_sample_payloads=[_pillar_sample(2)],
 )
 
 CONCLUSION_HEIGHT: Final[Length] = Inches(1.120)

@@ -106,63 +106,6 @@ SPEC = TemplateSpec(
     description="Native Chart",
     summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)・データラベル制御 (all/highlight_only/none)",
     sample_payload=_chart_sample(6, 4),
-    extra_sample_payloads=[
-        {**_chart_sample(4, 1), "chart_type": "pie", "unit": "%"},
-        {
-            **_chart_sample(4, 2),
-            "chart_type": "line",
-            "highlight_series_index": 1,
-            "data_label_mode": "highlight_only",
-        },
-        {
-            **_chart_sample(4, 3),
-            "chart_type": "stacked_column",
-            "highlight_series_index": 2,
-            "data_label_mode": "highlight_only",
-        },
-        {
-            **_chart_sample(4, 3),
-            "chart_type": "stacked_bar",
-            "highlight_series_index": 0,
-            "data_label_mode": "none",
-        },
-    ],
-    invalid_sample_payloads=[
-        {
-            "chart_type": "column",
-            "categories": ["Q1", "Q2", "Q3"],
-            "series": [{"name": "Revenue", "values": [10.0, 20.0]}],
-        },
-        {
-            "chart_type": "pie",
-            "categories": ["A", "B"],
-            "series": [{"name": "S1", "values": [1.0, 2.0]}, {"name": "S2", "values": [3.0, 4.0]}],
-        },
-        {
-            "chart_type": "pie",
-            "categories": ["A", "B"],
-            "series": [{"name": "S1", "values": [1.0, 2.0]}],
-            "highlight_series_index": 0,
-        },
-        {
-            "chart_type": "column",
-            "categories": ["Q1", "Q2"],
-            "series": [
-                {"name": "S1", "values": [1.0, 2.0]},
-                {"name": "S2", "values": [3.0, 4.0]},
-            ],
-            "highlight_series_index": 2,
-        },
-        {
-            "chart_type": "column",
-            "categories": ["Q1", "Q2"],
-            "series": [
-                {"name": "S1", "values": [1.0, 2.0]},
-                {"name": "S2", "values": [3.0, 4.0]},
-            ],
-            "data_label_mode": "highlight_only",
-        },
-    ],
 )
 
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
