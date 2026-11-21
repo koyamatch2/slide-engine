@@ -786,15 +786,13 @@
       "subtitle": "SPLIT LAYOUT",
       "footnote": "出典: 左右分割レイアウト (CORE-30 × CORE-50)",
       "payload": {
-        "chart_type": "column",
+        "chart_type": "line",
         "unit": "億円",
         "categories": [
           "Q1",
           "Q2",
           "Q3",
-          "Q4",
-          "Q5",
-          "Q6"
+          "Q4"
         ],
         "series": [
           {
@@ -803,9 +801,7 @@
               11.0,
               12.0,
               13.0,
-              14.0,
-              15.0,
-              16.0
+              14.0
             ]
           },
           {
@@ -814,9 +810,7 @@
               21.0,
               22.0,
               23.0,
-              24.0,
-              25.0,
-              26.0
+              24.0
             ]
           },
           {
@@ -825,24 +819,12 @@
               31.0,
               32.0,
               33.0,
-              34.0,
-              35.0,
-              36.0
-            ]
-          },
-          {
-            "name": "事業部 4",
-            "values": [
-              41.0,
-              42.0,
-              43.0,
-              44.0,
-              45.0,
-              46.0
+              34.0
             ]
           }
         ],
-        "data_label_mode": "all"
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only"
       },
       "right_template_id": "CORE-50",
       "right_payload": {

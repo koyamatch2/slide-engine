@@ -75,7 +75,7 @@ DENSE_MAX_GAP_RATIO: Final[float] = 0.015
 class _AgendaRowStyle:
     """Cohesive color palette for active vs. inactive agenda rows."""
 
-    badge_bg: ColorKey
+    badge_style: CardStyle
     badge_text: ColorKey
     card_style: CardStyle
     title: ColorKey
@@ -85,7 +85,13 @@ class _AgendaRowStyle:
 AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = MappingProxyType(
     {
         True: _AgendaRowStyle(
-            badge_bg="accent",
+            badge_style=CardStyle(
+                bg_color="accent",
+                border_color=None,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=Length(0),
+                pad_y=Length(0),
+            ),
             badge_text="text_light",
             card_style=CardStyle(
                 bg_color="highlight_bg",
@@ -96,7 +102,13 @@ AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = MappingProxyType(
             description="text_dark",
         ),
         False: _AgendaRowStyle(
-            badge_bg="bg_light",
+            badge_style=CardStyle(
+                bg_color="bg_light",
+                border_color=None,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=Length(0),
+                pad_y=Length(0),
+            ),
             badge_text="text_muted",
             card_style=CardStyle(
                 bg_color=None,
@@ -125,18 +137,20 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
     ):
         style = AGENDA_ROW_STYLES[item.is_active]
         badge_box, card_box = row_box.split_horizontal_left(BADGE_WIDTH, BADGE_GAP)
-        ShapeBuilder.add_rect(slide, badge_box, style.badge_bg)
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_styled_card(
             slide,
             badge_box,
-            ParagraphSpec(
-                item.number,
-                SlideMaster.FONT_PT_CARD_TITLE,
-                style.badge_text,
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                max_lines=1,
+            (
+                ParagraphSpec(
+                    item.number,
+                    SlideMaster.FONT_PT_CARD_TITLE,
+                    style.badge_text,
+                    bold=True,
+                    alignment=PP_ALIGN.CENTER,
+                    max_lines=1,
+                ),
             ),
+            style=style.badge_style,
         )
         ShapeBuilder.add_styled_card(
             slide,

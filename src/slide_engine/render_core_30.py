@@ -31,14 +31,14 @@ class ChartSeries(BasePayload):
     )
 
 
-type ChartType = Literal["column", "bar", "stacked_column", "stacked_bar", "line", "pie"]
+type ChartType = Literal["column", "bar", "stacked_column", "stacked_bar", "line"]
 
 
 class Core30Payload(BasePayload):
     """Payload for Native OpenXML Chart slide (CORE-30)."""
 
     chart_type: ChartType = Field(
-        description="チャート種別 (column, bar, stacked_column, stacked_bar, line, pie)"
+        description="チャート種別 (column, bar, stacked_column, stacked_bar, line)"
     )
     unit: SafeText | None = Field(
         default=None,
@@ -53,7 +53,7 @@ class Core30Payload(BasePayload):
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
-        description="強調表示する系列インデックス (0始まり・円グラフでは指定不可)",
+        description="強調表示する系列インデックス (0始まり)",
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
@@ -62,22 +62,19 @@ class Core30Payload(BasePayload):
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
-        """Validate series lengths, pie single-series rule, and highlight series index."""
+        """Validate series lengths, highlight series index, and data label mode."""
         expected_len = len(self.categories)
         for s in self.series:
             if len(s.values) != expected_len:
                 raise ValueError(
                     f"Series '{s.name}' length ({len(s.values)}) != categories ({expected_len})."
                 )
-        if self.chart_type == "pie" and len(self.series) != 1:
-            raise ValueError(f"Pie chart requires 1 series, got {len(self.series)}.")
-        if self.highlight_series_index is not None:
-            if self.chart_type == "pie":
-                raise ValueError("highlight_series_index is not supported for pie charts.")
-            if self.highlight_series_index >= len(self.series):
-                raise ValueError(
-                    f"highlight_series_index ({self.highlight_series_index}) out of bounds."
-                )
+        if self.highlight_series_index is not None and self.highlight_series_index >= len(
+            self.series
+        ):
+            raise ValueError(
+                f"highlight_series_index ({self.highlight_series_index}) out of bounds."
+            )
         if self.data_label_mode == "highlight_only" and self.highlight_series_index is None:
             raise ValueError("data_label_mode='highlight_only' requires highlight_series_index.")
         return self
@@ -104,8 +101,14 @@ def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     description="Native Chart",
-    summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)・データラベル制御 (all/highlight_only/none)",
+    summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線グラフ (1〜6カテゴリ・1〜4系列)・データラベル制御 (all/highlight_only/none)",
     sample_payload=_chart_sample(6, 4),
+    secondary_sample_payload={
+        **_chart_sample(4, 3),
+        "chart_type": "line",
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+    },
 )
 
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
@@ -115,7 +118,6 @@ CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
         "stacked_column": XL_CHART_TYPE.COLUMN_STACKED,
         "stacked_bar": XL_CHART_TYPE.BAR_STACKED,
         "line": XL_CHART_TYPE.LINE_MARKERS,
-        "pie": XL_CHART_TYPE.PIE,
     }
 )
 SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
@@ -126,6 +128,11 @@ SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
     "border",
     "highlight_bg",
 )
+MUTED_SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
+    "chart_muted_1",
+    "chart_muted_2",
+    "chart_muted_3",
+)
 
 
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
@@ -133,9 +140,10 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
     chart_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
 
     if payload.highlight_series_index is not None:
+        muted_iter = iter(MUTED_SERIES_COLOR_KEYS)
         series_colors: tuple[ColorKey, ...] = tuple(
-            "accent" if idx == payload.highlight_series_index else key
-            for idx, key in enumerate(SERIES_COLOR_KEYS)
+            "accent" if idx == payload.highlight_series_index else next(muted_iter)
+            for idx in range(len(payload.series))
         )
     else:
         series_colors = SERIES_COLOR_KEYS

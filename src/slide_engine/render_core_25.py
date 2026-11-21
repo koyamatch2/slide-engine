@@ -14,7 +14,6 @@ from pydantic import Field, PositiveInt, model_validator
 from slide_engine.core_base import (
     BoundingBox,
     CardStyle,
-    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -224,10 +223,29 @@ TRACK_NAME_MAX_LINES: Final[int] = 2
 BAR_MAX_LINES: Final[int] = 2
 
 TRACK_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
-BAR_COLOR_MAP: Final[Mapping[bool, ColorKey]] = MappingProxyType(
+HEADER_CELL_STYLE: Final[CardStyle] = CardStyle(
+    bg_color="primary",
+    border_color=None,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    pad_x=BAR_TEXT_PAD_X,
+    pad_y=HEADER_TEXT_PAD_Y,
+)
+BAR_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
-        True: "accent",
-        False: "secondary",
+        True: CardStyle(
+            bg_color="accent",
+            border_color=None,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            pad_x=BAR_TEXT_PAD_X,
+            pad_y=BAR_TEXT_PAD_Y,
+        ),
+        False: CardStyle(
+            bg_color="secondary",
+            border_color=None,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            pad_x=BAR_TEXT_PAD_X,
+            pad_y=BAR_TEXT_PAD_Y,
+        ),
     }
 )
 
@@ -248,11 +266,10 @@ def _render_header_row(
         ),
     ]
     for cell_box, text in header_cells:
-        ShapeBuilder.add_rect(slide, cell_box, "primary")
-        if text:
-            ShapeBuilder.add_styled_textbox(
-                slide,
-                cell_box.inset(BAR_TEXT_PAD_X, HEADER_TEXT_PAD_Y),
+        ShapeBuilder.add_styled_card(
+            slide,
+            cell_box,
+            (
                 ParagraphSpec(
                     text,
                     SlideMaster.FONT_PT_TABLE_HEADER,
@@ -261,7 +278,9 @@ def _render_header_row(
                     alignment=PP_ALIGN.CENTER,
                     is_heading=True,
                 ),
-            )
+            ),
+            style=HEADER_CELL_STYLE,
+        )
 
 
 def _render_track_row(
@@ -311,18 +330,20 @@ def _render_track_row(
             Length(int(end_col.right - start_col.left)),
             bar_h,
         )
-        ShapeBuilder.add_rect(slide, bar_box, BAR_COLOR_MAP[item.is_highlighted])
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_styled_card(
             slide,
-            bar_box.inset(BAR_TEXT_PAD_X, BAR_TEXT_PAD_Y),
-            ParagraphSpec(
-                item.label,
-                SlideMaster.FONT_PT_CAPTION,
-                "text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                max_lines=BAR_MAX_LINES,
+            bar_box,
+            (
+                ParagraphSpec(
+                    item.label,
+                    SlideMaster.FONT_PT_CAPTION,
+                    "text_light",
+                    bold=True,
+                    alignment=PP_ALIGN.CENTER,
+                    max_lines=BAR_MAX_LINES,
+                ),
             ),
+            style=BAR_CARD_STYLES[item.is_highlighted],
         )
 
 

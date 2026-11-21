@@ -175,7 +175,7 @@ docker compose run --rm engine \
 | `CORE-10` | Data Table | 対応 | 可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え・列幅比率 |
 | `CORE-20` | Process Flow | 対応 | 時系列・業務ステップ・フェーズ移行 (2〜5段階) |
 | `CORE-25` | Timeline / Roadmap | 不可 | 横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行) |
-| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)・データラベル制御 (all/highlight_only/none) |
+| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・積み上げ棒・折れ線グラフ (1〜6カテゴリ・1〜4系列)・データラベル制御 (all/highlight_only/none) |
 | `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸ラベル付き4象限ポジショニングマップ (各象限1〜3点箇条書き) |
 | `CORE-50` | Visual Guide Frame | 対応 (40%可) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
 | `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨) |

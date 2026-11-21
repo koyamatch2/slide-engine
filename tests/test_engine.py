@@ -7,6 +7,8 @@ import io
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Mapping, Sequence
 from itertools import combinations, pairwise
 from pathlib import Path
@@ -14,6 +16,7 @@ from typing import Any, Final
 
 import pytest
 from pptx import Presentation
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches, Length, Pt
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -215,7 +218,8 @@ def test_architecture_dag_and_universal_purity() -> None:
 def test_core_base_fail_fast_contracts() -> None:
     """Verify core_base primitives reject invalid inputs."""
     cbox = SlideMaster.CONTENT_BOX
-    slide = controller.add_clean_slide(controller.create_presentation())
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
     for call in (
         lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
@@ -226,6 +230,15 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: ParagraphSpec("x", font_pt=11.5),
         lambda: CardStyle(bg_color=None, border_color="border"),
         lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
+        lambda: ShapeBuilder.set_first_slide_number(prs, -1),
+        lambda: ShapeBuilder.add_chart(
+            slide,
+            XL_CHART_TYPE.PIE,
+            cbox,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(series_colors=("primary",)),
+        ),
         lambda: ChartStyle(series_colors=()),
         lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
         lambda: ChartStyle(series_colors=("primary",), highlight_series_index=-1),
@@ -343,8 +356,9 @@ def test_plugin_dual_validation(tid: str) -> None:
 
 
 def test_standard_frame_geometry_and_typography() -> None:
-    """Verify standard header/footer containment, non-overlap with body box, and token typography."""
-    slide = controller.add_clean_slide(controller.create_presentation())
+    """Verify standard header/footer containment, non-overlap, page number field, and typography."""
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
     body_box = controller.render_standard_frame(
         slide, "標題", "02. 現状分析 | Scope", "出典: 社内試算 (2026年11月)"
@@ -352,7 +366,60 @@ def test_standard_frame_geometry_and_typography() -> None:
     shapes: list[Any] = list(slide.shapes)
     assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")
     assert _contains(canvas, body_box)
+    assert _contains(canvas, SlideMaster.FOOTNOTE_BOX)
+    assert _contains(canvas, SlideMaster.PAGE_NUMBER_BOX)
+    assert not _overlaps(SlideMaster.FOOTNOTE_BOX, SlideMaster.PAGE_NUMBER_BOX)
     assert all(not _overlaps(shape, body_box) for shape in shapes)
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        slide_xml = ET.fromstring(zf.read("ppt/slides/slide1.xml"))
+    fld_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}fld"
+    assert any(el.attrib.get("type") == "slidenum" for el in slide_xml.iter(fld_tag))
+
+
+def test_first_slide_number_for_cover_and_body_decks() -> None:
+    """Verify firstSlideNum='0' is set iff the deck opens with a cover layout."""
+    cover_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if s.layout_type == "cover")
+    body_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if s.layout_type == "body")
+
+    for first_tid, expected in ((cover_tid, "0"), (body_tid, None)):
+        deck = PresentationDeck(
+            slides=[
+                SlideDefinition.model_validate(
+                    {
+                        "template_id": first_tid,
+                        "payload": TEMPLATE_REGISTRY[first_tid].sample_payload,
+                    }
+                )
+            ]
+        )
+        prs, _ = controller.generate_presentation(deck)
+        buf = io.BytesIO()
+        prs.save(buf)
+        with zipfile.ZipFile(buf) as zf:
+            pres_xml = ET.fromstring(zf.read("ppt/presentation.xml"))
+        assert pres_xml.attrib.get("firstSlideNum") == expected
+
+
+def test_cover_layout_resolution_avoids_content_layouts() -> None:
+    """Verify cover layout resolution ignores 'Title and Content' and prefers cover layouts."""
+    prs_exact = controller.create_presentation()
+    for layout in prs_exact.slide_layouts:
+        layout.name = "Unused"
+    prs_exact.slide_layouts[0].name = "タイトルとコンテンツ"
+    prs_exact.slide_layouts[1].name = "表紙"
+    assert controller.add_clean_slide(prs_exact, "cover").slide_layout.name == "表紙"
+
+    prs_partial = controller.create_presentation()
+    for layout in prs_partial.slide_layouts:
+        layout.name = "Unused"
+    prs_partial.slide_layouts[0].name = "Title and Content"
+    prs_partial.slide_layouts[1].name = "Custom Cover Layout"
+    assert (
+        controller.add_clean_slide(prs_partial, "cover").slide_layout.name == "Custom Cover Layout"
+    )
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))

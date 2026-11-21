@@ -10,6 +10,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
@@ -64,11 +65,38 @@ class DeckGenerationSummary(TypedDict):
     master_loaded: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _LayoutSpec:
+    """Matching rules for resolving master slide layouts safely."""
+
+    exact_names: tuple[str, ...]
+    partial_keywords: tuple[str, ...]
+    exclude_keywords: tuple[str, ...]
+    fallback_index: int
+
+
 _FALLBACK_BLANK_INDEX: Final[int] = 6
-_LAYOUT_SPECS: Final[Mapping[SlideLayoutType, tuple[tuple[str, ...], int]]] = MappingProxyType(
+_LAYOUT_SPECS: Final[Mapping[SlideLayoutType, _LayoutSpec]] = MappingProxyType(
     {
-        "cover": (("title", "cover", "タイトル", "表紙"), 0),
-        "body": (("blank", "title and content", "白紙", "コンテンツ"), _FALLBACK_BLANK_INDEX),
+        "cover": _LayoutSpec(
+            exact_names=(
+                "title slide",
+                "title",
+                "cover",
+                "タイトル スライド",
+                "タイトルスライド",
+                "表紙",
+            ),
+            partial_keywords=("title", "cover", "タイトル", "表紙"),
+            exclude_keywords=("content", "コンテンツ", "only", "のみ"),
+            fallback_index=0,
+        ),
+        "body": _LayoutSpec(
+            exact_names=("blank", "白紙", "title and content", "タイトルとコンテンツ"),
+            partial_keywords=("blank", "白紙", "title and content", "コンテンツ"),
+            exclude_keywords=(),
+            fallback_index=_FALLBACK_BLANK_INDEX,
+        ),
     }
 )
 _MS_PER_SECOND: Final[float] = 1000.0
@@ -93,15 +121,29 @@ class MasterAssetError(OSError):
 
 
 def _resolve_slide_layout(prs: PresentationType, slide_type: SlideLayoutType) -> SlideLayout:
-    """Resolve the appropriate master slide layout by name or fallback index."""
+    """Resolve the appropriate master slide layout by exact name, filtered match, or fallback."""
     if (spec := _LAYOUT_SPECS.get(slide_type)) is None:
         raise ValueError(f"Unknown slide_type: {slide_type!r}.")
-    targets, fallback_idx = spec
     layouts = prs.slide_layouts
-    matched = next((lay for t in targets for lay in layouts if t in lay.name.lower()), None)
-    if matched is not None:
-        return matched
-    return layouts[0 if len(layouts) <= fallback_idx else fallback_idx]
+    exact_match = next(
+        (lay for name in spec.exact_names for lay in layouts if lay.name.strip().lower() == name),
+        None,
+    )
+    if exact_match is not None:
+        return exact_match
+    partial_match = next(
+        (
+            lay
+            for kw in spec.partial_keywords
+            for lay in layouts
+            if kw in (lname := lay.name.strip().lower())
+            and not any(ex in lname for ex in spec.exclude_keywords)
+        ),
+        None,
+    )
+    if partial_match is not None:
+        return partial_match
+    return layouts[0 if len(layouts) <= spec.fallback_index else spec.fallback_index]
 
 
 def create_presentation(master_path: Path | None = None) -> PresentationType:
@@ -136,14 +178,14 @@ def render_standard_frame(
     subtitle: str | None,
     footnote: str | None,
 ) -> BoundingBox:
-    """Render header, divider rule, and optional footer; return body box."""
+    """Render header, divider rule, page number, and optional footer; return body box."""
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
         _HEADER_BOX,
         (
             ParagraphSpec(
                 subtitle,
-                SlideMaster.FONT_PT_CAPTION,
+                SlideMaster.FONT_PT_SUBTITLE,
                 "secondary",
                 bold=True,
                 space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
@@ -171,6 +213,7 @@ def render_standard_frame(
                 max_lines=1,
             ),
         )
+    ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
     return SlideMaster.CONTENT_BOX
 
 
@@ -239,6 +282,8 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
     registry = get_template_registry()
     master_path = _resolve_safe_asset_path(deck.theme_name)
     prs = create_presentation(master_path)
+    if registry[deck.slides[0].template_id].layout_type == "cover":
+        ShapeBuilder.set_first_slide_number(prs, 0)
 
     for slide_def in deck.slides:
         _render_slide(prs, slide_def, registry, dispatch_table)

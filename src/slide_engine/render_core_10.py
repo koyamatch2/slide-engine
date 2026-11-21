@@ -7,7 +7,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
 
 from pptx.enum.text import PP_ALIGN
-from pptx.util import Inches, Length
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
@@ -16,7 +15,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
@@ -26,7 +24,6 @@ if TYPE_CHECKING:
 MIN_COL_WIDTH_WEIGHT: Final[int] = 1
 MAX_COL_WIDTH_WEIGHT: Final[int] = 4
 MIN_COL_RATIO_DENOM: Final[int] = 5
-MAX_TABLE_ROW_HEIGHT: Final[Length] = Inches(0.720)
 type TableAlignment = Literal["left", "center", "right"]
 type ColWidthWeight = Annotated[int, Field(ge=MIN_COL_WIDTH_WEIGHT, le=MAX_COL_WIDTH_WEIGHT)]
 
@@ -152,8 +149,4 @@ def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> No
             align = alignments[c_idx] if alignments is not None else None
             row_cells.append((ParagraphSpec(val, cell_pt, fg, bold=is_hl, alignment=align), bg))
         data_rows.append(row_cells)
-    table_h = clamp_length(int(MAX_TABLE_ROW_HEIGHT) * (len(payload.rows) + 1), max_val=box.height)
-    table_box = BoundingBox(box.left, box.top, box.width, table_h)
-    ShapeBuilder.add_table(
-        slide, table_box, [header_row, *data_rows], col_weights=payload.col_widths
-    )
+    ShapeBuilder.add_table(slide, box, [header_row, *data_rows], col_weights=payload.col_widths)

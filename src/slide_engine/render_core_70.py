@@ -13,7 +13,6 @@ from pydantic import Field
 from slide_engine.core_base import (
     BoundingBox,
     CardStyle,
-    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -118,10 +117,29 @@ ARROW_H: Final[Length] = Inches(0.280)
 AXIS_MAX_LINES: Final[int] = 2
 CELL_MAX_LINES: Final[int] = 2
 
-HEADER_BG_MAP: Final[Mapping[bool, ColorKey]] = MappingProxyType(
+CORNER_HEADER_STYLE: Final[CardStyle] = CardStyle(
+    bg_color="primary",
+    border_color=None,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=HEADER_PAD_Y,
+)
+HEADER_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
-        True: "accent",
-        False: "secondary",
+        True: CardStyle(
+            bg_color="accent",
+            border_color=None,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=HEADER_PAD_Y,
+        ),
+        False: CardStyle(
+            bg_color="secondary",
+            border_color=None,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=HEADER_PAD_Y,
+        ),
     }
 )
 AXIS_CARD_STYLE: Final[CardStyle] = CardStyle(
@@ -152,11 +170,10 @@ def _render_header_row(slide: Slide, header_box: BoundingBox, payload: Core70Pay
     """Render top axis corner header and left/right comparison column headers."""
     corner_box, hdr_pair = header_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
     hdr_left, hdr_right = hdr_pair.sub_grid(1, 2, ARROW_GAP)
-    ShapeBuilder.add_rect(slide, corner_box, "primary")
-    if payload.axis_header:
-        ShapeBuilder.add_styled_textbox(
-            slide,
-            corner_box.inset(SlideMaster.CARD_PADDING_X, HEADER_PAD_Y),
+    ShapeBuilder.add_styled_card(
+        slide,
+        corner_box,
+        (
             ParagraphSpec(
                 payload.axis_header,
                 SlideMaster.FONT_PT_SUBTITLE,
@@ -165,23 +182,27 @@ def _render_header_row(slide: Slide, header_box: BoundingBox, payload: Core70Pay
                 alignment=PP_ALIGN.CENTER,
                 is_heading=True,
             ),
-        )
+        ),
+        style=CORNER_HEADER_STYLE,
+    )
     for hdr_box, text, side in (
         (hdr_left, payload.left_header, "left"),
         (hdr_right, payload.right_header, "right"),
     ):
-        ShapeBuilder.add_rect(slide, hdr_box, HEADER_BG_MAP[payload.highlight_side == side])
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_styled_card(
             slide,
-            hdr_box.inset(SlideMaster.CARD_PADDING_X, HEADER_PAD_Y),
-            ParagraphSpec(
-                text,
-                SlideMaster.FONT_PT_CARD_TITLE,
-                "text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
+            hdr_box,
+            (
+                ParagraphSpec(
+                    text,
+                    SlideMaster.FONT_PT_CARD_TITLE,
+                    "text_light",
+                    bold=True,
+                    alignment=PP_ALIGN.CENTER,
+                    is_heading=True,
+                ),
             ),
+            style=HEADER_CARD_STYLES[payload.highlight_side == side],
         )
 
 
