@@ -45,6 +45,10 @@ class Core70Payload(BasePayload):
 
     left_column: ComparisonColumn = Field(description="比較左列データ")
     right_column: ComparisonColumn = Field(description="比較右列データ")
+    show_transition_arrow: bool = Field(
+        default=True,
+        description="中央の遷移矢印を表示するか (Falseで中立な案A vs 案B比較)",
+    )
 
 
 def _comparison_sample(num_points: int) -> dict[str, Any]:
@@ -73,7 +77,10 @@ SPEC = TemplateSpec(
     description="Comparison Box",
     summary_ja="Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント)",
     sample_payload=_comparison_sample(5),
-    extra_sample_payloads=[_comparison_sample(3)],
+    extra_sample_payloads=[
+        _comparison_sample(3),
+        {**_comparison_sample(3), "show_transition_arrow": False},
+    ],
 )
 
 MIN_SIDE_BY_SIDE_WIDTH: Final[Length] = Inches(7.500)
@@ -116,7 +123,8 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
         arrow_y = int(grid[0].bottom + (STACKED_ARROW_GAP - STACKED_ARROW_H) / 2)
         arrow_w, arrow_h, direction = STACKED_ARROW_W, STACKED_ARROW_H, "down"
     arrow_box = BoundingBox(Length(arrow_x), Length(arrow_y), arrow_w, arrow_h)
-    ShapeBuilder.add_arrow(slide, arrow_box, "accent", direction=direction)
+    if payload.show_transition_arrow:
+        ShapeBuilder.add_arrow(slide, arrow_box, "accent", direction=direction)
 
     for col, col_box in zip(columns, grid, strict=True):
         last_idx = len(col.points) - 1

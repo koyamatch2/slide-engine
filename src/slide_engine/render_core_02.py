@@ -30,7 +30,7 @@ class AgendaItem(BasePayload):
     """Item for Agenda slide."""
 
     number: SafeText = Field(
-        description="アジェンダ番号バッジ", json_schema_extra={"quota": [6, 4]}
+        description="アジェンダ番号バッジ", json_schema_extra={"quota": [3, 2]}
     )
     title: SafeText = Field(description="アジェンダ項目見出し")
     description: SafeText | None = Field(default=None, description="アジェンダ項目説明文")
@@ -64,9 +64,9 @@ SPEC = TemplateSpec(
     extra_sample_payloads=[{"items": _AGENDA_ITEMS[:3]}],
 )
 
-BADGE_WIDTH: Final[Length] = Inches(1.000)
+BADGE_WIDTH: Final[Length] = Inches(0.650)
 BADGE_GAP: Final[Length] = Inches(0.140)
-MAX_ROW_HEIGHT: Final[Length] = Inches(0.820)
+MAX_ROW_HEIGHT: Final[Length] = Inches(0.950)
 DEFAULT_MAX_GAP_RATIO: Final[float] = 0.03
 DENSE_GAP_THRESHOLD: Final[int] = 5
 DENSE_MAX_GAP_RATIO: Final[float] = 0.015

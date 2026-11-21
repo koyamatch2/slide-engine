@@ -7,9 +7,17 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
-from pydantic import Field, model_validator
+from pptx.enum.text import PP_ALIGN
+from pptx.util import Inches, Length
+from pydantic import Field, NonNegativeInt, model_validator
 
-from slide_engine.core_base import BoundingBox, ColorKey, ShapeBuilder
+from slide_engine.core_base import (
+    BoundingBox,
+    ColorKey,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+)
 from slide_engine.models import BasePayload, FiniteFloat, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
@@ -34,16 +42,25 @@ class Core30Payload(BasePayload):
     chart_type: ChartType = Field(
         description="チャート種別 (column, bar, stacked_column, stacked_bar, line, pie)"
     )
+    unit: SafeText | None = Field(
+        default=None,
+        description="チャート共通単位表記 (億円, %等)",
+        json_schema_extra={"quota": [8, 6]},
+    )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=6, description="X軸カテゴリラベル"
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1, max_length=4, description="データ系列リスト"
     )
+    highlight_series_index: NonNegativeInt | None = Field(
+        default=None,
+        description="強調表示する系列インデックス (0始まり・円グラフでは指定不可)",
+    )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
-        """Validate series lengths match categories, and enforce single series for pie charts."""
+        """Validate series lengths, pie single-series rule, and highlight series index."""
         expected_len = len(self.categories)
         for s in self.series:
             if len(s.values) != expected_len:
@@ -52,6 +69,13 @@ class Core30Payload(BasePayload):
                 )
         if self.chart_type == "pie" and len(self.series) != 1:
             raise ValueError(f"Pie chart requires 1 series, got {len(self.series)}.")
+        if self.highlight_series_index is not None:
+            if self.chart_type == "pie":
+                raise ValueError("highlight_series_index is not supported for pie charts.")
+            if self.highlight_series_index >= len(self.series):
+                raise ValueError(
+                    f"highlight_series_index ({self.highlight_series_index}) out of bounds."
+                )
         return self
 
 
@@ -61,6 +85,7 @@ SAMPLE_SERIES_MULTIPLIER: Final[int] = 10
 def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
     return {
         "chart_type": "column",
+        "unit": "億円",
         "categories": [f"Q{q}" for q in range(1, num_q + 1)],
         "series": [
             {
@@ -78,10 +103,10 @@ SPEC = TemplateSpec(
     summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
     sample_payload=_chart_sample(6, 4),
     extra_sample_payloads=[
-        {**_chart_sample(4, 1), "chart_type": "pie"},
-        {**_chart_sample(4, 2), "chart_type": "line"},
-        {**_chart_sample(4, 3), "chart_type": "stacked_column"},
-        {**_chart_sample(4, 3), "chart_type": "stacked_bar"},
+        {**_chart_sample(4, 1), "chart_type": "pie", "unit": "%"},
+        {**_chart_sample(4, 2), "chart_type": "line", "highlight_series_index": 1},
+        {**_chart_sample(4, 3), "chart_type": "stacked_column", "highlight_series_index": 2},
+        {**_chart_sample(4, 3), "chart_type": "stacked_bar", "highlight_series_index": 0},
     ],
     invalid_sample_payloads=[
         {
@@ -94,9 +119,26 @@ SPEC = TemplateSpec(
             "categories": ["A", "B"],
             "series": [{"name": "S1", "values": [1.0, 2.0]}, {"name": "S2", "values": [3.0, 4.0]}],
         },
+        {
+            "chart_type": "pie",
+            "categories": ["A", "B"],
+            "series": [{"name": "S1", "values": [1.0, 2.0]}],
+            "highlight_series_index": 0,
+        },
+        {
+            "chart_type": "column",
+            "categories": ["Q1", "Q2"],
+            "series": [
+                {"name": "S1", "values": [1.0, 2.0]},
+                {"name": "S2", "values": [3.0, 4.0]},
+            ],
+            "highlight_series_index": 2,
+        },
     ],
 )
 
+UNIT_HEIGHT: Final[Length] = Inches(0.240)
+UNIT_GAP: Final[Length] = Inches(0.040)
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
     {
         "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
@@ -110,20 +152,44 @@ CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
 SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
     "primary",
     "secondary",
-    "accent",
     "secondary_light",
     "text_muted",
     "border",
+    "highlight_bg",
 )
 
 
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
-    """Render a native OpenXML chart within the bounding box."""
+    """Render a native OpenXML chart with optional unit label and highlighted series."""
+    if payload.unit:
+        unit_box, chart_box = box.split_vertical_top(UNIT_HEIGHT, UNIT_GAP)
+        ShapeBuilder.add_styled_textbox(
+            slide,
+            unit_box,
+            ParagraphSpec(
+                f"(単位: {payload.unit})",
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                alignment=PP_ALIGN.RIGHT,
+                max_lines=1,
+            ),
+        )
+    else:
+        chart_box = box
+
+    if payload.highlight_series_index is not None:
+        series_colors: tuple[ColorKey, ...] = tuple(
+            "accent" if idx == payload.highlight_series_index else key
+            for idx, key in enumerate(SERIES_COLOR_KEYS)
+        )
+    else:
+        series_colors = SERIES_COLOR_KEYS
+
     ShapeBuilder.add_chart(
         slide=slide,
         chart_type=CHART_TYPE_MAP[payload.chart_type],
-        box=box,
+        box=chart_box,
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],
-        series_colors=SERIES_COLOR_KEYS,
+        series_colors=series_colors,
     )

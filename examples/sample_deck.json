@@ -15,7 +15,6 @@
       "template_id": "CORE-02",
       "title": "Agenda / Section — 標準サンプル",
       "subtitle": "AGENDA / SECTION",
-      "lead_text": "目次・セクション中扉・現在地ハイライト (1〜5項目)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-02 サンプル)",
       "payload": {
         "items": [
@@ -57,14 +56,13 @@
       "template_id": "CORE-03",
       "title": "Executive Summary — 標準サンプル",
       "subtitle": "EXECUTIVE SUMMARY",
-      "lead_text": "統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-03 サンプル)",
       "payload": {
         "conclusion_label": "統括結論・提言",
         "conclusion": "基幹データ基盤のクラウド統合とガバナンス刷新により、意思決定リードタイムを半減する",
         "pillars": [
           {
-            "badge": "PILLAR 01",
+            "badge": "PILLAR 1",
             "title": "戦略の柱 1: 領域最適化",
             "points": [
               "サイロ化された部門データの統合連携 (根拠1-1)",
@@ -74,7 +72,7 @@
             "is_highlighted": true
           },
           {
-            "badge": "PILLAR 02",
+            "badge": "PILLAR 2",
             "title": "戦略の柱 2: 領域最適化",
             "points": [
               "サイロ化された部門データの統合連携 (根拠2-1)",
@@ -84,7 +82,7 @@
             "is_highlighted": false
           },
           {
-            "badge": "PILLAR 03",
+            "badge": "PILLAR 3",
             "title": "戦略の柱 3: 領域最適化",
             "points": [
               "サイロ化された部門データの統合連携 (根拠3-1)",
@@ -94,7 +92,7 @@
             "is_highlighted": false
           },
           {
-            "badge": "PILLAR 04",
+            "badge": "PILLAR 4",
             "title": "戦略の柱 4: 領域最適化",
             "points": [
               "サイロ化された部門データの統合連携 (根拠4-1)",
@@ -111,7 +109,6 @@
       "template_id": "CORE-10",
       "title": "Data Table — 標準サンプル",
       "subtitle": "DATA TABLE",
-      "lead_text": "可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え",
       "footnote": "出典: 社内データ基盤統括部 (CORE-10 サンプル)",
       "payload": {
         "headers": [
@@ -187,34 +184,53 @@
       "template_id": "CORE-20",
       "title": "Process Flow — 標準サンプル",
       "subtitle": "PROCESS FLOW",
-      "lead_text": "時系列・業務ステップ・フェーズ移行 (2〜5段階)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-20 サンプル)",
       "payload": {
         "steps": [
           {
             "step_number": 1,
             "title": "工程 1: 基盤構築",
-            "description": "第1群の自動デプロイと監視確立"
+            "points": [
+              "第1群の自動デプロイと監視確立 (項目1)",
+              "第1群の自動デプロイと監視確立 (項目2)",
+              "第1群の自動デプロイと監視確立 (項目3)"
+            ]
           },
           {
             "step_number": 2,
             "title": "工程 2: 基盤構築",
-            "description": "第2群の自動デプロイと監視確立"
+            "points": [
+              "第2群の自動デプロイと監視確立 (項目1)",
+              "第2群の自動デプロイと監視確立 (項目2)",
+              "第2群の自動デプロイと監視確立 (項目3)"
+            ]
           },
           {
             "step_number": 3,
             "title": "工程 3: 基盤構築",
-            "description": "第3群の自動デプロイと監視確立"
+            "points": [
+              "第3群の自動デプロイと監視確立 (項目1)",
+              "第3群の自動デプロイと監視確立 (項目2)",
+              "第3群の自動デプロイと監視確立 (項目3)"
+            ]
           },
           {
             "step_number": 4,
             "title": "工程 4: 基盤構築",
-            "description": "第4群の自動デプロイと監視確立"
+            "points": [
+              "第4群の自動デプロイと監視確立 (項目1)",
+              "第4群の自動デプロイと監視確立 (項目2)",
+              "第4群の自動デプロイと監視確立 (項目3)"
+            ]
           },
           {
             "step_number": 5,
             "title": "工程 5: 基盤構築",
-            "description": "第5群の自動デプロイと監視確立"
+            "points": [
+              "第5群の自動デプロイと監視確立 (項目1)",
+              "第5群の自動デプロイと監視確立 (項目2)",
+              "第5群の自動デプロイと監視確立 (項目3)"
+            ]
           }
         ]
       },
@@ -224,7 +240,6 @@
       "template_id": "CORE-25",
       "title": "Timeline / Roadmap — 標準サンプル",
       "subtitle": "TIMELINE / ROADMAP",
-      "lead_text": "横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-25 サンプル)",
       "payload": {
         "track_header": "領域 / テーマ",
@@ -354,10 +369,10 @@
       "template_id": "CORE-30",
       "title": "Native Chart — 標準サンプル",
       "subtitle": "NATIVE CHART",
-      "lead_text": "OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "payload": {
         "chart_type": "column",
+        "unit": "億円",
         "categories": [
           "Q1",
           "Q2",
@@ -419,30 +434,33 @@
       "template_id": "CORE-40",
       "title": "2x2 Matrix — 標準サンプル",
       "subtitle": "2X2 MATRIX",
-      "lead_text": "縦軸・横軸ラベル付き4象限ポジショニングマップ",
       "footnote": "出典: 社内データ基盤統括部 (CORE-40 サンプル)",
       "payload": {
-        "x_axis_label": "移行難易度",
+        "x_axis_label": "実現容易性",
         "y_axis_label": "戦略貢献度",
         "top_left": {
           "title": "重点投資",
           "description": "中長期の競争優位性を確立する基盤投資",
-          "badge": "P1"
+          "badge": "P1",
+          "is_highlighted": false
         },
         "top_right": {
           "title": "最優先推進",
           "description": "直ちに全社展開するコア施策",
-          "badge": "P0"
+          "badge": "P0",
+          "is_highlighted": true
         },
         "bottom_left": {
           "title": "段階的縮退",
           "description": "老朽化オンプレミス資産の計画的廃棄",
-          "badge": "P3"
+          "badge": "P3",
+          "is_highlighted": false
         },
         "bottom_right": {
           "title": "クイックウィン",
           "description": "短期で投資回収が可能な改善施策",
-          "badge": "P2"
+          "badge": "P2",
+          "is_highlighted": false
         }
       },
       "split_ratio": "50:50"
@@ -451,7 +469,6 @@
       "template_id": "CORE-50",
       "title": "Visual Guide Frame — 標準サンプル",
       "subtitle": "VISUAL GUIDE FRAME",
-      "lead_text": "手動図解・スクショ貼付用ガイド枠＋下部キャプション",
       "footnote": "出典: 社内データ基盤統括部 (CORE-50 サンプル)",
       "payload": {
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
@@ -463,7 +480,6 @@
       "template_id": "CORE-60",
       "title": "KPI Summary Cards — 標準サンプル",
       "subtitle": "KPI SUMMARY CARDS",
-      "lead_text": "重要指標ビッグナンバー並列カード (2〜4枚)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-60 サンプル)",
       "payload": {
         "metrics": [
@@ -502,7 +518,6 @@
       "template_id": "CORE-70",
       "title": "Comparison Box — 標準サンプル",
       "subtitle": "COMPARISON BOX",
-      "lead_text": "Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-70 サンプル)",
       "payload": {
         "left_column": {
@@ -528,7 +543,8 @@
             "全社リアルタイムAPI連携の実現 (施策5)"
           ],
           "is_highlighted": true
-        }
+        },
+        "show_transition_arrow": true
       },
       "split_ratio": "50:50"
     },
@@ -536,49 +552,48 @@
       "template_id": "CORE-80",
       "title": "Waterfall Chart — 標準サンプル",
       "subtitle": "WATERFALL CHART",
-      "lead_text": "累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-80 サンプル)",
       "payload": {
-        "unit": "億円",
+        "unit": "百万円",
         "steps": [
           {
-            "label": "前期売上高",
-            "value": 500.0,
+            "label": "期首営業利益",
+            "value": 1200.0,
             "is_total": true
           },
           {
-            "label": "既存事業伸長",
-            "value": 120.0,
-            "is_total": false
-          },
-          {
-            "label": "新規クラウド",
-            "value": 85.0,
+            "label": "一時構造改革",
+            "value": -1800.0,
             "is_total": false
           },
           {
             "label": "原材料高騰",
-            "value": -45.0,
+            "value": -450.0,
+            "is_total": false
+          },
+          {
+            "label": "既存事業伸長",
+            "value": 1400.0,
+            "is_total": false
+          },
+          {
+            "label": "新規クラウド",
+            "value": 950.0,
             "is_total": false
           },
           {
             "label": "為替変動影響",
-            "value": -25.0,
-            "is_total": false
-          },
-          {
-            "label": "人件費見直し",
-            "value": -30.0,
+            "value": -250.0,
             "is_total": false
           },
           {
             "label": "業務効率化",
-            "value": 40.0,
+            "value": 400.0,
             "is_total": false
           },
           {
             "label": "当期着地予測",
-            "value": 645.0,
+            "value": 1450.0,
             "is_total": true
           }
         ]
@@ -589,7 +604,6 @@
       "template_id": "CORE-90",
       "title": "Structured Takeaways — 標準サンプル",
       "subtitle": "STRUCTURED TAKEAWAYS",
-      "lead_text": "事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-90 サンプル)",
       "payload": {
         "blocks": [
@@ -628,7 +642,6 @@
       "template_id": "CORE-10",
       "title": "左右分割: Data Table × Process Flow",
       "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-10（Data Table）、右ペインに CORE-20（Process Flow）を並列配置。",
       "footnote": "出典: 左右分割レイアウト (CORE-10 × CORE-20)",
       "payload": {
         "headers": [
@@ -704,27 +717,34 @@
           {
             "step_number": 1,
             "title": "工程 1: 基盤構築",
-            "description": "第1群の自動デプロイと監視確立"
+            "points": [
+              "第1群の自動デプロイと監視確立 (項目1)",
+              "第1群の自動デプロイと監視確立 (項目2)"
+            ]
           },
           {
             "step_number": 2,
             "title": "工程 2: 基盤構築",
-            "description": "第2群の自動デプロイと監視確立"
+            "points": [
+              "第2群の自動デプロイと監視確立 (項目1)",
+              "第2群の自動デプロイと監視確立 (項目2)"
+            ]
           },
           {
             "step_number": 3,
             "title": "工程 3: 基盤構築",
-            "description": "第3群の自動デプロイと監視確立"
+            "points": [
+              "第3群の自動デプロイと監視確立 (項目1)",
+              "第3群の自動デプロイと監視確立 (項目2)"
+            ]
           },
           {
             "step_number": 4,
             "title": "工程 4: 基盤構築",
-            "description": "第4群の自動デプロイと監視確立"
-          },
-          {
-            "step_number": 5,
-            "title": "工程 5: 基盤構築",
-            "description": "第5群の自動デプロイと監視確立"
+            "points": [
+              "第4群の自動デプロイと監視確立 (項目1)",
+              "第4群の自動デプロイと監視確立 (項目2)"
+            ]
           }
         ]
       },
@@ -734,10 +754,10 @@
       "template_id": "CORE-30",
       "title": "左右分割: Native Chart × Visual Guide Frame",
       "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-30（Native Chart）、右ペインに CORE-50（Visual Guide Frame）を並列配置。",
       "footnote": "出典: 左右分割レイアウト (CORE-30 × CORE-50)",
       "payload": {
         "chart_type": "column",
+        "unit": "億円",
         "categories": [
           "Q1",
           "Q2",
@@ -804,7 +824,6 @@
       "template_id": "CORE-60",
       "title": "左右分割: KPI Summary Cards × Comparison Box",
       "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-60（KPI Summary Cards）、右ペインに CORE-70（Comparison Box）を並列配置。",
       "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-70)",
       "payload": {
         "metrics": [
@@ -862,7 +881,8 @@
             "全社リアルタイムAPI連携の実現 (施策5)"
           ],
           "is_highlighted": true
-        }
+        },
+        "show_transition_arrow": true
       },
       "split_ratio": "50:50"
     },
@@ -870,7 +890,6 @@
       "template_id": "CORE-90",
       "title": "左右分割: Structured Takeaways × Data Table",
       "subtitle": "SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-90（Structured Takeaways）、右ペインに CORE-10（Data Table）を並列配置。",
       "footnote": "出典: 左右分割レイアウト (CORE-90 × CORE-10)",
       "payload": {
         "blocks": [
@@ -976,10 +995,9 @@
     },
     {
       "template_id": "CORE-10",
-      "title": "非対称分割 (60:40): Data Table × Visual Guide Frame",
+      "title": "60:40分割: Data Table × Visual Guide Frame",
       "subtitle": "ASYMMETRIC SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-10（Data Table）、右ペインに CORE-50（Visual Guide Frame）を並列配置。",
-      "footnote": "出典: 非対称分割 (60:40)レイアウト (CORE-10 × CORE-50)",
+      "footnote": "出典: 60:40分割レイアウト (CORE-10 × CORE-50)",
       "payload": {
         "headers": [
           "指標 1",
@@ -1057,36 +1075,42 @@
     },
     {
       "template_id": "CORE-20",
-      "title": "非対称分割 (60:40): Process Flow × Structured Takeaways",
+      "title": "60:40分割: Process Flow × Structured Takeaways",
       "subtitle": "ASYMMETRIC SPLIT LAYOUT",
-      "lead_text": "左ペインに CORE-20（Process Flow）、右ペインに CORE-90（Structured Takeaways）を並列配置。",
-      "footnote": "出典: 非対称分割 (60:40)レイアウト (CORE-20 × CORE-90)",
+      "footnote": "出典: 60:40分割レイアウト (CORE-20 × CORE-90)",
       "payload": {
         "steps": [
           {
             "step_number": 1,
             "title": "工程 1: 基盤構築",
-            "description": "第1群の自動デプロイと監視確立"
+            "points": [
+              "第1群の自動デプロイと監視確立 (項目1)",
+              "第1群の自動デプロイと監視確立 (項目2)"
+            ]
           },
           {
             "step_number": 2,
             "title": "工程 2: 基盤構築",
-            "description": "第2群の自動デプロイと監視確立"
+            "points": [
+              "第2群の自動デプロイと監視確立 (項目1)",
+              "第2群の自動デプロイと監視確立 (項目2)"
+            ]
           },
           {
             "step_number": 3,
             "title": "工程 3: 基盤構築",
-            "description": "第3群の自動デプロイと監視確立"
+            "points": [
+              "第3群の自動デプロイと監視確立 (項目1)",
+              "第3群の自動デプロイと監視確立 (項目2)"
+            ]
           },
           {
             "step_number": 4,
             "title": "工程 4: 基盤構築",
-            "description": "第4群の自動デプロイと監視確立"
-          },
-          {
-            "step_number": 5,
-            "title": "工程 5: 基盤構築",
-            "description": "第5群の自動デプロイと監視確立"
+            "points": [
+              "第4群の自動デプロイと監視確立 (項目1)",
+              "第4群の自動デプロイと監視確立 (項目2)"
+            ]
           }
         ]
       },

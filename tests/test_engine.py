@@ -262,7 +262,7 @@ def test_slide_definition_and_deck_rejections() -> None:
                 "payload": TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
                 hdr: "H",
             }
-            for hdr in ("title", "subtitle", "lead_text", "footnote")
+            for hdr in ("title", "subtitle", "footnote")
         ),
         {**base_split, "template_id": no_split_tid, "payload": no_split_payload},
         {**base_split, "right_template_id": no_split_tid, "right_payload": no_split_payload},
@@ -364,11 +364,11 @@ def test_plugin_dual_validation(tid: str) -> None:
 
 
 def test_standard_frame_geometry_and_typography() -> None:
-    """Verify standard header/lead/footer containment, non-overlap with body box, and token typography."""
+    """Verify standard header/footer containment, non-overlap with body box, and token typography."""
     slide = controller.add_clean_slide(controller.create_presentation())
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
     body_box = controller.render_standard_frame(
-        slide, "標題", "SUBTITLE", "要約リード文", "出典: 社内試算 (2026年11月)"
+        slide, "標題", "SUBTITLE", "出典: 社内試算 (2026年11月)"
     )
     shapes: list[Any] = list(slide.shapes)
     assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")

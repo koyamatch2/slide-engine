@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -10,6 +12,7 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
+    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -29,6 +32,7 @@ class MatrixQuadrant(BasePayload):
     badge: SafeText | None = Field(
         default=None, description="象限識別バッジ (P0等)", json_schema_extra={"quota": [6, 4]}
     )
+    is_highlighted: bool = Field(default=False, description="最重要象限の強調表示フラグ")
 
 
 class Core40Payload(BasePayload):
@@ -43,7 +47,7 @@ class Core40Payload(BasePayload):
 
 
 _SAMPLE_CORE40: dict[str, Any] = {
-    "x_axis_label": "移行難易度",
+    "x_axis_label": "実現容易性",
     "y_axis_label": "戦略貢献度",
     "top_left": {
         "title": "重点投資",
@@ -54,6 +58,7 @@ _SAMPLE_CORE40: dict[str, Any] = {
         "title": "最優先推進",
         "badge": "P0",
         "description": "直ちに全社展開するコア施策",
+        "is_highlighted": True,
     },
     "bottom_left": {
         "title": "段階的縮退",
@@ -81,6 +86,16 @@ AXIS_GAP: Final[Length] = Inches(0.100)
 AXIS_LINE_THICKNESS: Final[Length] = Inches(0.025)
 AXIS_LINE_GAP: Final[Length] = Inches(0.060)
 Y_AXIS_MAX_LINES: Final[int] = 3
+QUADRANT_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
+    {
+        True: CardStyle(
+            border_color="accent",
+            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+            header_bg="accent",
+        ),
+        False: CardStyle(),
+    }
+)
 
 
 def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> None:
@@ -97,7 +112,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         y_label_box,
         [
             ParagraphSpec(
-                "▲",
+                "▲ 高",
                 SlideMaster.FONT_PT_SUBTITLE,
                 "secondary",
                 bold=True,
@@ -111,7 +126,16 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                 "secondary",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
+                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                 max_lines=Y_AXIS_MAX_LINES,
+            ),
+            ParagraphSpec(
+                "▼ 低",
+                SlideMaster.FONT_PT_SUBTITLE,
+                "secondary",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                is_heading=True,
             ),
         ],
         vertical_anchor=MSO_ANCHOR.MIDDLE,
@@ -123,7 +147,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         slide,
         x_label_box,
         ParagraphSpec(
-            f"{payload.x_axis_label}  ▶",
+            f"低 ◀  {payload.x_axis_label}  ▶ 高",
             SlideMaster.FONT_PT_SUBTITLE,
             "secondary",
             bold=True,
@@ -153,4 +177,5 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                 ),
             ],
             [ParagraphSpec(quad.description, SlideMaster.FONT_PT_BODY, "text_dark")],
+            style=QUADRANT_STYLES[quad.is_highlighted],
         )

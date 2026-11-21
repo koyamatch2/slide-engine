@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field
 
@@ -52,17 +52,29 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
         border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
         dashed=True,
     )
-    ShapeBuilder.add_styled_textbox(
+    ShapeBuilder.add_styled_paragraph_stack(
         slide,
-        frame_box,
-        ParagraphSpec(
-            f"[ 画像・図解配置エリア: {payload.placeholder_label} ]",
-            SlideMaster.FONT_PT_CARD_TITLE,
-            "text_muted",
-            bold=True,
-            alignment=PP_ALIGN.CENTER,
-            max_lines=1,
-        ),
+        frame_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y),
+        [
+            ParagraphSpec(
+                "[ 画像・図解配置エリア ]",
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+                is_heading=True,
+            ),
+            ParagraphSpec(
+                payload.placeholder_label,
+                SlideMaster.FONT_PT_CARD_TITLE,
+                "text_muted",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                max_lines=3,
+            ),
+        ],
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
     )
     if caption_box is not None:
         ShapeBuilder.add_styled_textbox(

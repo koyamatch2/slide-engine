@@ -58,7 +58,7 @@ def _pillar_sample(num_pillars: int) -> dict[str, Any]:
         "conclusion": "基幹データ基盤のクラウド統合とガバナンス刷新により、意思決定リードタイムを半減する",
         "pillars": [
             {
-                "badge": f"PILLAR 0{i}",
+                "badge": f"PILLAR {i}",
                 "title": f"戦略の柱 {i}: 領域最適化",
                 "points": [
                     f"サイロ化された部門データの統合連携 (根拠{i}-1)",
@@ -84,7 +84,7 @@ SPEC = TemplateSpec(
 CONCLUSION_HEIGHT: Final[Length] = Inches(1.000)
 CONCLUSION_GAP: Final[Length] = Inches(0.220)
 CONCLUSION_ACCENT_WIDTH: Final[Length] = Inches(0.080)
-PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.600)
+PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.820)
 
 CONCLUSION_CARD_STYLE: Final[CardStyle] = CardStyle(
     bg_color="highlight_bg",
@@ -158,6 +158,7 @@ def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> No
                     SlideMaster.FONT_PT_CARD_TITLE,
                     "text_light",
                     bold=True,
+                    max_lines=2,
                     is_heading=True,
                 ),
             ],

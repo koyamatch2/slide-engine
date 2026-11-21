@@ -69,6 +69,7 @@ SPEC = TemplateSpec(
 )
 
 BLOCK_ACCENT_WIDTH: Final[Length] = Inches(0.070)
+BLOCK_GAP_Y: Final[Length] = Inches(0.100)
 DENSE_POINT_THRESHOLD: Final[int] = 3
 
 
@@ -104,9 +105,8 @@ BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
 
 def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> None:
     """Render vertically stacked key message blocks with left accent bars."""
-    gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * SlideMaster.MAX_GAP_Y_RATIO)
+    gap_y = clamp_length(BLOCK_GAP_Y, max_val=box.height * SlideMaster.MAX_GAP_Y_RATIO)
     rows = box.sub_grid(len(payload.blocks), 1, Inches(0), gap_y)
-    is_narrow = box.width < SlideMaster.CONTENT_BOX.width
 
     for block, row_box in zip(payload.blocks, rows, strict=True):
         style = BLOCK_STYLES[block.is_highlighted]
@@ -115,9 +115,7 @@ def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> No
 
         last_idx = len(block.points) - 1
         bullet_gap = (
-            None
-            if is_narrow and len(block.points) >= DENSE_POINT_THRESHOLD
-            else SlideMaster.SPACE_AFTER_BODY_PT
+            None if len(block.points) >= DENSE_POINT_THRESHOLD else SlideMaster.SPACE_AFTER_BODY_PT
         )
         ShapeBuilder.add_styled_card(
             slide,

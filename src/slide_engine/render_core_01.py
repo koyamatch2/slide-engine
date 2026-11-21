@@ -25,7 +25,9 @@ class Core01Payload(BasePayload):
     """Payload for Cover slide (CORE-01)."""
 
     title: SafeText = Field(description="表紙メインタイトル")
-    subtitle: SafeText | None = Field(default=None, description="表紙サブタイトル")
+    subtitle: SafeText | None = Field(
+        default=None, description="表紙サブタイトル", json_schema_extra={"quota": [50, 40]}
+    )
     presenter: SafeText | None = Field(default=None, description="発表者・所属部署名")
     date_str: SafeText | None = Field(
         default=None, description="発表日付・版数表記", json_schema_extra={"quota": [20, 14]}

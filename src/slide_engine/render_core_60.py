@@ -38,7 +38,7 @@ class KpiMetric(BasePayload):
         description="数値単位表記 (億円, %等)",
         json_schema_extra={"quota": [6, 4]},
     )
-    label: SafeText = Field(description="KPI指標名ラベル", json_schema_extra={"quota": [18, 16]})
+    label: SafeText = Field(description="KPI指標名ラベル", json_schema_extra={"quota": [16, 14]})
     trend: SafeText | None = Field(
         default=None,
         description="トレンド比較ラベル (前年比等)",
@@ -128,7 +128,7 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
             [
                 ParagraphSpec(
                     metric.label,
-                    SlideMaster.FONT_PT_CAPTION,
+                    SlideMaster.FONT_PT_SUBTITLE,
                     "text_muted",
                     bold=True,
                     alignment=PP_ALIGN.CENTER,

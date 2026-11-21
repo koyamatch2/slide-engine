@@ -16,13 +16,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
 
 from pptx import Presentation
-from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
 from pptx.util import Inches, Length
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -76,7 +74,6 @@ _LAYOUT_SPECS: Final[Mapping[SlideLayoutType, tuple[tuple[str, ...], int]]] = Ma
 _MS_PER_SECOND: Final[float] = 1000.0
 _REPO_ASSETS_DIR: Final[Path] = Path(__file__).resolve().parent.parent.parent / "assets"
 _HEADER_RULE_OFFSET: Final[Length] = Inches(0.040)
-_LEAD_ACCENT_WIDTH: Final[Length] = Inches(0.070)
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.MARGIN_LEFT,
     SlideMaster.MARGIN_TOP,
@@ -137,10 +134,9 @@ def render_standard_frame(
     slide: Slide,
     title: str | None,
     subtitle: str | None,
-    lead_text: str | None,
     footnote: str | None,
 ) -> BoundingBox:
-    """Render header, optional lead text, divider rule, and optional footer; return body box."""
+    """Render header, divider rule, and optional footer; return body box."""
     sub = subtitle.upper() if subtitle else None
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
@@ -159,31 +155,12 @@ def render_standard_frame(
                 SlideMaster.FONT_PT_SLIDE_TITLE,
                 "primary",
                 bold=True,
-                max_lines=2,
+                max_lines=1,
                 is_heading=True,
             ),
         ),
     )
     ShapeBuilder.add_rect(slide, _HEADER_RULE_BOX, "border")
-    lead_box, body_box = SlideMaster.get_body_box_with_lead(bool(lead_text))
-    if lead_box is not None:
-        accent_box, lead_bg_box = lead_box.split_horizontal_left(_LEAD_ACCENT_WIDTH, Length(0))
-        ShapeBuilder.add_rect(slide, accent_box, "primary")
-        lead_spec = ParagraphSpec(
-            lead_text,
-            SlideMaster.FONT_PT_LEAD,
-            "primary",
-            bold=True,
-            max_lines=1,
-        )
-        ShapeBuilder.add_styled_card(
-            slide,
-            lead_bg_box,
-            (lead_spec,),
-            style=CardStyle(
-                bg_color="bg_light", border_color=None, vertical_anchor=MSO_ANCHOR.MIDDLE
-            ),
-        )
     if footnote:
         ShapeBuilder.add_styled_textbox(
             slide,
@@ -195,7 +172,7 @@ def render_standard_frame(
                 max_lines=1,
             ),
         )
-    return body_box
+    return SlideMaster.CONTENT_BOX
 
 
 @cache
@@ -243,9 +220,7 @@ def _render_slide(
     spec = registry[slide_def.template_id]
     slide = add_clean_slide(prs, spec.layout_type)
     body_box = (
-        render_standard_frame(
-            slide, slide_def.title, slide_def.subtitle, slide_def.lead_text, slide_def.footnote
-        )
+        render_standard_frame(slide, slide_def.title, slide_def.subtitle, slide_def.footnote)
         if spec.renders_header
         else SlideMaster.FULL_CONTENT_BOX
     )

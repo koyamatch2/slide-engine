@@ -100,24 +100,24 @@ SPEC = TemplateSpec(
     description="Waterfall Chart",
     summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続)",
     sample_payload={
-        "unit": "億円",
+        "unit": "百万円",
         "steps": [
-            *_BASE_STEPS,
-            {"label": "原材料高騰", "value": -45.0, "is_total": False},
-            {"label": "為替変動影響", "value": -25.0, "is_total": False},
-            {"label": "人件費見直し", "value": -30.0, "is_total": False},
-            {"label": "業務効率化", "value": 40.0, "is_total": False},
-            {"label": "当期着地予測", "value": 645.0, "is_total": True},
+            {"label": "期首営業利益", "value": 1200.0, "is_total": True},
+            {"label": "一時構造改革", "value": -1800.0, "is_total": False},
+            {"label": "原材料高騰", "value": -450.0, "is_total": False},
+            {"label": "既存事業伸長", "value": 1400.0, "is_total": False},
+            {"label": "新規クラウド", "value": 950.0, "is_total": False},
+            {"label": "為替変動影響", "value": -250.0, "is_total": False},
+            {"label": "業務効率化", "value": 400.0, "is_total": False},
+            {"label": "当期着地予測", "value": 1450.0, "is_total": True},
         ],
     },
     extra_sample_payloads=[
         {
             "unit": "億円",
             "steps": [
-                {"label": "期首残高", "value": 100.0, "is_total": True},
-                {"label": "一時費用", "value": -160.0, "is_total": False},
-                {"label": "事業改善", "value": 90.0, "is_total": False},
-                {"label": "期末残高", "value": 30.0, "is_total": True},
+                *_BASE_STEPS,
+                {"label": "当期着地予測", "value": 705.0, "is_total": True},
             ],
         }
     ],
@@ -132,6 +132,8 @@ SPEC = TemplateSpec(
     ],
 )
 
+UNIT_H: Final[Length] = Inches(0.240)
+UNIT_GAP_Y: Final[Length] = Inches(0.040)
 VAL_H: Final[Length] = Inches(0.350)
 LABEL_H: Final[Length] = Inches(0.450)
 MIN_BAR_H: Final[Length] = Inches(0.040)
@@ -175,16 +177,20 @@ def _classify_step_kind(step: WaterfallStep) -> _StepKind:
     return _StepKind.POSITIVE if step.value >= 0 else _StepKind.NEGATIVE
 
 
-def _format_step_value(value: float, kind: _StepKind, unit: str | None) -> str:
-    """Format step value as signed string with unit without precision loss."""
-    num = f"{int(value)}" if value.is_integer() else f"{value:g}"
-    val_str = f"{num}{unit}" if unit else num
-    return f"+{val_str}" if (kind is _StepKind.POSITIVE and value > 0) else val_str
+def _format_step_value(value: float, kind: _StepKind) -> str:
+    """Format step value as signed comma-grouped string without precision loss."""
+    if value.is_integer():
+        num = f"{int(value):,}"
+    else:
+        raw = f"{value:g}"
+        int_part, sep, frac_part = raw.partition(".")
+        sign = "-" if int_part.startswith("-") else ""
+        digits = int_part.removeprefix("-")
+        num = f"{sign}{int(digits):,}.{frac_part}" if sep and digits.isdigit() else raw
+    return f"+{num}" if (kind is _StepKind.POSITIVE and value > 0) else num
 
 
-def _normalize_steps(
-    steps: Sequence[WaterfallStep], unit: str | None
-) -> tuple[list[_NormalizedStep], float, float]:
+def _normalize_steps(steps: Sequence[WaterfallStep]) -> tuple[list[_NormalizedStep], float, float]:
     """Normalize steps into classified spans and compute min/max scaling bounds."""
     max_v = 0.0
     min_v = 0.0
@@ -200,7 +206,7 @@ def _normalize_steps(
                 end_val=span.end_val,
                 is_upward=span.step.value >= 0,
                 bar_color=STEP_BAR_COLORS[kind],
-                value_text=_format_step_value(span.step.value, kind, unit),
+                value_text=_format_step_value(span.step.value, kind),
             )
         )
     return normalized, max_v, min_v
@@ -249,51 +255,90 @@ def _resolve_step_geometry(
     return _StepGeometry(bar_top, bar_h, conn_y)
 
 
+def _draw_gap_lines(
+    slide: Slide,
+    col_right: Length,
+    gap_x: Length,
+    conn_y: Length,
+    zero_y: Length | None,
+) -> None:
+    ShapeBuilder.add_rect(
+        slide, BoundingBox(col_right, conn_y, gap_x, CONNECTOR_THICKNESS), "border"
+    )
+    if zero_y is None:
+        return
+    rule_h = SlideMaster.RULE_THICKNESS
+    if zero_y + rule_h <= conn_y or conn_y + CONNECTOR_THICKNESS <= zero_y:
+        ShapeBuilder.add_rect(slide, BoundingBox(col_right, zero_y, gap_x, rule_h), "text_muted")
+
+
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
-    """Render dynamic waterfall chart with baseline and top-aligned polarity labels."""
-    steps, max_v, min_v = _normalize_steps(payload.steps, payload.unit)
-    lbl_top = Length(box.bottom - LABEL_H)
-    chart_top = Length(box.top + VAL_H)
+    """Render dynamic waterfall chart with baseline, optional unit header, and zero reference."""
+    steps, max_v, min_v = _normalize_steps(payload.steps)
+    if payload.unit:
+        unit_box, plot_box = box.split_vertical_top(UNIT_H, UNIT_GAP_Y)
+        ShapeBuilder.add_styled_textbox(
+            slide,
+            unit_box,
+            ParagraphSpec(
+                f"(単位: {payload.unit})",
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                alignment=PP_ALIGN.RIGHT,
+                max_lines=1,
+            ),
+        )
+    else:
+        plot_box = box
+
+    lbl_top = Length(plot_box.bottom - LABEL_H)
+    chart_top = Length(plot_box.top + VAL_H)
     chart_bottom = Length(lbl_top - CHART_GAP_Y - SlideMaster.RULE_THICKNESS)
     usable_h = Length(chart_bottom - chart_top)
 
     ShapeBuilder.add_rect(
         slide,
-        BoundingBox(box.left, chart_bottom, box.width, SlideMaster.RULE_THICKNESS),
+        BoundingBox(plot_box.left, chart_bottom, plot_box.width, SlideMaster.RULE_THICKNESS),
         "text_muted",
     )
 
     val_range = max_v - min_v
     scale = float(usable_h / val_range) if val_range > 0.0 else 0.0
     origin_y = chart_top if val_range > 0.0 else Length(chart_top + int(usable_h / 2))
+    bounds = (chart_top, chart_bottom)
+    zero_y = (
+        clamp_length(
+            _value_to_y(0.0, max_v, scale, origin_y, bounds),
+            min_val=chart_top,
+            max_val=Length(chart_bottom - SlideMaster.RULE_THICKNESS),
+        )
+        if min_v < 0.0 < max_v
+        else None
+    )
 
-    gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=box.width * SlideMaster.MAX_GAP_X_RATIO)
-    cols = box.sub_grid(1, len(steps), gap_x)
+    gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=plot_box.width * SlideMaster.MAX_GAP_X_RATIO)
+    cols = plot_box.sub_grid(1, len(steps), gap_x)
 
     for idx, (col, step) in enumerate(zip(cols, steps, strict=True)):
-        geom = _resolve_step_geometry(step, scale, max_v, origin_y, (chart_top, chart_bottom))
+        geom = _resolve_step_geometry(step, scale, max_v, origin_y, bounds)
         bar_box = BoundingBox(col.left, geom.bar_top, col.width, geom.bar_h)
         ShapeBuilder.add_rect(slide, bar_box, step.bar_color)
 
-        labels: tuple[tuple[Length, Length, str, ColorKey], ...] = (
-            (Length(bar_box.top - VAL_H), VAL_H, step.value_text, step.bar_color),
-            (lbl_top, LABEL_H, step.label, "text_dark"),
+        labels: tuple[tuple[Length, Length, str, ColorKey, int], ...] = (
+            (Length(bar_box.top - VAL_H), VAL_H, step.value_text, step.bar_color, 1),
+            (lbl_top, LABEL_H, step.label, "text_dark", 2),
         )
-        for lbl_y, lbl_h, text, color in labels:
+        for lbl_y, lbl_h, text, color, max_lines in labels:
             spec = ParagraphSpec(
                 text,
                 SlideMaster.FONT_PT_CAPTION,
                 color,
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
-                max_lines=1,
+                max_lines=max_lines,
             )
             ShapeBuilder.add_styled_textbox(
                 slide, BoundingBox(col.left, lbl_y, col.width, lbl_h), spec
             )
         if idx < len(cols) - 1:
-            ShapeBuilder.add_rect(
-                slide,
-                BoundingBox(col.right, geom.conn_y, gap_x, CONNECTOR_THICKNESS),
-                "border",
-            )
+            _draw_gap_lines(slide, col.right, gap_x, geom.conn_y, zero_y)

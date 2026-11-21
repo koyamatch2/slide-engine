@@ -222,7 +222,7 @@ class SlideMaster:
     MARGIN_RIGHT: Final[Length] = Inches(0.500)
     MARGIN_TOP: Final[Length] = Inches(0.500)
     MARGIN_BOTTOM: Final[Length] = Inches(0.440)
-    HEADER_HEIGHT: Final[Length] = Inches(1.000)
+    HEADER_HEIGHT: Final[Length] = Inches(0.560)
     HEADER_BODY_GAP: Final[Length] = Inches(0.180)
     FOOTNOTE_GAP: Final[Length] = Inches(0.100)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
@@ -254,8 +254,6 @@ class SlideMaster:
         Length(SLIDE_HEIGHT - MARGIN_TOP * 2),
     )
 
-    LEAD_TEXT_HEIGHT: Final[Length] = Inches(0.500)
-    LEAD_TEXT_GAP: Final[Length] = Inches(0.160)
     GRID_GAP: Final[Length] = Inches(0.200)
     CARD_PADDING_X: Final[Length] = Inches(0.180)
     CARD_PADDING_Y: Final[Length] = Inches(0.120)
@@ -298,9 +296,8 @@ class SlideMaster:
 
     FONT_PT_COVER_TITLE: Final[float] = 32.0
     FONT_PT_COVER_SUB: Final[float] = 16.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 22.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 18.0
     FONT_PT_SUBTITLE: Final[float] = 11.0
-    FONT_PT_LEAD: Final[float] = 12.0
     FONT_PT_CARD_TITLE: Final[float] = 14.0
     FONT_PT_BODY: Final[float] = 12.0
     FONT_PT_TABLE_HEADER: Final[float] = 11.0
@@ -318,7 +315,6 @@ class SlideMaster:
             FONT_PT_COVER_SUB,
             FONT_PT_SLIDE_TITLE,
             FONT_PT_SUBTITLE,
-            FONT_PT_LEAD,
             FONT_PT_CARD_TITLE,
             FONT_PT_BODY,
             FONT_PT_TABLE_HEADER,
@@ -329,13 +325,6 @@ class SlideMaster:
             FONT_PT_KPI_SPLIT,
         }
     )
-
-    @classmethod
-    def get_body_box_with_lead(cls, has_lead_text: bool) -> tuple[BoundingBox | None, BoundingBox]:
-        """Compute bounding boxes for optional lead text and remaining body content."""
-        if not has_lead_text:
-            return None, cls.CONTENT_BOX
-        return cls.CONTENT_BOX.split_vertical_top(cls.LEAD_TEXT_HEIGHT, cls.LEAD_TEXT_GAP)
 
 
 @dataclass(frozen=True, slots=True)
@@ -656,12 +645,11 @@ class ShapeBuilder:
             else:
                 target.format.fill.solid()
                 target.format.fill.fore_color.rgb = color
-        if chart_type == XL_CHART_TYPE.PIE:
-            plot = chart.plots[0]
-            plot.has_data_labels = True
-            plot.data_labels.show_percentage = True
-            plot.data_labels.show_value = False
-            _set_chart_font(plot.data_labels.font)
+        plot = chart.plots[0]
+        plot.has_data_labels = True
+        plot.data_labels.show_percentage = chart_type == XL_CHART_TYPE.PIE
+        plot.data_labels.show_value = chart_type != XL_CHART_TYPE.PIE
+        _set_chart_font(plot.data_labels.font)
 
     @classmethod
     def add_chart(

@@ -368,11 +368,7 @@ def _sample_for_mode(spec: TemplateSpec, mode: LayoutMode) -> Mapping[str, Any]:
 
 def layout_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
     """Return the canonical bounding box for a template and layout mode."""
-    base_box = (
-        SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
-        if spec.renders_header
-        else SlideMaster.FULL_CONTENT_BOX
-    )
+    base_box = SlideMaster.CONTENT_BOX if spec.renders_header else SlideMaster.FULL_CONTENT_BOX
     if (split_cfg := _MODE_SPLITS[layout_mode]) is not None:
         weights, pane_idx = split_cfg
         return base_box.split_horizontal(*weights)[pane_idx]
@@ -420,7 +416,6 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
             header_slide,
             _encode_marker("title"),
             _encode_marker("subtitle"),
-            _encode_marker("lead_text"),
             _encode_marker("footnote"),
         ),
         "CORE-COMMON",
@@ -469,8 +464,8 @@ def _generate_rules_markdown(
     registry: Mapping[str, TemplateSpec], all_limits: Sequence[FieldLimit]
 ) -> str:
     hdr = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
-    t_lim, s_lim, l_lim, f_lim = hdr["title"], hdr["subtitle"], hdr["lead_text"], hdr["footnote"]
-    body_box = SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
+    t_lim, s_lim, f_lim = hdr["title"], hdr["subtitle"], hdr["footnote"]
+    body_box = SlideMaster.CONTENT_BOX
     body_w_in = body_box.width.inches
     body_h_in = body_box.height.inches
     no_hdr = [
@@ -491,17 +486,16 @@ def _generate_rules_markdown(
         "開発ツール（`src/slide_engine/devtools.py`）により、テンプレートの幾何寸法および固定フォントサイズから数学的に自動逆算された単一情報源（SSOT）である。",
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
-        f"1. **スライド共通フレーム（title, subtitle, lead_text, footnote）の厳格遵守{no_hdr_note}:**",
-        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt）:** 推奨 **{t_lim.rec_chars}** 字（上限 {t_lim.max_chars} 字 / 最大2行）。1行あたり約{t_lim.max_chars // 2}字を目安に、スライドのコアメッセージや結論を端的に提示せよ。",
+        f"1. **スライド共通フレーム（title, subtitle, footnote）の厳格遵守{no_hdr_note}:**",
+        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt）:** 推奨 **{t_lim.rec_chars}** 字（上限 {t_lim.max_chars} 字 / **1行厳守**）。スライドのコアメッセージや結論を1行で端的に提示せよ。",
         f"   - **`subtitle`（カテゴリ・トラッカー / {s_lim.font_pt:g}pt）:** 推奨 **{s_lim.rec_chars}** 字（上限 {s_lim.max_chars} 字 / 1行）。英大文字や章・アジェンダ名を簡潔に表記せよ。",
-        f"   - **`lead_text`（要約リード文 / {l_lim.font_pt:g}pt）:** 推奨 **{l_lim.rec_chars}** 字（上限 {l_lim.max_chars} 字 / **1行厳守**）。背景カードの縦幅制約から2行以上の折り返しは枠溢れを起こすため、エグゼクティブサマリーとして必ず1行に凝縮せよ。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 推奨 **{f_lim.rec_chars}** 字（上限 {f_lim.max_chars} 字 / **1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         "2. **推奨文字数（Recommended Chars）の遵守:**",
         (
             f"   各フィールドには見出し安全率{_HEADING_SAFETY:.0%}、"
             f"本文/セル安全率{_BODY_SAFETY:.0%}を適用した推奨文字数が定義されている。"
             "テキストはこの文字数以内に収まるよう簡潔に要約・執筆せよ。"
-            f"リード文（`lead_text`）配置時の実効ボディ領域（幅 {body_w_in:.3f} in × 高 {body_h_in:.3f} in）に基づき安全に逆算されている。"
+            f"標準フレーム（ヘッダー・フッター）配置時の実効ボディ領域（幅 {body_w_in:.3f} in × 高 {body_h_in:.3f} in）に基づき安全に逆算されている。"
         ),
         "3. **体言止めと箇条書きの徹底:**",
         "   日本語スライドでは冗長な助詞や語尾（「〜であります」「〜について検討する」等）を省き、端的な体言止めや短い名詞句で執筆せよ。",
@@ -544,7 +538,6 @@ def _build_deck(
                 template_id=tid,
                 title=f"{spec.description} — {single_suffix}" if spec.renders_header else None,
                 subtitle=spec.description.upper() if spec.renders_header else None,
-                lead_text=spec.summary_ja if spec.renders_header else None,
                 footnote=f"出典: 社内データ基盤統括部 ({tid} サンプル)"
                 if spec.renders_header
                 else None,
@@ -572,7 +565,7 @@ def _build_deck(
                 "60:40",
                 "split_wide",
                 "split_narrow",
-                "非対称分割 (60:40)",
+                "60:40分割",
             )
             for idx, right_tid in enumerate(
                 t for t in split_tids if registry[t].supports_narrow_pane
@@ -586,10 +579,6 @@ def _build_deck(
                 template_id=left_tid,
                 title=f"{tag}: {left_spec.description} × {right_spec.description}",
                 subtitle="SPLIT LAYOUT" if ratio == "50:50" else "ASYMMETRIC SPLIT LAYOUT",
-                lead_text=(
-                    f"左ペインに {left_tid}（{left_spec.description}）、"
-                    f"右ペインに {right_tid}（{right_spec.description}）を並列配置。"
-                ),
                 footnote=f"出典: {tag}レイアウト ({left_tid} × {right_tid})",
                 payload=payload_fn(left_tid, left_spec, l_mode),
                 right_template_id=right_tid,

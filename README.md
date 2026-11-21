@@ -134,7 +134,7 @@ docker compose run --rm engine \
 
 *(※旧バージョンの `--fail-on-fallback` オプション、Exit Code `4`、および `CORE-00` 退避スライド機能は廃止されました)*
 
-*(※**v2.0.0〜v2.1.0 仕様変更:** 左右余白の 0.500in 化、出典・注釈用固定フッター `footnote` の新設（`lead_text` も併用可能）、`CORE-30` の `categories` / `values` 要素数上限の 8→6 変更（以上 v2.0.0）、および `split_ratio`（`"50:50"` / `"60:40"` / `"40:60"`）と狭幅契約 `supports_narrow_pane` の追加（v2.1.0）を適用しています。)*
+*(※**v2.0.0〜v2.2.0 仕様変更:** 左右余白の 0.500in 化、出典・注釈用固定フッター `footnote` の新設、`CORE-30` の `categories` / `values` 要素数上限の 8→6 変更（v2.0.0）、`split_ratio`（`"50:50"` / `"60:40"` / `"40:60"`）と狭幅契約 `supports_narrow_pane` の追加（v2.1.0）、および `lead_text` の廃止と共通ヘッダー1行・18pt化による実効ボディ高 5.500in 確定（v2.2.0）を適用しています。)*
 
 #### 構造化テレメトリログ
 

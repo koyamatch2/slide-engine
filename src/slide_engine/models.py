@@ -129,12 +129,11 @@ class SlideDefinition(StrictModel):
 
     template_id: TemplateId
     title: SafeText | None = Field(
-        default=None, description="スライドメインタイトル (1〜2行、端的な結論)"
+        default=None, description="スライドメインタイトル (1行厳守、端的な結論)"
     )
     subtitle: SafeText | None = Field(
         default=None, description="カテゴリ・トラッカー表示 (英大文字推奨)"
     )
-    lead_text: SafeText | None = Field(default=None, description="要約・示唆リード文 (1行厳守)")
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
     payload: SerializeAsAny[BasePayload]
     right_template_id: TemplateId | None = None
@@ -163,11 +162,9 @@ class SlideDefinition(StrictModel):
         """Enforce header suppression, paired split fields, and split ratio contracts."""
         registry = get_template_registry()
         if not registry[self.template_id].renders_header and any(
-            v is not None for v in (self.title, self.subtitle, self.lead_text, self.footnote)
+            v is not None for v in (self.title, self.subtitle, self.footnote)
         ):
-            raise ValueError(
-                f"Template '{self.template_id}' forbids title/subtitle/lead_text/footnote."
-            )
+            raise ValueError(f"Template '{self.template_id}' forbids title/subtitle/footnote.")
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
         if self.right_template_id is None:
