@@ -48,6 +48,11 @@ class KpiMetric(BasePayload):
         default=None,
         description="トレンド極性（True: 好転/青, False: 悪化/オレンジ, None: 中立/灰）",
     )
+    note: SafeText | None = Field(
+        default=None,
+        description="要因・補足コメント (2行以内)",
+        json_schema_extra={"quota": [36, 28]},
+    )
 
 
 class Core60Payload(BasePayload):
@@ -72,6 +77,7 @@ _KPI_METRICS: list[dict[str, Any]] = [
         "unit": "億円",
         "trend": f"前年同期比 {delta}",
         "is_positive": is_pos,
+        "note": f"クラウド統合による基盤効率改善 ({i})",
     }
     for i, (delta, is_pos) in enumerate(_KPI_PRESETS, start=1)
 ]
@@ -79,7 +85,7 @@ _KPI_METRICS: list[dict[str, Any]] = [
 SPEC = TemplateSpec(
     payload_type=Core60Payload,
     description="KPI Summary Cards",
-    summary_ja="重要指標ビッグナンバー並列カード (2〜4枚)",
+    summary_ja="重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨)",
     sample_payload={"metrics": _KPI_METRICS},
     extra_sample_payloads=[{"metrics": _KPI_METRICS[:3]}, {"metrics": _KPI_METRICS[:2]}],
     invalid_sample_payloads=[
@@ -90,6 +96,7 @@ SPEC = TemplateSpec(
 MIN_KPI_COL_WIDTH: Final[Length] = Inches(2.400)
 KPI_COMPACT_COUNT: Final[int] = 3
 MAX_KPI_CARD_HEIGHT: Final[Length] = Inches(2.500)
+MAX_KPI_CARD_HEIGHT_SINGLE: Final[Length] = Inches(2.900)
 KPI_ACCENT_HEIGHT: Final[Length] = Inches(0.070)
 KPI_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
 TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
@@ -103,17 +110,19 @@ TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
 
 def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
     """Render KPI cards with polarity top accent bars and vertically centered typography."""
+    is_split = box.width < SlideMaster.CONTENT_BOX.width
     val_pt = (
         SlideMaster.FONT_PT_KPI_SPLIT
-        if len(payload.metrics) > KPI_COMPACT_COUNT or box.width < SlideMaster.CONTENT_BOX.width
+        if len(payload.metrics) > KPI_COMPACT_COUNT or is_split
         else SlideMaster.FONT_PT_KPI_VALUE
     )
+    max_card_h = MAX_KPI_CARD_HEIGHT if is_split else MAX_KPI_CARD_HEIGHT_SINGLE
     grid = box.adaptive_grid(
         len(payload.metrics), MIN_KPI_COL_WIDTH, SlideMaster.GRID_GAP, balance_rows=True
     )
     for metric, card_box in zip(payload.metrics, grid, strict=True):
         trend_col = TREND_COLOR_MAP[metric.is_positive]
-        card_h = clamp_length(card_box.height, max_val=MAX_KPI_CARD_HEIGHT)
+        card_h = clamp_length(card_box.height, max_val=max_card_h)
         fitted_box = BoundingBox(
             card_box.left,
             Length(int(card_box.top + (card_box.height - card_h) / 2)),
@@ -160,7 +169,15 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
                     trend_col,
                     bold=True,
                     alignment=PP_ALIGN.CENTER,
+                    space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT if metric.note else None,
                     max_lines=1,
+                ),
+                ParagraphSpec(
+                    metric.note,
+                    SlideMaster.FONT_PT_CAPTION,
+                    "text_muted",
+                    alignment=PP_ALIGN.CENTER,
+                    max_lines=2,
                 ),
             ],
             style=KPI_CARD_STYLE,

@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 class Core50Payload(BasePayload):
     """Payload for Visual Guide Frame slide (CORE-50)."""
 
-    placeholder_label: SafeText = Field(description="ガイド枠中央指示ラベル")
-    caption: SafeText | None = Field(default=None, description="下部キャプション注釈")
+    placeholder_label: SafeText = Field(description="ガイド枠中央指示ラベル (2行以内)")
+    caption: SafeText | None = Field(default=None, description="下部キャプション注釈 (1行厳守)")
 
 
 SPEC = TemplateSpec(
@@ -33,7 +33,7 @@ SPEC = TemplateSpec(
     },
 )
 
-CAPTION_HEIGHT: Final[Length] = Inches(0.500)
+CAPTION_HEIGHT: Final[Length] = Inches(0.300)
 CAPTION_GAP: Final[Length] = Inches(0.150)
 
 
@@ -71,7 +71,7 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
                 "text_muted",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
-                max_lines=3,
+                max_lines=2,
             ),
         ],
         vertical_anchor=MSO_ANCHOR.MIDDLE,
@@ -85,6 +85,6 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
                 SlideMaster.FONT_PT_CAPTION,
                 "text_muted",
                 alignment=PP_ALIGN.LEFT,
-                max_lines=2,
+                max_lines=1,
             ),
         )

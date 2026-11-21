@@ -4,18 +4,31 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
 
 from pptx.enum.text import PP_ALIGN
+from pptx.util import Inches, Length
 from pydantic import Field, NonNegativeInt, model_validator
 
-from slide_engine.core_base import BoundingBox, ColorKey, ParagraphSpec, ShapeBuilder, SlideMaster
+from slide_engine.core_base import (
+    BoundingBox,
+    ColorKey,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+    clamp_length,
+)
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
+MIN_COL_WIDTH_WEIGHT: Final[int] = 1
+MAX_COL_WIDTH_WEIGHT: Final[int] = 4
+MIN_COL_RATIO_DENOM: Final[int] = 5
+MAX_TABLE_ROW_HEIGHT: Final[Length] = Inches(0.720)
 type TableAlignment = Literal["left", "center", "right"]
+type ColWidthWeight = Annotated[int, Field(ge=MIN_COL_WIDTH_WEIGHT, le=MAX_COL_WIDTH_WEIGHT)]
 
 
 class Core10Payload(BasePayload):
@@ -39,10 +52,14 @@ class Core10Payload(BasePayload):
         default=None,
         description="列ごとの文字揃え指定 (left, center, right・列数一致必須)",
     )
+    col_widths: ImmutableSeq[ColWidthWeight] | None = Field(
+        default=None,
+        description="列ごとの幅比率ウェイト (1〜4の整数・列数一致・最小比率20%以上／2〜4列向け、幅広列は幅比に応じ推奨文字数拡張可)",
+    )
 
     @model_validator(mode="after")
     def validate_table_integrity(self) -> Self:
-        """Validate column count consistency, alignment length, and highlight indices."""
+        """Validate column count consistency, alignment/width lengths, ratio, and highlight indices."""
         col_count = len(self.headers)
         for r_idx, row in enumerate(self.rows):
             if len(row) != col_count:
@@ -55,10 +72,16 @@ class Core10Payload(BasePayload):
         ):
             if idx is not None and idx >= limit:
                 raise ValueError(f"{name} ({idx}) out of bounds.")
-        if self.col_alignments is not None and len(self.col_alignments) != col_count:
-            raise ValueError(
-                f"col_alignments length ({len(self.col_alignments)}) != headers ({col_count})."
-            )
+        for seq, name in (
+            (self.col_alignments, "col_alignments"),
+            (self.col_widths, "col_widths"),
+        ):
+            if seq is not None and len(seq) != col_count:
+                raise ValueError(f"{name} length ({len(seq)}) != headers ({col_count}).")
+        if self.col_widths is not None and min(self.col_widths) * MIN_COL_RATIO_DENOM < sum(
+            self.col_widths
+        ):
+            raise ValueError("col_widths minimum column ratio must be >= 20%.")
         return self
 
 
@@ -80,12 +103,13 @@ _COMPARISON_MATRIX_SAMPLE: dict[str, Any] = {
     ],
     "highlight_col_index": 2,
     "col_alignments": ["left", "center", "center", "center"],
+    "col_widths": [3, 3, 4, 4],
 }
 
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
     description="Data Table",
-    summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え",
+    summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え・列幅比率",
     sample_payload=_table_sample(5, 8),
     extra_sample_payloads=[_table_sample(4, 6), _COMPARISON_MATRIX_SAMPLE],
     invalid_sample_payloads=[
@@ -99,6 +123,9 @@ SPEC = TemplateSpec(
         },
         {"headers": ["A"], "rows": [["1"]], "highlight_col_index": 2},
         {"headers": ["A", "B"], "rows": [["1", "2"]], "col_alignments": ["left"]},
+        {"headers": ["A", "B"], "rows": [["1", "2"]], "col_widths": [1, 1, 1]},
+        {"headers": ["A", "B", "C"], "rows": [["1", "2", "3"]], "col_widths": [1, 2, 3]},
+        {"headers": ["A", "B"], "rows": [["1", "2"]], "col_widths": [2, 5]},
     ],
 )
 
@@ -154,4 +181,8 @@ def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> No
             align = alignments[c_idx] if alignments is not None else None
             row_cells.append((ParagraphSpec(val, cell_pt, fg, bold=is_hl, alignment=align), bg))
         data_rows.append(row_cells)
-    ShapeBuilder.add_table(slide, box, [header_row, *data_rows])
+    table_h = clamp_length(int(MAX_TABLE_ROW_HEIGHT) * (len(payload.rows) + 1), max_val=box.height)
+    table_box = BoundingBox(box.left, box.top, box.width, table_h)
+    ShapeBuilder.add_table(
+        slide, table_box, [header_row, *data_rows], col_weights=payload.col_widths
+    )

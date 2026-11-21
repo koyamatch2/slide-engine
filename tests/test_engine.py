@@ -14,6 +14,7 @@ from typing import Any, Final
 
 import pytest
 from pptx import Presentation
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches, Length, Pt
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -21,6 +22,7 @@ from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.core_base import (
     BoundingBox,
+    ChartStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -222,6 +224,31 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),
         lambda: ParagraphSpec("x", font_pt=11.5),
         lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
+        lambda: ChartStyle(series_colors=()),
+        lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
+        lambda: ChartStyle(series_colors=("primary",), highlight_series_index=-1),
+        lambda: ShapeBuilder.add_table(
+            slide, cbox, [[(ParagraphSpec("a"), "bg_white")]], col_weights=(1, 2)
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide, cbox, [[(ParagraphSpec("a"), "bg_white")]], col_weights=(0,)
+        ),
+        lambda: ShapeBuilder.add_chart(
+            slide,
+            XL_CHART_TYPE.PIE,
+            cbox,
+            ["A"],
+            [("S", [1.0])],
+            ChartStyle(("primary",), "highlight_only", 0),
+        ),
+        lambda: ShapeBuilder.add_chart(
+            slide,
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            cbox,
+            ["A"],
+            [("S", [1.0])],
+            ChartStyle(("primary",), "highlight_only", 1),
+        ),
     ):
         with pytest.raises(ValueError):
             call()
@@ -367,13 +394,16 @@ def test_standard_frame_geometry_and_typography() -> None:
     """Verify standard header/footer containment, non-overlap with body box, and token typography."""
     slide = controller.add_clean_slide(controller.create_presentation())
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
+    subtitle_text = "02. 現状分析 | Scope"
     body_box = controller.render_standard_frame(
-        slide, "標題", "SUBTITLE", "出典: 社内試算 (2026年11月)"
+        slide, "標題", subtitle_text, "出典: 社内試算 (2026年11月)"
     )
     shapes: list[Any] = list(slide.shapes)
     assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")
     assert _contains(canvas, body_box)
     assert all(not _overlaps(shape, body_box) for shape in shapes)
+    rendered_texts = [p.text for s in shapes if s.has_text_frame for p in s.text_frame.paragraphs]
+    assert subtitle_text in rendered_texts
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))

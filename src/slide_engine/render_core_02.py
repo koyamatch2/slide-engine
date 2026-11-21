@@ -33,7 +33,7 @@ class AgendaItem(BasePayload):
         description="アジェンダ番号バッジ", json_schema_extra={"quota": [3, 2]}
     )
     title: SafeText = Field(description="アジェンダ項目見出し")
-    description: SafeText | None = Field(default=None, description="アジェンダ項目説明文")
+    description: SafeText | None = Field(default=None, description="アジェンダ項目説明文 (1行厳守)")
     is_active: bool = Field(default=False, description="アクティブ項目フラグ")
 
 
@@ -147,7 +147,9 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
                     space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                     is_heading=True,
                 ),
-                ParagraphSpec(item.description, SlideMaster.FONT_PT_BODY, style.description),
+                ParagraphSpec(
+                    item.description, SlideMaster.FONT_PT_BODY, style.description, max_lines=1
+                ),
             ],
             style=style.card_style,
         )

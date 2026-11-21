@@ -134,7 +134,7 @@ docker compose run --rm engine \
 
 *(※旧バージョンの `--fail-on-fallback` オプション、Exit Code `4`、および `CORE-00` 退避スライド機能は廃止されました)*
 
-*(※**v2.0.0〜v2.2.0 仕様変更:** 左右余白の 0.500in 化、出典・注釈用固定フッター `footnote` の新設、`CORE-30` の `categories` / `values` 要素数上限の 8→6 変更（v2.0.0）、`split_ratio`（`"50:50"` / `"60:40"` / `"40:60"`）と狭幅契約 `supports_narrow_pane` の追加（v2.1.0）、および `lead_text` の廃止と共通ヘッダー1行・18pt化による実効ボディ高 5.500in 確定（v2.2.0）を適用しています。)*
+*(※**v2.0.0〜v3.0.0 仕様変更:** 左右余白の 0.500in 化・`footnote` 新設・`CORE-30` 上限変更（v2.0.0）、`split_ratio` と `supports_narrow_pane` 追加（v2.1.0）、`lead_text` 廃止による実効ボディ高 5.500in 確定（v2.2.0）に加え、**v3.0.0** では共通タイトル 16pt 化・`subtitle` 大文字強制廃止、`CORE-30` `data_label_mode`、`CORE-10` `col_widths`（20% Safe Floor `1〜4`）＆行高上限クランプ、`CORE-02`/`CORE-50` 行数引き締め、`CORE-60` `note` 追加、`CORE-80` 極性反転、`CORE-01` 機密区分、および **破壊的変更として `CORE-40` の `MatrixQuadrant.description` → `points`（1〜3点箇条書き）置換と `CORE-70` の単体専用化（`supports_split=False`）＆ `ComparisonColumn` → `ComparisonRow`（観点ペア水平アライン型）刷新** を適用しています。)*
 
 #### 構造化テレメトリログ
 
@@ -169,19 +169,19 @@ docker compose run --rm engine \
 
 | ID | テンプレート名 | 左右分割 | 用途・構造制約 |
 | :--- | :--- | :---: | :--- |
-| `CORE-01` | Cover Slide | 不可 | プレゼンテーション表紙タイトル・サブタイトル・発表者・日付 |
+| `CORE-01` | Cover Slide | 不可 | プレゼンテーション表紙タイトル・サブタイトル・発表者・日付・機密区分 |
 | `CORE-02` | Agenda / Section | 不可 | 目次・セクション中扉・現在地ハイライト (1〜5項目) |
 | `CORE-03` | Executive Summary | 不可 | 統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント) |
-| `CORE-10` | Data Table | 対応 | 可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え |
+| `CORE-10` | Data Table | 対応 | 可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え・列幅比率 |
 | `CORE-20` | Process Flow | 対応 | 時系列・業務ステップ・フェーズ移行 (2〜5段階) |
 | `CORE-25` | Timeline / Roadmap | 不可 | 横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行) |
-| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ) |
-| `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸ラベル付き4象限ポジショニングマップ |
+| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)・データラベル制御 (all/highlight_only/none) |
+| `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸ラベル付き4象限ポジショニングマップ (各象限1〜3点箇条書き) |
 | `CORE-50` | Visual Guide Frame | 対応 (40%可) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
-| `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚) |
-| `CORE-70` | Comparison Box | 対応 | Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント) |
-| `CORE-80` | Waterfall Chart | 不可 | 累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続) |
-| `CORE-90` | Structured Takeaways | 対応 (40%可) | 事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応) |
+| `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨) |
+| `CORE-70` | Comparison Box | 不可 | 観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点) |
+| `CORE-80` | Waterfall Chart | 不可 | 累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続・コスト削減向け極性反転対応) |
+| `CORE-90` | Structured Takeaways | 対応 (40%可) | 事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン配置推奨) |
 <!-- END_TEMPLATE_CATALOG -->
 
 ---

@@ -474,6 +474,10 @@ def _generate_rules_markdown(
     no_hdr_note = (
         f"（{', '.join(no_hdr)} 等のヘッダー非対応テンプレートでは指定禁止）" if no_hdr else ""
     )
+    narrow_tids = [
+        f"`{t}`" for t in sorted(registry, key=natural_sort_key) if registry[t].supports_narrow_pane
+    ]
+    narrow_note = f"（{', '.join(narrow_tids)} 等）" if narrow_tids else ""
     layout_labels: dict[LayoutMode, str] = {
         "single": "単体全幅 (100%)",
         "split_wide": "左右分割・広 (60%)",
@@ -487,8 +491,8 @@ def _generate_rules_markdown(
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
         f"1. **スライド共通フレーム（title, subtitle, footnote）の厳格遵守{no_hdr_note}:**",
-        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt）:** 推奨 **{t_lim.rec_chars}** 字（上限 {t_lim.max_chars} 字 / **1行厳守**）。スライドのコアメッセージや結論を1行で端的に提示せよ。",
-        f"   - **`subtitle`（カテゴリ・トラッカー / {s_lim.font_pt:g}pt）:** 推奨 **{s_lim.rec_chars}** 字（上限 {s_lim.max_chars} 字 / 1行）。英大文字や章・アジェンダ名を簡潔に表記せよ。",
+        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt）:** 推奨 **{t_lim.rec_chars}** 字（上限 {t_lim.max_chars} 字 / **1行厳守**）。`subtitle` へ主語・対象スコープを逃がし、`title` は So What（結論）＋定量根拠のみを1行で端的に提示せよ（`subtitle` との主語重複禁止）。",
+        f"   - **`subtitle`（章トラッカー・対象スコープ / {s_lim.font_pt:g}pt）:** 推奨 **{s_lim.rec_chars}** 字（上限 {s_lim.max_chars} 字 / **1行厳守**）。章トラッカー・対象スコープ・前提を日本語または混在表記で簡潔に記載せよ（大文字強制なし）。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 推奨 **{f_lim.rec_chars}** 字（上限 {f_lim.max_chars} 字 / **1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         "2. **推奨文字数（Recommended Chars）の遵守:**",
         (
@@ -498,7 +502,11 @@ def _generate_rules_markdown(
             f"標準フレーム（ヘッダー・フッター）配置時の実効ボディ領域（幅 {body_w_in:.3f} in × 高 {body_h_in:.3f} in）に基づき安全に逆算されている。"
         ),
         "3. **体言止めと箇条書きの徹底:**",
-        "   日本語スライドでは冗長な助詞や語尾（「〜であります」「〜について検討する」等）を省き、端的な体言止めや短い名詞句で執筆せよ。",
+        (
+            "   日本語スライドでは冗長な助詞や語尾（「〜であります」「〜について検討する」等）を省き、"
+            "端的な体言止めや短い名詞句で執筆せよ。1箇条書きは原則 45〜50 字以内とし、"
+            f"狭幅対応テンプレート{narrow_note}は左右分割の右ペイン配置を推奨する。"
+        ),
         "4. **固定タイポグラフィとデザイン統一:**",
         "   全社標準デザインに基づき、フォントサイズは全カード・全スライドで完全に固定されている。文字数に応じてフォントが縮小することはないため、文字数の調整によって美観を担保せよ。",
         "5. **文字数超過時のフェイルセーフ運用:**",

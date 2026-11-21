@@ -137,13 +137,12 @@ def render_standard_frame(
     footnote: str | None,
 ) -> BoundingBox:
     """Render header, divider rule, and optional footer; return body box."""
-    sub = subtitle.upper() if subtitle else None
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
         _HEADER_BOX,
         (
             ParagraphSpec(
-                sub,
+                subtitle,
                 SlideMaster.FONT_PT_SUBTITLE,
                 "secondary",
                 bold=True,

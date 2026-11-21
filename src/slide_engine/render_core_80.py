@@ -71,6 +71,10 @@ class Core80Payload(BasePayload):
     steps: ImmutableSeq[WaterfallStep] = Field(
         min_length=2, max_length=8, description="ウォーターフォールステップリスト (2〜8ステップ)"
     )
+    invert_polarity: bool = Field(
+        default=False,
+        description="増減の極性色を反転する (True: コスト削減ブリッジ向けに増加=オレンジ/減少=青)",
+    )
 
     @model_validator(mode="after")
     def validate_waterfall_totals(self) -> Self:
@@ -98,7 +102,7 @@ SPEC = TemplateSpec(
     payload_type=Core80Payload,
     supports_split=False,
     description="Waterfall Chart",
-    summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続)",
+    summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続・コスト削減向け極性反転対応)",
     sample_payload={
         "unit": "百万円",
         "steps": [
@@ -119,7 +123,18 @@ SPEC = TemplateSpec(
                 *_BASE_STEPS,
                 {"label": "当期着地予測", "value": 705.0, "is_total": True},
             ],
-        }
+        },
+        {
+            "unit": "百万円",
+            "invert_polarity": True,
+            "steps": [
+                {"label": "前期運用費", "value": 500.0, "is_total": True},
+                {"label": "クラウド移行", "value": -140.0, "is_total": False},
+                {"label": "保守自動化", "value": -60.0, "is_total": False},
+                {"label": "機能拡張費", "value": 30.0, "is_total": False},
+                {"label": "当期運用費", "value": 330.0, "is_total": True},
+            ],
+        },
     ],
     invalid_sample_payloads=[
         {
@@ -156,6 +171,13 @@ STEP_BAR_COLORS: Final[Mapping[_StepKind, ColorKey]] = MappingProxyType(
         _StepKind.NEGATIVE: "accent",
     }
 )
+INVERTED_STEP_BAR_COLORS: Final[Mapping[_StepKind, ColorKey]] = MappingProxyType(
+    {
+        _StepKind.TOTAL: "primary",
+        _StepKind.POSITIVE: "accent",
+        _StepKind.NEGATIVE: "secondary",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,10 +212,13 @@ def _format_step_value(value: float, kind: _StepKind) -> str:
     return f"+{num}" if (kind is _StepKind.POSITIVE and value > 0) else num
 
 
-def _normalize_steps(steps: Sequence[WaterfallStep]) -> tuple[list[_NormalizedStep], float, float]:
+def _normalize_steps(
+    steps: Sequence[WaterfallStep], *, invert_polarity: bool = False
+) -> tuple[list[_NormalizedStep], float, float]:
     """Normalize steps into classified spans and compute min/max scaling bounds."""
     max_v = 0.0
     min_v = 0.0
+    bar_colors = INVERTED_STEP_BAR_COLORS if invert_polarity else STEP_BAR_COLORS
     normalized: list[_NormalizedStep] = []
     for span in _iter_step_spans(steps):
         kind = _classify_step_kind(span.step)
@@ -205,7 +230,7 @@ def _normalize_steps(steps: Sequence[WaterfallStep]) -> tuple[list[_NormalizedSt
                 start_val=span.start_val,
                 end_val=span.end_val,
                 is_upward=span.step.value >= 0,
-                bar_color=STEP_BAR_COLORS[kind],
+                bar_color=bar_colors[kind],
                 value_text=_format_step_value(span.step.value, kind),
             )
         )
@@ -274,7 +299,7 @@ def _draw_gap_lines(
 
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
     """Render dynamic waterfall chart with baseline, optional unit header, and zero reference."""
-    steps, max_v, min_v = _normalize_steps(payload.steps)
+    steps, max_v, min_v = _normalize_steps(payload.steps, invert_polarity=payload.invert_polarity)
     if payload.unit:
         unit_box, plot_box = box.split_vertical_top(UNIT_H, UNIT_GAP_Y)
         ShapeBuilder.add_styled_textbox(
@@ -294,7 +319,8 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     lbl_top = Length(plot_box.bottom - LABEL_H)
     chart_top = Length(plot_box.top + VAL_H)
     chart_bottom = Length(lbl_top - CHART_GAP_Y - SlideMaster.RULE_THICKNESS)
-    usable_h = Length(chart_bottom - chart_top)
+    plot_bottom = Length(chart_bottom - VAL_H) if min_v < 0.0 else chart_bottom
+    usable_h = Length(plot_bottom - chart_top)
 
     ShapeBuilder.add_rect(
         slide,
@@ -305,12 +331,12 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     val_range = max_v - min_v
     scale = float(usable_h / val_range) if val_range > 0.0 else 0.0
     origin_y = chart_top if val_range > 0.0 else Length(chart_top + int(usable_h / 2))
-    bounds = (chart_top, chart_bottom)
+    bounds = (chart_top, plot_bottom)
     zero_y = (
         clamp_length(
             _value_to_y(0.0, max_v, scale, origin_y, bounds),
             min_val=chart_top,
-            max_val=Length(chart_bottom - SlideMaster.RULE_THICKNESS),
+            max_val=Length(plot_bottom - SlideMaster.RULE_THICKNESS),
         )
         if min_v < 0.0 < max_v
         else None
@@ -324,8 +350,13 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
         bar_box = BoundingBox(col.left, geom.bar_top, col.width, geom.bar_h)
         ShapeBuilder.add_rect(slide, bar_box, step.bar_color)
 
+        val_y = (
+            bar_box.bottom
+            if not step.is_upward and bar_box.bottom + VAL_H <= chart_bottom
+            else Length(bar_box.top - VAL_H)
+        )
         labels: tuple[tuple[Length, Length, str, ColorKey, int], ...] = (
-            (Length(bar_box.top - VAL_H), VAL_H, step.value_text, step.bar_color, 1),
+            (val_y, VAL_H, step.value_text, step.bar_color, 1),
             (lbl_top, LABEL_H, step.label, "text_dark", 2),
         )
         for lbl_y, lbl_h, text, color, max_lines in labels:

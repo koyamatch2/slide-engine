@@ -35,7 +35,9 @@ if TYPE_CHECKING:
 __all__ = [
     "BoundingBox",
     "CardStyle",
+    "ChartStyle",
     "ColorKey",
+    "DataLabelMode",
     "FontFamily",
     "LayoutObserver",
     "ParagraphSpec",
@@ -210,6 +212,7 @@ type ColorKey = Literal[
     "highlight_bg",
 ]
 type FontFamily = Literal["Meiryo UI", "Arial"]
+type DataLabelMode = Literal["all", "highlight_only", "none"]
 
 
 @final
@@ -296,7 +299,7 @@ class SlideMaster:
 
     FONT_PT_COVER_TITLE: Final[float] = 32.0
     FONT_PT_COVER_SUB: Final[float] = 16.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 18.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 16.0
     FONT_PT_SUBTITLE: Final[float] = 11.0
     FONT_PT_CARD_TITLE: Final[float] = 14.0
     FONT_PT_BODY: Final[float] = 12.0
@@ -391,6 +394,28 @@ class CardStyle:
 
 
 _DEFAULT_CARD_STYLE: Final[CardStyle] = CardStyle()
+
+
+@dataclass(frozen=True, slots=True)
+class ChartStyle:
+    """Visual styling tokens for native OpenXML charts."""
+
+    series_colors: Sequence[ColorKey]
+    data_label_mode: DataLabelMode = "all"
+    highlight_series_index: int | None = None
+
+    def __post_init__(self) -> None:
+        _require(bool(self.series_colors), "ChartStyle.series_colors cannot be empty.")
+        if self.highlight_series_index is not None:
+            _require(
+                self.highlight_series_index >= 0,
+                f"highlight_series_index must be >= 0, got {self.highlight_series_index}.",
+            )
+        if self.data_label_mode == "highlight_only":
+            _require(
+                self.highlight_series_index is not None,
+                "data_label_mode='highlight_only' requires highlight_series_index.",
+            )
 
 
 def _apply_booktabs_borders(cell: Any, row_idx: int, num_rows: int) -> None:
@@ -583,15 +608,30 @@ class ShapeBuilder:
         slide: Slide,
         box: BoundingBox,
         cell_grid: Sequence[Sequence[tuple[ParagraphSpec, ColorKey]]],
+        *,
+        col_weights: Sequence[int] | None = None,
     ) -> None:
         """Render a 2D grid of (ParagraphSpec, fill ColorKey) cells and notify observers."""
         num_rows = len(cell_grid)
         num_cols = len(cell_grid[0])
-        col_w = Length(int(box.width / num_cols))
+        total_w = int(box.width)
+        if col_weights is None:
+            col_ws = [total_w // num_cols] * num_cols
+        else:
+            _require(
+                len(col_weights) == num_cols,
+                f"col_weights length ({len(col_weights)}) != columns ({num_cols}).",
+            )
+            _require(
+                all(w > 0 for w in col_weights), "col_weights values must be positive integers."
+            )
+            w_sum = sum(col_weights)
+            col_ws = [(total_w * w) // w_sum for w in col_weights]
+        col_ws[-1] += total_w - sum(col_ws)
         row_h = Length(int(box.height / num_rows))
         pad_x = _pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
         pad_y = _pt(SlideMaster.TABLE_CELL_MARGIN_Y_PT)
-        eff_w = Length(_emu(col_w - pad_x * 2, min_val=1))
+        eff_ws = [Length(_emu(cw - int(pad_x) * 2, min_val=1)) for cw in col_ws]
         eff_h = Length(_emu(row_h - pad_y * 2, min_val=1))
         frame = slide.shapes.add_table(num_rows, num_cols, box.left, box.top, box.width, box.height)
         table = frame.table
@@ -599,14 +639,17 @@ class ShapeBuilder:
         tbl_pr = table._tbl.tblPr
         if tbl_pr is not None and (style_el := tbl_pr.find(qn("a:tableStyleId"))) is not None:
             tbl_pr.remove(style_el)
-        for c in range(num_cols):
-            table.columns[c].width = col_w
-        x0 = box.left + pad_x
+        col_xs: list[int] = []
+        x_cur = int(box.left + pad_x)
+        for c, cw in enumerate(col_ws):
+            table.columns[c].width = Length(cw)
+            col_xs.append(x_cur)
+            x_cur += cw
         y0 = box.top + pad_y
         for r, (table_row, row) in enumerate(zip(table.rows, cell_grid, strict=True)):
             table_row.height = row_h
             for c, (spec, bg) in enumerate(row):
-                cbox = BoundingBox(Length(x0 + c * col_w), Length(y0 + r * row_h), eff_w, eff_h)
+                cbox = BoundingBox(Length(col_xs[c]), Length(y0 + r * row_h), eff_ws[c], eff_h)
                 cls._notify_paragraph_stack(cbox, (spec,))
                 cell = table.cell(r, c)
                 _apply_booktabs_borders(cell, r, num_rows)
@@ -619,7 +662,8 @@ class ShapeBuilder:
                 cls._write_paragraph(cell.text_frame, spec, reuse_first=True)
 
     @staticmethod
-    def _style_chart(chart: Chart, chart_type: XL_CHART_TYPE, colors: Sequence[RGBColor]) -> None:
+    def _style_chart(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle) -> None:
+        colors = [SlideMaster.COLORS[k] for k in style.series_colors]
         chart.has_legend = True
         chart.legend.position = XL_LEGEND_POSITION.TOP
         chart.legend.include_in_layout = True
@@ -646,10 +690,27 @@ class ShapeBuilder:
                 target.format.fill.solid()
                 target.format.fill.fore_color.rgb = color
         plot = chart.plots[0]
-        plot.has_data_labels = True
-        plot.data_labels.show_percentage = chart_type == XL_CHART_TYPE.PIE
-        plot.data_labels.show_value = chart_type != XL_CHART_TYPE.PIE
-        _set_chart_font(plot.data_labels.font)
+        if style.data_label_mode == "all":
+            plot.has_data_labels = True
+            plot.data_labels.show_percentage = chart_type == XL_CHART_TYPE.PIE
+            plot.data_labels.show_value = chart_type != XL_CHART_TYPE.PIE
+            _set_chart_font(plot.data_labels.font)
+        elif style.data_label_mode == "none":
+            plot.has_data_labels = False
+        else:
+            _require(
+                chart_type != XL_CHART_TYPE.PIE,
+                "data_label_mode='highlight_only' is not supported for pie charts.",
+            )
+            hl_idx = style.highlight_series_index
+            if hl_idx is None or not (0 <= hl_idx < len(chart.series)):
+                raise ValueError(
+                    f"highlight_series_index ({hl_idx}) out of bounds for {len(chart.series)} series."
+                )
+            plot.has_data_labels = False
+            dl = chart.series[hl_idx].data_labels
+            dl.show_value = True
+            _set_chart_font(dl.font)
 
     @classmethod
     def add_chart(
@@ -659,10 +720,9 @@ class ShapeBuilder:
         box: BoundingBox,
         categories: Sequence[str],
         series: Sequence[tuple[str, Sequence[float]]],
-        series_colors: Sequence[ColorKey],
+        style: ChartStyle,
     ) -> None:
         """Add styled OpenXML chart and notify label observers."""
-        colors = [SlideMaster.COLORS[k] for k in series_colors]
         chart_data = ChartData()
         chart_data.categories = list(categories)
         for name, values in series:
@@ -670,7 +730,7 @@ class ShapeBuilder:
         frame: Any = slide.shapes.add_chart(
             chart_type, box.left, box.top, box.width, box.height, chart_data
         )
-        cls._style_chart(frame.chart, chart_type, colors)
+        cls._style_chart(frame.chart, chart_type, style)
         series_names = [name for name, _ in series]
         for items, ratio in (
             (categories, _CHART_CAT_WIDTH_RATIO),

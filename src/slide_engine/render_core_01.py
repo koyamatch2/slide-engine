@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
-from pptx.enum.text import MSO_ANCHOR
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field
 
@@ -25,12 +25,15 @@ class Core01Payload(BasePayload):
     """Payload for Cover slide (CORE-01)."""
 
     title: SafeText = Field(description="表紙メインタイトル")
-    subtitle: SafeText | None = Field(
-        default=None, description="表紙サブタイトル", json_schema_extra={"quota": [50, 40]}
-    )
+    subtitle: SafeText | None = Field(default=None, description="表紙サブタイトル (1行厳守)")
     presenter: SafeText | None = Field(default=None, description="発表者・所属部署名")
     date_str: SafeText | None = Field(
         default=None, description="発表日付・版数表記", json_schema_extra={"quota": [20, 14]}
+    )
+    confidentiality: SafeText | None = Field(
+        default=None,
+        description="機密区分・配布制限表記 (社外秘等・1行厳守)",
+        json_schema_extra={"quota": [24, 18]},
     )
 
 
@@ -39,18 +42,20 @@ _SAMPLE_CORE01: dict[str, Any] = {
     "subtitle": "中期経営計画における基幹系データベース統合設計書",
     "presenter": "デジタル変革推進本部",
     "date_str": "2026年11月1日",
+    "confidentiality": "社外秘 / CONFIDENTIAL",
 }
 
 SPEC = TemplateSpec(
     payload_type=Core01Payload,
     supports_split=False,
     description="Cover Slide",
-    summary_ja="プレゼンテーション表紙タイトル・サブタイトル・発表者・日付",
+    summary_ja="プレゼンテーション表紙タイトル・サブタイトル・発表者・日付・機密区分",
     sample_payload=_SAMPLE_CORE01,
     renders_header=False,
     layout_type="cover",
 )
 
+CONFIDENTIALITY_HEIGHT: Final[Length] = Inches(0.280)
 COVER_BLOCK_HEIGHT: Final[Length] = Inches(3.200)
 COVER_ACCENT_WIDTH: Final[Length] = Inches(0.100)
 COVER_ACCENT_GAP: Final[Length] = Inches(0.350)
@@ -63,6 +68,20 @@ DIVIDER_GAP_BOTTOM: Final[Length] = Inches(0.220)
 
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
     """Render presentation cover slide elements within the target bounding box."""
+    if payload.confidentiality:
+        conf_box = BoundingBox(box.left, box.top, box.width, CONFIDENTIALITY_HEIGHT)
+        ShapeBuilder.add_styled_textbox(
+            slide,
+            conf_box,
+            ParagraphSpec(
+                payload.confidentiality,
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                bold=True,
+                alignment=PP_ALIGN.RIGHT,
+                max_lines=1,
+            ),
+        )
     block_h = clamp_length(COVER_BLOCK_HEIGHT, max_val=box.height)
     block_box = BoundingBox(
         box.left, Length(int(box.top + (box.height - block_h) / 2)), box.width, block_h
@@ -97,7 +116,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 payload.subtitle,
                 SlideMaster.FONT_PT_COVER_SUB,
                 "secondary",
-                max_lines=2,
+                max_lines=1,
             ),
         ],
         vertical_anchor=MSO_ANCHOR.BOTTOM,

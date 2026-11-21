@@ -13,7 +13,9 @@ from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
+    ChartStyle,
     ColorKey,
+    DataLabelMode,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -57,6 +59,10 @@ class Core30Payload(BasePayload):
         default=None,
         description="強調表示する系列インデックス (0始まり・円グラフでは指定不可)",
     )
+    data_label_mode: DataLabelMode = Field(
+        default="all",
+        description="データラベル表示モード (all: 全系列, highlight_only: 強調系列のみ, none: 非表示)",
+    )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
@@ -76,6 +82,8 @@ class Core30Payload(BasePayload):
                 raise ValueError(
                     f"highlight_series_index ({self.highlight_series_index}) out of bounds."
                 )
+        if self.data_label_mode == "highlight_only" and self.highlight_series_index is None:
+            raise ValueError("data_label_mode='highlight_only' requires highlight_series_index.")
         return self
 
 
@@ -100,13 +108,28 @@ def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     description="Native Chart",
-    summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
+    summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)・データラベル制御 (all/highlight_only/none)",
     sample_payload=_chart_sample(6, 4),
     extra_sample_payloads=[
         {**_chart_sample(4, 1), "chart_type": "pie", "unit": "%"},
-        {**_chart_sample(4, 2), "chart_type": "line", "highlight_series_index": 1},
-        {**_chart_sample(4, 3), "chart_type": "stacked_column", "highlight_series_index": 2},
-        {**_chart_sample(4, 3), "chart_type": "stacked_bar", "highlight_series_index": 0},
+        {
+            **_chart_sample(4, 2),
+            "chart_type": "line",
+            "highlight_series_index": 1,
+            "data_label_mode": "highlight_only",
+        },
+        {
+            **_chart_sample(4, 3),
+            "chart_type": "stacked_column",
+            "highlight_series_index": 2,
+            "data_label_mode": "highlight_only",
+        },
+        {
+            **_chart_sample(4, 3),
+            "chart_type": "stacked_bar",
+            "highlight_series_index": 0,
+            "data_label_mode": "none",
+        },
     ],
     invalid_sample_payloads=[
         {
@@ -133,6 +156,15 @@ SPEC = TemplateSpec(
                 {"name": "S2", "values": [3.0, 4.0]},
             ],
             "highlight_series_index": 2,
+        },
+        {
+            "chart_type": "column",
+            "categories": ["Q1", "Q2"],
+            "series": [
+                {"name": "S1", "values": [1.0, 2.0]},
+                {"name": "S2", "values": [3.0, 4.0]},
+            ],
+            "data_label_mode": "highlight_only",
         },
     ],
 )
@@ -191,5 +223,9 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
         box=chart_box,
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],
-        series_colors=series_colors,
+        style=ChartStyle(
+            series_colors=series_colors,
+            data_label_mode=payload.data_label_mode,
+            highlight_series_index=payload.highlight_series_index,
+        ),
     )

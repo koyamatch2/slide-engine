@@ -7,7 +7,8 @@
         "title": "次世代統合データ基盤刷新計画",
         "subtitle": "中期経営計画における基幹系データベース統合設計書",
         "presenter": "デジタル変革推進本部",
-        "date_str": "2026年11月1日"
+        "date_str": "2026年11月1日",
+        "confidentiality": "社外秘 / CONFIDENTIAL"
       },
       "split_ratio": "50:50"
     },
@@ -426,7 +427,8 @@
               46.0
             ]
           }
-        ]
+        ],
+        "data_label_mode": "all"
       },
       "split_ratio": "50:50"
     },
@@ -440,25 +442,41 @@
         "y_axis_label": "戦略貢献度",
         "top_left": {
           "title": "重点投資",
-          "description": "中長期の競争優位性を確立する基盤投資",
+          "points": [
+            "中長期の競争優位性を確立する基盤投資",
+            "全社共通データモデルの段階的整備",
+            "専門人材の採用と育成ロードマップ策定"
+          ],
           "badge": "P1",
           "is_highlighted": false
         },
         "top_right": {
           "title": "最優先推進",
-          "description": "直ちに全社展開するコア施策",
+          "points": [
+            "直ちに全社展開するコア施策の実行",
+            "主要業務KPIのリアルタイム可視化",
+            "意思決定リードタイムの50%短縮達成"
+          ],
           "badge": "P0",
           "is_highlighted": true
         },
         "bottom_left": {
           "title": "段階的縮退",
-          "description": "老朽化オンプレミス資産の計画的廃棄",
+          "points": [
+            "老朽化オンプレミス資産の計画的廃棄",
+            "重複機能の統廃合による保守費圧縮",
+            "レガシーバッチ処理の順次停止・移行"
+          ],
           "badge": "P3",
           "is_highlighted": false
         },
         "bottom_right": {
           "title": "クイックウィン",
-          "description": "短期で投資回収が可能な改善施策",
+          "points": [
+            "短期で投資回収が可能な業務改善施策",
+            "定型レポート作成の自動化パイロット",
+            "既存BIツールの権限・ライセンス最適化"
+          ],
           "badge": "P2",
           "is_highlighted": false
         }
@@ -488,27 +506,31 @@
             "unit": "億円",
             "label": "重要業績評価指標 1",
             "trend": "前年同期比 +5%",
-            "is_positive": true
+            "is_positive": true,
+            "note": "クラウド統合による基盤効率改善 (1)"
           },
           {
             "value": "240",
             "unit": "億円",
             "label": "重要業績評価指標 2",
             "trend": "前年同期比 -4%",
-            "is_positive": false
+            "is_positive": false,
+            "note": "クラウド統合による基盤効率改善 (2)"
           },
           {
             "value": "360",
             "unit": "億円",
             "label": "重要業績評価指標 3",
-            "trend": "前年同期比 横ばい"
+            "trend": "前年同期比 横ばい",
+            "note": "クラウド統合による基盤効率改善 (3)"
           },
           {
             "value": "480",
             "unit": "億円",
             "label": "重要業績評価指標 4",
             "trend": "前年同期比 +20%",
-            "is_positive": true
+            "is_positive": true,
+            "note": "クラウド統合による基盤効率改善 (4)"
           }
         ]
       },
@@ -520,30 +542,37 @@
       "subtitle": "COMPARISON BOX",
       "footnote": "出典: 社内データ基盤統括部 (CORE-70 サンプル)",
       "payload": {
-        "left_column": {
-          "header": "現状課題 (As-Is)",
-          "sub_header": "サイロ化された個別最適",
-          "points": [
-            "手動バッチ依存によるデータ連携遅延 (課題1)",
-            "手動バッチ依存によるデータ連携遅延 (課題2)",
-            "手動バッチ依存によるデータ連携遅延 (課題3)",
-            "手動バッチ依存によるデータ連携遅延 (課題4)",
-            "手動バッチ依存によるデータ連携遅延 (課題5)"
-          ],
-          "is_highlighted": false
-        },
-        "right_column": {
-          "header": "理想姿 (To-Be)",
-          "sub_header": "リアルタイム統合基盤",
-          "points": [
-            "全社リアルタイムAPI連携の実現 (施策1)",
-            "全社リアルタイムAPI連携の実現 (施策2)",
-            "全社リアルタイムAPI連携の実現 (施策3)",
-            "全社リアルタイムAPI連携の実現 (施策4)",
-            "全社リアルタイムAPI連携の実現 (施策5)"
-          ],
-          "is_highlighted": true
-        },
+        "axis_header": "比較観点",
+        "left_header": "現状課題 (As-Is)",
+        "right_header": "理想姿 (To-Be)",
+        "rows": [
+          {
+            "axis": "データ連携方式",
+            "left_text": "部門ごとの夜間バッチ手動実行により集計が翌朝以降に遅延",
+            "right_text": "イベント駆動APIによる全社リアルタイム自動連携の確立"
+          },
+          {
+            "axis": "基盤保守コスト",
+            "left_text": "個別最適されたオンプレミス環境維持に年間保守工数の7割を消費",
+            "right_text": "マネージドクラウド統合により運用・保守コストを40%削減"
+          },
+          {
+            "axis": "ガバナンス統制",
+            "left_text": "部署別に定義・権限が分散し全社横断の監査追跡が困難",
+            "right_text": "統合カタログと一元権限管理によるリアルタイム監査対応"
+          },
+          {
+            "axis": "スケーラビリティ",
+            "left_text": "繁忙期ピーク時に処理帯域が逼迫し新規施策の迅速展開を阻害",
+            "right_text": "オートスケール構成により需要変動へ即応する弾力性を確保"
+          },
+          {
+            "axis": "AI活用基盤",
+            "left_text": "非構造データと業務マスタが分断されモデル学習の前処理が停滞",
+            "right_text": "整備済み統合レイクから直結し新規AIユースケースを即時展開"
+          }
+        ],
+        "highlight_side": "right",
         "show_transition_arrow": true
       },
       "split_ratio": "50:50"
@@ -596,7 +625,8 @@
             "value": 1450.0,
             "is_total": true
           }
-        ]
+        ],
+        "invert_polarity": false
       },
       "split_ratio": "50:50"
     },
@@ -811,7 +841,8 @@
               46.0
             ]
           }
-        ]
+        ],
+        "data_label_mode": "all"
       },
       "right_template_id": "CORE-50",
       "right_payload": {
@@ -822,9 +853,9 @@
     },
     {
       "template_id": "CORE-60",
-      "title": "左右分割: KPI Summary Cards × Comparison Box",
+      "title": "左右分割: KPI Summary Cards × Structured Takeaways",
       "subtitle": "SPLIT LAYOUT",
-      "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-70)",
+      "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-90)",
       "payload": {
         "metrics": [
           {
@@ -832,66 +863,36 @@
             "unit": "億円",
             "label": "重要業績評価指標 1",
             "trend": "前年同期比 +5%",
-            "is_positive": true
+            "is_positive": true,
+            "note": "クラウド統合による基盤効率改善 (1)"
           },
           {
             "value": "240",
             "unit": "億円",
             "label": "重要業績評価指標 2",
             "trend": "前年同期比 -4%",
-            "is_positive": false
+            "is_positive": false,
+            "note": "クラウド統合による基盤効率改善 (2)"
           },
           {
             "value": "360",
             "unit": "億円",
             "label": "重要業績評価指標 3",
-            "trend": "前年同期比 横ばい"
+            "trend": "前年同期比 横ばい",
+            "note": "クラウド統合による基盤効率改善 (3)"
           },
           {
             "value": "480",
             "unit": "億円",
             "label": "重要業績評価指標 4",
             "trend": "前年同期比 +20%",
-            "is_positive": true
+            "is_positive": true,
+            "note": "クラウド統合による基盤効率改善 (4)"
           }
         ]
       },
-      "right_template_id": "CORE-70",
+      "right_template_id": "CORE-90",
       "right_payload": {
-        "left_column": {
-          "header": "現状課題 (As-Is)",
-          "sub_header": "サイロ化された個別最適",
-          "points": [
-            "手動バッチ依存によるデータ連携遅延 (課題1)",
-            "手動バッチ依存によるデータ連携遅延 (課題2)",
-            "手動バッチ依存によるデータ連携遅延 (課題3)",
-            "手動バッチ依存によるデータ連携遅延 (課題4)",
-            "手動バッチ依存によるデータ連携遅延 (課題5)"
-          ],
-          "is_highlighted": false
-        },
-        "right_column": {
-          "header": "理想姿 (To-Be)",
-          "sub_header": "リアルタイム統合基盤",
-          "points": [
-            "全社リアルタイムAPI連携の実現 (施策1)",
-            "全社リアルタイムAPI連携の実現 (施策2)",
-            "全社リアルタイムAPI連携の実現 (施策3)",
-            "全社リアルタイムAPI連携の実現 (施策4)",
-            "全社リアルタイムAPI連携の実現 (施策5)"
-          ],
-          "is_highlighted": true
-        },
-        "show_transition_arrow": true
-      },
-      "split_ratio": "50:50"
-    },
-    {
-      "template_id": "CORE-90",
-      "title": "左右分割: Structured Takeaways × Data Table",
-      "subtitle": "SPLIT LAYOUT",
-      "footnote": "出典: 左右分割レイアウト (CORE-90 × CORE-10)",
-      "payload": {
         "blocks": [
           {
             "heading": "主要示唆 1: 構造課題の特定",
@@ -921,75 +922,6 @@
             "is_highlighted": false
           }
         ]
-      },
-      "right_template_id": "CORE-10",
-      "right_payload": {
-        "headers": [
-          "指標 1",
-          "指標 2",
-          "指標 3",
-          "指標 4",
-          "指標 5"
-        ],
-        "rows": [
-          [
-            "値1-1",
-            "値1-2",
-            "値1-3",
-            "値1-4",
-            "値1-5"
-          ],
-          [
-            "値2-1",
-            "値2-2",
-            "値2-3",
-            "値2-4",
-            "値2-5"
-          ],
-          [
-            "値3-1",
-            "値3-2",
-            "値3-3",
-            "値3-4",
-            "値3-5"
-          ],
-          [
-            "値4-1",
-            "値4-2",
-            "値4-3",
-            "値4-4",
-            "値4-5"
-          ],
-          [
-            "値5-1",
-            "値5-2",
-            "値5-3",
-            "値5-4",
-            "値5-5"
-          ],
-          [
-            "値6-1",
-            "値6-2",
-            "値6-3",
-            "値6-4",
-            "値6-5"
-          ],
-          [
-            "値7-1",
-            "値7-2",
-            "値7-3",
-            "値7-4",
-            "値7-5"
-          ],
-          [
-            "値8-1",
-            "値8-2",
-            "値8-3",
-            "値8-4",
-            "値8-5"
-          ]
-        ],
-        "highlight_row_index": 0
       },
       "split_ratio": "50:50"
     },

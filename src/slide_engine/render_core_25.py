@@ -402,13 +402,7 @@ def _render_track_row(
     for slot_idx, col in enumerate(slot_cols):
         if slot_idx not in occupied:
             empty_box = BoundingBox(col.left, row_box.top, col.width, row_box.height)
-            ShapeBuilder.add_rect(
-                slide,
-                empty_box,
-                "bg_light",
-                "border",
-                border_width_pt=SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
-            )
+            ShapeBuilder.add_rect(slide, empty_box, "bg_light")
 
     bar_h = Length(int(row_box.height - BAR_INSET_Y * 2))
     bar_top = Length(int(row_box.top + (row_box.height - bar_h) / 2))

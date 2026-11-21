@@ -63,7 +63,7 @@ SPEC = TemplateSpec(
     payload_type=Core90Payload,
     supports_narrow_pane=True,
     description="Structured Takeaways",
-    summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応)",
+    summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン配置推奨)",
     sample_payload=_takeaway_sample(3, 3),
     extra_sample_payloads=[_takeaway_sample(2, 3)],
 )
