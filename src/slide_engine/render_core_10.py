@@ -53,8 +53,8 @@ SPEC = TemplateSpec(
     payload_type=Core10Payload,
     description="Data Table",
     summary_ja="可変構造化表 (1〜5列 × 1〜8行)・特定行ハイライト",
-    sample_payload=_table_sample(4, 6),
-    secondary_sample_payload=_table_sample(5, 8),
+    sample_payload=_table_sample(5, 8),
+    extra_sample_payloads=[_table_sample(4, 6)],
     invalid_sample_payloads=[
         {"headers": ["A", "B"], "rows": [["1"]]},
         {"headers": ["A"], "rows": [["1"]], "highlight_row_index": 5},

@@ -126,10 +126,17 @@ class BoundingBox:
             Length(self.left + px), Length(self.top + py), Length(w - px * 2), Length(h - py * 2)
         )
 
-    def split_horizontal(self) -> tuple[BoundingBox, BoundingBox]:
-        """Split horizontally into equal left and right panes separated by SlideMaster.SPLIT_GAP."""
+    def split_horizontal(
+        self, left_weight: int = 1, right_weight: int = 1
+    ) -> tuple[BoundingBox, BoundingBox]:
+        """Split horizontally into left/right panes by integer weights separated by SPLIT_GAP."""
+        _require(
+            left_weight > 0 and right_weight > 0,
+            "split_horizontal weights must be positive integers.",
+        )
         avail = int(self.width) - int(SlideMaster.SPLIT_GAP)
-        return self.split_horizontal_left(Length(avail // 2), SlideMaster.SPLIT_GAP)
+        left_w = Length((avail * left_weight) // (left_weight + right_weight))
+        return self.split_horizontal_left(left_w, SlideMaster.SPLIT_GAP)
 
     def split_horizontal_left(self, width: Length, gap: Length) -> tuple[BoundingBox, BoundingBox]:
         """Split horizontally with a fixed-width left pane."""
@@ -211,22 +218,44 @@ class SlideMaster:
 
     SLIDE_WIDTH: Final[Length] = Inches(13.333)
     SLIDE_HEIGHT: Final[Length] = Inches(7.500)
-    MARGIN_LEFT: Final[Length] = Inches(0.800)
-    MARGIN_RIGHT: Final[Length] = Inches(0.800)
-    MARGIN_TOP: Final[Length] = Inches(0.600)
-    MARGIN_BOTTOM: Final[Length] = Inches(0.600)
+    MARGIN_LEFT: Final[Length] = Inches(0.500)
+    MARGIN_RIGHT: Final[Length] = Inches(0.500)
+    MARGIN_TOP: Final[Length] = Inches(0.500)
+    MARGIN_BOTTOM: Final[Length] = Inches(0.440)
     HEADER_HEIGHT: Final[Length] = Inches(1.000)
-    HEADER_BODY_GAP: Final[Length] = Inches(0.200)
+    HEADER_BODY_GAP: Final[Length] = Inches(0.180)
+    FOOTNOTE_GAP: Final[Length] = Inches(0.100)
+    FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
 
     CONTENT_BOX: Final[BoundingBox] = BoundingBox(
         MARGIN_LEFT,
         Length(MARGIN_TOP + HEADER_HEIGHT + HEADER_BODY_GAP),
         Length(SLIDE_WIDTH - MARGIN_LEFT - MARGIN_RIGHT),
-        Length(SLIDE_HEIGHT - MARGIN_BOTTOM - MARGIN_TOP - HEADER_HEIGHT - HEADER_BODY_GAP),
+        Length(
+            SLIDE_HEIGHT
+            - MARGIN_BOTTOM
+            - FOOTNOTE_HEIGHT
+            - FOOTNOTE_GAP
+            - MARGIN_TOP
+            - HEADER_HEIGHT
+            - HEADER_BODY_GAP
+        ),
+    )
+    FOOTNOTE_BOX: Final[BoundingBox] = BoundingBox(
+        MARGIN_LEFT,
+        Length(CONTENT_BOX.bottom + FOOTNOTE_GAP),
+        CONTENT_BOX.width,
+        FOOTNOTE_HEIGHT,
+    )
+    FULL_CONTENT_BOX: Final[BoundingBox] = BoundingBox(
+        MARGIN_LEFT,
+        MARGIN_TOP,
+        CONTENT_BOX.width,
+        Length(SLIDE_HEIGHT - MARGIN_TOP * 2),
     )
 
-    LEAD_TEXT_HEIGHT: Final[Length] = Inches(0.600)
-    LEAD_TEXT_GAP: Final[Length] = Inches(0.250)
+    LEAD_TEXT_HEIGHT: Final[Length] = Inches(0.500)
+    LEAD_TEXT_GAP: Final[Length] = Inches(0.160)
     GRID_GAP: Final[Length] = Inches(0.200)
     CARD_PADDING_X: Final[Length] = Inches(0.180)
     CARD_PADDING_Y: Final[Length] = Inches(0.120)

@@ -19,7 +19,7 @@
 - **文字数超過は無条件素通し**: 推奨/物理文字数超過（1,000文字以内）や左右分割時の密度超過は遮断・警告・退避置換せずそのまま描画し、微調整は人間の PowerPoint 操作に委ねる。
 - **動的フォント切替の2特例**: 入力文字数に応じたスタイル分岐は厳禁。幾何・要素密度による固定トークン切替のみ以下2箇所を許可する。
   - `CORE-10`（データテーブル）: 行数 > 6、列数 > 4、または左右分割時（`box.width < SlideMaster.CONTENT_BOX.width`）に `FONT_PT_TABLE_COMPACT`、標準時は `FONT_PT_TABLE_CELL`。
-  - `CORE-60`（KPI サマリー）: 左右分割時に `FONT_PT_KPI_SPLIT`、単体時は `FONT_PT_KPI_VALUE`。
+  - `CORE-60`（KPI サマリー）: 要素数 > 3 または左右分割時（`box.width < SlideMaster.CONTENT_BOX.width`）に `FONT_PT_KPI_SPLIT`、標準時は `FONT_PT_KPI_VALUE`。
 
 ### セキュリティ・CLI 境界憲法
 - **外部画像 I/O 禁止**: パストラバーサル・画像爆弾対策のため外部画像は読み込まず、`CORE-50` ガイド枠で代替する。

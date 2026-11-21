@@ -29,6 +29,7 @@ from slide_engine.core_base import natural_sort_key
 __all__ = [
     "MAX_SLIDES_PER_DECK",
     "MAX_TEXT_LEN",
+    "SPLIT_RATIO_WEIGHTS",
     "BasePayload",
     "FiniteFloat",
     "ImmutableSeq",
@@ -36,6 +37,7 @@ __all__ = [
     "SafeText",
     "SlideDefinition",
     "SlideLayoutType",
+    "SplitRatio",
     "StrictModel",
     "TemplateId",
     "TemplateSpec",
@@ -66,7 +68,12 @@ type SafeText = Annotated[
 type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
 type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+$")]
 type SlideLayoutType = Literal["cover", "body"]
+type SplitRatio = Literal["50:50", "60:40", "40:60"]
 type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
+
+SPLIT_RATIO_WEIGHTS: Final[Mapping[SplitRatio, tuple[int, int]]] = MappingProxyType(
+    {"50:50": (1, 1), "60:40": (3, 2), "40:60": (2, 3)}
+)
 
 
 class StrictModel(BaseModel):
@@ -87,6 +94,7 @@ class TemplateSpec(StrictModel):
     summary_ja: SafeText
     sample_payload: Mapping[str, Any]
     supports_split: bool = True
+    supports_narrow_pane: bool = False
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
@@ -111,6 +119,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("secondary_sample_payload must differ from sample_payload.")
         if not self.supports_split and self.secondary_sample_payload is not None:
             raise ValueError("secondary_sample_payload requires supports_split=True.")
+        if self.supports_narrow_pane and not self.supports_split:
+            raise ValueError("supports_narrow_pane requires supports_split=True.")
         return self
 
 
@@ -125,9 +135,11 @@ class SlideDefinition(StrictModel):
         default=None, description="カテゴリ・トラッカー表示 (英大文字推奨)"
     )
     lead_text: SafeText | None = Field(default=None, description="要約・示唆リード文 (1行厳守)")
+    footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
     payload: SerializeAsAny[BasePayload]
     right_template_id: TemplateId | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None
+    split_ratio: SplitRatio = "50:50"
 
     @field_validator("payload", "right_payload", mode="wrap")
     @classmethod
@@ -148,18 +160,34 @@ class SlideDefinition(StrictModel):
 
     @model_validator(mode="after")
     def _validate_slide_layout(self) -> Self:
-        """Enforce header suppression, paired split fields, and split capability."""
+        """Enforce header suppression, paired split fields, and split ratio contracts."""
         registry = get_template_registry()
         if not registry[self.template_id].renders_header and any(
-            v is not None for v in (self.title, self.subtitle, self.lead_text)
+            v is not None for v in (self.title, self.subtitle, self.lead_text, self.footnote)
         ):
-            raise ValueError(f"Template '{self.template_id}' forbids title/subtitle/lead_text.")
+            raise ValueError(
+                f"Template '{self.template_id}' forbids title/subtitle/lead_text/footnote."
+            )
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
-        if self.right_template_id is not None:
-            for tid in (self.template_id, self.right_template_id):
-                if not registry[tid].supports_split:
-                    raise ValueError(f"Template '{tid}' does not support horizontal split.")
+        if self.right_template_id is None:
+            if self.split_ratio != "50:50":
+                raise ValueError("Single-pane slide requires default split_ratio='50:50'.")
+            return self
+        for tid in (self.template_id, self.right_template_id):
+            if not registry[tid].supports_split:
+                raise ValueError(f"Template '{tid}' does not support horizontal split.")
+        narrow_tid = (
+            self.right_template_id
+            if self.split_ratio == "60:40"
+            else self.template_id
+            if self.split_ratio == "40:60"
+            else None
+        )
+        if narrow_tid is not None and not registry[narrow_tid].supports_narrow_pane:
+            raise ValueError(
+                f"Template '{narrow_tid}' does not support narrow 40% pane ({self.split_ratio})."
+            )
         return self
 
 

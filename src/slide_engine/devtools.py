@@ -14,17 +14,16 @@ from functools import cache
 from itertools import batched
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel
 
 from slide_engine.controller import (
-    RenderFunction,
     add_clean_slide,
     build_dynamic_dispatch_table,
     create_presentation,
     generate_presentation,
-    render_standard_header,
+    render_standard_frame,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -35,22 +34,24 @@ from slide_engine.core_base import (
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
+    SPLIT_RATIO_WEIGHTS,
     PresentationDeck,
     SlideDefinition,
+    SplitRatio,
     TemplateSpec,
     get_template_registry,
 )
-
-if TYPE_CHECKING:
-    from pptx.presentation import Presentation as PresentationType
 
 __all__ = [
     "FieldLimit",
     "FieldMeta",
     "LayoutMode",
+    "calculate_field_limits",
     "collect_all_rules",
     "extract_field_metadata",
+    "layout_box",
     "main",
+    "modes_for_spec",
     "transform_payload_strings",
 ]
 
@@ -79,7 +80,25 @@ def _resolve_repo_root() -> Path:
     raise FileNotFoundError("Repository root containing 'pyproject.toml' not found.")
 
 
-type LayoutMode = Literal["single", "secondary"]
+type LayoutMode = Literal["single", "split_wide", "split_half", "split_narrow"]
+
+_MODE_SPLITS: Final[Mapping[LayoutMode, tuple[tuple[int, int], int] | None]] = MappingProxyType(
+    {
+        "single": None,
+        "split_wide": (SPLIT_RATIO_WEIGHTS["60:40"], 0),
+        "split_half": (SPLIT_RATIO_WEIGHTS["50:50"], 1),
+        "split_narrow": (SPLIT_RATIO_WEIGHTS["60:40"], 1),
+    }
+)
+
+
+def modes_for_spec(spec: TemplateSpec) -> tuple[LayoutMode, ...]:
+    """Return supported reverse-calculation layout modes for a template specification."""
+    if not spec.supports_split:
+        return ("single",)
+    if spec.supports_narrow_pane:
+        return ("single", "split_wide", "split_half", "split_narrow")
+    return ("single", "split_wide", "split_half")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -344,29 +363,40 @@ def _observe_and_calculate(
 
 
 def _sample_for_mode(spec: TemplateSpec, mode: LayoutMode) -> Mapping[str, Any]:
-    return spec.effective_secondary_payload if mode == "secondary" else spec.sample_payload
+    return spec.sample_payload if mode == "single" else spec.effective_secondary_payload
 
 
-def _run_template_reverse_calculation(
-    template_id: str,
-    spec: TemplateSpec,
-    layout_mode: LayoutMode,
-    dispatch_table: Mapping[str, RenderFunction],
-    prs: PresentationType,
-) -> list[FieldLimit]:
+def layout_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
+    """Return the canonical bounding box for a template and layout mode."""
     base_box = (
         SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
         if spec.renders_header
-        else SlideMaster.CONTENT_BOX
+        else SlideMaster.FULL_CONTENT_BOX
     )
-    box = base_box.split_horizontal()[0] if layout_mode == "secondary" else base_box
-    base_obj = spec.payload_type.model_validate(_sample_for_mode(spec, layout_mode))
+    if (split_cfg := _MODE_SPLITS[layout_mode]) is not None:
+        weights, pane_idx = split_cfg
+        return base_box.split_horizontal(*weights)[pane_idx]
+    return base_box
+
+
+def calculate_field_limits(
+    template_id: str,
+    raw_payload: Mapping[str, Any],
+    layout_mode: LayoutMode = "single",
+) -> tuple[FieldLimit, ...]:
+    """Reverse-calculate field limits by observing a template render for the given layout mode."""
+    spec = get_template_registry()[template_id]
+    if layout_mode not in modes_for_spec(spec):
+        raise ValueError(f"Template '{template_id}' does not support layout mode '{layout_mode}'.")
+    box = layout_box(spec, layout_mode)
+    base_obj = spec.payload_type.model_validate(raw_payload)
     metas = extract_field_metadata(spec.payload_type)
     expected_paths = {path for path, meta in metas.items() if meta.is_text}
     payload_obj = transform_payload_strings(base_obj, metas, lambda p, _v: _encode_marker(p))
-    slide = add_clean_slide(prs)
+    slide = add_clean_slide(create_presentation())
+    render_fn = build_dynamic_dispatch_table()[template_id]
     limits = _observe_and_calculate(
-        lambda: dispatch_table[template_id](slide, payload_obj, box),
+        lambda: render_fn(slide, payload_obj, box),
         template_id,
         layout_mode,
         metas,
@@ -376,22 +406,22 @@ def _run_template_reverse_calculation(
             f"Template '{template_id}' ({layout_mode}) marker mismatch: "
             f"missing={sorted(expected_paths - captured)}, unexpected={sorted(captured - expected_paths)}."
         )
-    return limits
+    return tuple(limits)
 
 
 @cache
 def collect_all_rules() -> tuple[FieldLimit, ...]:
     """Run reverse calculations and return limits ordered by CORE-COMMON, ID, mode, and path."""
     registry = get_template_registry()
-    dispatch_table = build_dynamic_dispatch_table()
     scratch_prs = create_presentation()
     header_slide = add_clean_slide(scratch_prs)
     all_limits = _observe_and_calculate(
-        lambda: render_standard_header(
+        lambda: render_standard_frame(
             header_slide,
             _encode_marker("title"),
             _encode_marker("subtitle"),
             _encode_marker("lead_text"),
+            _encode_marker("footnote"),
         ),
         "CORE-COMMON",
         "single",
@@ -399,20 +429,16 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     )
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
-        modes: tuple[LayoutMode, ...] = (
-            ("single", "secondary") if spec.supports_split else ("single",)
-        )
-        for mode in modes:
-            all_limits.extend(
-                _run_template_reverse_calculation(tid, spec, mode, dispatch_table, scratch_prs)
-            )
+        for mode in modes_for_spec(spec):
+            all_limits.extend(calculate_field_limits(tid, _sample_for_mode(spec, mode), mode))
     return tuple(all_limits)
 
 
 def _catalog_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
     return [
         f"| `{tid}` | {registry[tid].description} | "
-        f"{'対応' if registry[tid].supports_split else '不可'} | {registry[tid].summary_ja} |"
+        f"{'対応 (40%可)' if registry[tid].supports_narrow_pane else ('対応' if registry[tid].supports_split else '不可')} | "
+        f"{registry[tid].summary_ja} |"
         for tid in sorted(registry, key=natural_sort_key)
     ]
 
@@ -443,31 +469,39 @@ def _generate_rules_markdown(
     registry: Mapping[str, TemplateSpec], all_limits: Sequence[FieldLimit]
 ) -> str:
     hdr = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
-    t_lim, s_lim, l_lim = hdr["title"], hdr["subtitle"], hdr["lead_text"]
-    body_h_in = SlideMaster.get_body_box_with_lead(has_lead_text=True)[1].height.inches
+    t_lim, s_lim, l_lim, f_lim = hdr["title"], hdr["subtitle"], hdr["lead_text"], hdr["footnote"]
+    body_box = SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
+    body_w_in = body_box.width.inches
+    body_h_in = body_box.height.inches
     no_hdr = [
         f"`{t}`" for t in sorted(registry, key=natural_sort_key) if not registry[t].renders_header
     ]
     no_hdr_note = (
         f"（{', '.join(no_hdr)} 等のヘッダー非対応テンプレートでは指定禁止）" if no_hdr else ""
     )
-    layout_labels = {"single": "単体全幅 (100%)", "secondary": "左右分割 (50%)"}
+    layout_labels: dict[LayoutMode, str] = {
+        "single": "単体全幅 (100%)",
+        "split_wide": "左右分割・広 (60%)",
+        "split_half": "左右分割・均等 (50%)",
+        "split_narrow": "左右分割・狭 (40%)",
+    }
     lines = [
         "# Slide Engine - AI 執筆プロンプト・文字数ルール定義書 (AI_SLIDE_RULES.md)\n",
         "本ドキュメントは、生成AI（LLM）が Slide Engine 向けにスライド構成およびテキスト本文を生成する際の**絶対遵守ルール定義書**である。",
         "開発ツール（`src/slide_engine/devtools.py`）により、テンプレートの幾何寸法および固定フォントサイズから数学的に自動逆算された単一情報源（SSOT）である。",
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
-        f"1. **スライド共通ヘッダー（title, subtitle, lead_text）の厳格遵守{no_hdr_note}:**",
+        f"1. **スライド共通フレーム（title, subtitle, lead_text, footnote）の厳格遵守{no_hdr_note}:**",
         f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt）:** 推奨 **{t_lim.rec_chars}** 字（上限 {t_lim.max_chars} 字 / 最大2行）。1行あたり約{t_lim.max_chars // 2}字を目安に、スライドのコアメッセージや結論を端的に提示せよ。",
         f"   - **`subtitle`（カテゴリ・トラッカー / {s_lim.font_pt:g}pt）:** 推奨 **{s_lim.rec_chars}** 字（上限 {s_lim.max_chars} 字 / 1行）。英大文字や章・アジェンダ名を簡潔に表記せよ。",
         f"   - **`lead_text`（要約リード文 / {l_lim.font_pt:g}pt）:** 推奨 **{l_lim.rec_chars}** 字（上限 {l_lim.max_chars} 字 / **1行厳守**）。背景カードの縦幅制約から2行以上の折り返しは枠溢れを起こすため、エグゼクティブサマリーとして必ず1行に凝縮せよ。",
+        f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 推奨 **{f_lim.rec_chars}** 字（上限 {f_lim.max_chars} 字 / **1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         "2. **推奨文字数（Recommended Chars）の遵守:**",
         (
             f"   各フィールドには見出し安全率{_HEADING_SAFETY:.0%}、"
             f"本文/セル安全率{_BODY_SAFETY:.0%}を適用した推奨文字数が定義されている。"
             "テキストはこの文字数以内に収まるよう簡潔に要約・執筆せよ。"
-            f"リード文（`lead_text`）配置時の実効ボディ高（{body_h_in:.3f} in）に基づき安全に逆算されている。"
+            f"リード文（`lead_text`）配置時の実効ボディ領域（幅 {body_w_in:.3f} in × 高 {body_h_in:.3f} in）に基づき安全に逆算されている。"
         ),
         "3. **体言止めと箇条書きの徹底:**",
         "   日本語スライドでは冗長な助詞や語尾（「〜であります」「〜について検討する」等）を省き、端的な体言止めや短い名詞句で執筆せよ。",
@@ -511,25 +545,56 @@ def _build_deck(
                 title=f"{spec.description} — {single_suffix}" if spec.renders_header else None,
                 subtitle=spec.description.upper() if spec.renders_header else None,
                 lead_text=spec.summary_ja if spec.renders_header else None,
+                footnote=f"出典: 社内データ基盤統括部 ({tid} サンプル)"
+                if spec.renders_header
+                else None,
                 payload=payload_fn(tid, spec, "single"),
             )
         )
     split_tids = [tid for tid in ordered if registry[tid].supports_split]
-    for pair in batched(split_tids, _PAIR_LEN):
-        left_tid, right_tid = pair if len(pair) == _PAIR_LEN else (pair[0], split_tids[0])
+    wide_pool = [t for t in split_tids if not registry[t].supports_narrow_pane] or split_tids
+    split_specs: list[tuple[str, str, SplitRatio, LayoutMode, LayoutMode, str]] = [
+        *(
+            (
+                pair[0],
+                pair[1] if len(pair) == _PAIR_LEN else split_tids[0],
+                "50:50",
+                "split_half",
+                "split_half",
+                "左右分割",
+            )
+            for pair in batched(split_tids, _PAIR_LEN)
+        ),
+        *(
+            (
+                wide_pool[idx % len(wide_pool)],
+                right_tid,
+                "60:40",
+                "split_wide",
+                "split_narrow",
+                "非対称分割 (60:40)",
+            )
+            for idx, right_tid in enumerate(
+                t for t in split_tids if registry[t].supports_narrow_pane
+            )
+        ),
+    ]
+    for left_tid, right_tid, ratio, l_mode, r_mode, tag in split_specs:
         left_spec, right_spec = registry[left_tid], registry[right_tid]
         slides.append(
             SlideDefinition(
                 template_id=left_tid,
-                title=f"左右分割: {left_spec.description} × {right_spec.description}",
-                subtitle="SPLIT LAYOUT",
+                title=f"{tag}: {left_spec.description} × {right_spec.description}",
+                subtitle="SPLIT LAYOUT" if ratio == "50:50" else "ASYMMETRIC SPLIT LAYOUT",
                 lead_text=(
                     f"左ペインに {left_tid}（{left_spec.description}）、"
                     f"右ペインに {right_tid}（{right_spec.description}）を並列配置。"
                 ),
-                payload=payload_fn(left_tid, left_spec, "secondary"),
+                footnote=f"出典: {tag}レイアウト ({left_tid} × {right_tid})",
+                payload=payload_fn(left_tid, left_spec, l_mode),
                 right_template_id=right_tid,
-                right_payload=payload_fn(right_tid, right_spec, "secondary"),
+                right_payload=payload_fn(right_tid, right_spec, r_mode),
+                split_ratio=ratio,
             )
         )
     return PresentationDeck(theme_name="corporate_blue", slides=slides)

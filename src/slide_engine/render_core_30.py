@@ -21,7 +21,7 @@ class ChartSeries(BasePayload):
 
     name: SafeText = Field(description="凡例・系列名")
     values: ImmutableSeq[FiniteFloat] = Field(
-        min_length=1, max_length=8, description="系列データ数値リスト"
+        min_length=1, max_length=6, description="系列データ数値リスト"
     )
 
 
@@ -33,7 +33,7 @@ class Core30Payload(BasePayload):
 
     chart_type: ChartType = Field(description="チャート種別 (column, bar, line, pie)")
     categories: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=8, description="X軸カテゴリラベル"
+        min_length=1, max_length=6, description="X軸カテゴリラベル"
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1, max_length=4, description="データ系列リスト"
@@ -73,9 +73,8 @@ def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     description="Native Chart",
-    summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ)",
-    sample_payload=_chart_sample(4, 2),
-    secondary_sample_payload=_chart_sample(5, 3),
+    summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
+    sample_payload=_chart_sample(6, 4),
     extra_sample_payloads=[
         {**_chart_sample(4, 1), "chart_type": "pie"},
         {**_chart_sample(4, 2), "chart_type": "line"},

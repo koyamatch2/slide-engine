@@ -134,6 +134,8 @@ docker compose run --rm engine \
 
 *(※旧バージョンの `--fail-on-fallback` オプション、Exit Code `4`、および `CORE-00` 退避スライド機能は廃止されました)*
 
+*(※**v2.0.0〜v2.1.0 仕様変更:** 左右余白の 0.500in 化、出典・注釈用固定フッター `footnote` の新設（`lead_text` も併用可能）、`CORE-30` の `categories` / `values` 要素数上限の 8→6 変更（以上 v2.0.0）、および `split_ratio`（`"50:50"` / `"60:40"` / `"40:60"`）と狭幅契約 `supports_narrow_pane` の追加（v2.1.0）を適用しています。)*
+
 #### 構造化テレメトリログ
 
 生成完了時、**標準エラー出力（`STDERR`）** に以下の JSON ログが1行出力されます。
@@ -172,13 +174,13 @@ docker compose run --rm engine \
 | `CORE-03` | Executive Summary | 不可 | 統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント) |
 | `CORE-10` | Data Table | 対応 | 可変構造化表 (1〜5列 × 1〜8行)・特定行ハイライト |
 | `CORE-20` | Process Flow | 対応 | 時系列・業務ステップ・フェーズ移行 (2〜5段階) |
-| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ) |
+| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ) |
 | `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸ラベル付き4象限ポジショニングマップ |
-| `CORE-50` | Visual Guide Frame | 対応 | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
+| `CORE-50` | Visual Guide Frame | 対応 (40%可) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
 | `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚) |
 | `CORE-70` | Comparison Box | 対応 | Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント) |
 | `CORE-80` | Waterfall Chart | 不可 | 累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続) |
-| `CORE-90` | Structured Takeaways | 対応 | 事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応) |
+| `CORE-90` | Structured Takeaways | 対応 (40%可) | 事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応) |
 <!-- END_TEMPLATE_CATALOG -->
 
 ---

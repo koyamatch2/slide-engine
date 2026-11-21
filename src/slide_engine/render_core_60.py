@@ -38,8 +38,12 @@ class KpiMetric(BasePayload):
         description="数値単位表記 (億円, %等)",
         json_schema_extra={"quota": [6, 4]},
     )
-    label: SafeText = Field(description="KPI指標名ラベル")
-    trend: SafeText | None = Field(default=None, description="トレンド比較ラベル (前年比等)")
+    label: SafeText = Field(description="KPI指標名ラベル", json_schema_extra={"quota": [18, 16]})
+    trend: SafeText | None = Field(
+        default=None,
+        description="トレンド比較ラベル (前年比等)",
+        json_schema_extra={"quota": [15, 12]},
+    )
     is_positive: bool | None = Field(
         default=None,
         description="トレンド極性（True: 好転/青, False: 悪化/オレンジ, None: 中立/灰）",
@@ -76,14 +80,15 @@ SPEC = TemplateSpec(
     payload_type=Core60Payload,
     description="KPI Summary Cards",
     summary_ja="重要指標ビッグナンバー並列カード (2〜4枚)",
-    sample_payload={"metrics": _KPI_METRICS[:3]},
-    secondary_sample_payload={"metrics": _KPI_METRICS},
+    sample_payload={"metrics": _KPI_METRICS},
+    extra_sample_payloads=[{"metrics": _KPI_METRICS[:3]}, {"metrics": _KPI_METRICS[:2]}],
     invalid_sample_payloads=[
         {"metrics": [{**_KPI_METRICS[0], "value": "全角１２０"}, *_KPI_METRICS[1:3]]},
     ],
 )
 
-MIN_KPI_COL_WIDTH: Final[Length] = Inches(1.850)
+MIN_KPI_COL_WIDTH: Final[Length] = Inches(2.400)
+KPI_COMPACT_COUNT: Final[int] = 3
 MAX_KPI_CARD_HEIGHT: Final[Length] = Inches(2.500)
 KPI_ACCENT_HEIGHT: Final[Length] = Inches(0.070)
 KPI_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
@@ -100,7 +105,7 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
     """Render KPI cards with polarity top accent bars and vertically centered typography."""
     val_pt = (
         SlideMaster.FONT_PT_KPI_SPLIT
-        if box.width < SlideMaster.CONTENT_BOX.width
+        if len(payload.metrics) > KPI_COMPACT_COUNT or box.width < SlideMaster.CONTENT_BOX.width
         else SlideMaster.FONT_PT_KPI_VALUE
     )
     grid = box.adaptive_grid(

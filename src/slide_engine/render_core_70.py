@@ -26,8 +26,14 @@ if TYPE_CHECKING:
 class ComparisonColumn(BasePayload):
     """Column definition for Comparison slide."""
 
-    header: SafeText = Field(description="比較列メイン見出し")
-    sub_header: SafeText | None = Field(default=None, description="比較列サブ見出し")
+    header: SafeText = Field(
+        description="比較列メイン見出し", json_schema_extra={"quota": [28, 25]}
+    )
+    sub_header: SafeText | None = Field(
+        default=None,
+        description="比較列サブ見出し",
+        json_schema_extra={"quota": [36, 32]},
+    )
     points: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=5, description="箇条書きポイント文"
     )
@@ -66,11 +72,11 @@ SPEC = TemplateSpec(
     payload_type=Core70Payload,
     description="Comparison Box",
     summary_ja="Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント)",
-    sample_payload=_comparison_sample(4),
-    secondary_sample_payload=_comparison_sample(5),
+    sample_payload=_comparison_sample(5),
+    extra_sample_payloads=[_comparison_sample(3)],
 )
 
-MIN_SIDE_BY_SIDE_WIDTH: Final[Length] = Inches(6.000)
+MIN_SIDE_BY_SIDE_WIDTH: Final[Length] = Inches(7.500)
 WIDE_ARROW_GAP: Final[Length] = Inches(0.360)
 STACKED_ARROW_GAP: Final[Length] = Inches(0.240)
 WIDE_HEADER_HEIGHT: Final[Length] = Inches(0.420)

@@ -24,6 +24,7 @@ class Core50Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core50Payload,
+    supports_narrow_pane=True,
     description="Visual Guide Frame",
     summary_ja="手動図解・スクショ貼付用ガイド枠＋下部キャプション",
     sample_payload={

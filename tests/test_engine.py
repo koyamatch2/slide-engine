@@ -8,7 +8,7 @@ import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from itertools import combinations
+from itertools import combinations, pairwise
 from pathlib import Path
 from typing import Any, Final
 
@@ -217,6 +217,8 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
         lambda: cbox.sub_grid(0, 1, Inches(0)),
+        lambda: cbox.split_horizontal(0, 1),
+        lambda: cbox.split_horizontal(1, 0),
         lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),
         lambda: ParagraphSpec("x", font_pt=11.5),
         lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
@@ -240,6 +242,10 @@ def test_slide_definition_and_deck_rejections() -> None:
     no_hdr_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.renders_header)
     no_split_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.supports_split)
     no_split_payload = TEMPLATE_REGISTRY[no_split_tid].sample_payload
+    wide_only_tid = next(
+        t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_narrow_pane
+    )
+    wide_only_payload = TEMPLATE_REGISTRY[wide_only_tid].effective_secondary_payload
     base_split = {
         "template_id": split_tids[0],
         "payload": TEMPLATE_REGISTRY[split_tids[0]].effective_secondary_payload,
@@ -256,10 +262,27 @@ def test_slide_definition_and_deck_rejections() -> None:
                 "payload": TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
                 hdr: "H",
             }
-            for hdr in ("title", "subtitle", "lead_text")
+            for hdr in ("title", "subtitle", "lead_text", "footnote")
         ),
         {**base_split, "template_id": no_split_tid, "payload": no_split_payload},
         {**base_split, "right_template_id": no_split_tid, "right_payload": no_split_payload},
+        {
+            "template_id": split_tids[0],
+            "payload": TEMPLATE_REGISTRY[split_tids[0]].sample_payload,
+            "split_ratio": "60:40",
+        },
+        {
+            **base_split,
+            "right_template_id": wide_only_tid,
+            "right_payload": wide_only_payload,
+            "split_ratio": "60:40",
+        },
+        {
+            **base_split,
+            "template_id": wide_only_tid,
+            "payload": wide_only_payload,
+            "split_ratio": "40:60",
+        },
     ]
     for bad_slide in bad_slides:
         with pytest.raises(ValidationError):
@@ -269,6 +292,10 @@ def test_slide_definition_and_deck_rejections() -> None:
     valid_slide = SlideDefinition.model_validate(
         {"template_id": rep_tid, "payload": rep_spec.sample_payload}
     )
+    with pytest.raises(ValidationError):
+        TemplateSpec.model_validate(
+            {**TEMPLATE_REGISTRY[no_split_tid].model_dump(), "supports_narrow_pane": True}
+        )
     with pytest.raises(ValidationError):
         PresentationDeck.model_validate({"theme_name": "../escaped", "slides": [valid_slide]})
 
@@ -336,13 +363,15 @@ def test_plugin_dual_validation(tid: str) -> None:
 # ======================================================================
 
 
-def test_standard_header_geometry_and_typography() -> None:
-    """Verify standard header containment, non-overlap with body box, and token typography."""
+def test_standard_frame_geometry_and_typography() -> None:
+    """Verify standard header/lead/footer containment, non-overlap with body box, and token typography."""
     slide = controller.add_clean_slide(controller.create_presentation())
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
-    body_box = controller.render_standard_header(slide, "標題", "SUBTITLE", "要約リード文")
+    body_box = controller.render_standard_frame(
+        slide, "標題", "SUBTITLE", "要約リード文", "出典: 社内試算 (2026年11月)"
+    )
     shapes: list[Any] = list(slide.shapes)
-    assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "header")
+    assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")
     assert _contains(canvas, body_box)
     assert all(not _overlaps(shape, body_box) for shape in shapes)
 
@@ -353,8 +382,7 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
     spec = TEMPLATE_REGISTRY[tid]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
     prs = controller.create_presentation()
-    body_lead = SlideMaster.get_body_box_with_lead(has_lead_text=True)[1]
-    single_box = body_lead if spec.renders_header else SlideMaster.CONTENT_BOX
+    single_box = devtools.layout_box(spec, "single")
     metas = devtools.extract_field_metadata(spec.payload_type)
 
     def _render_check(
@@ -368,13 +396,16 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
         )
 
     configs: list[tuple[str, BoundingBox, Mapping[str, Any]]] = [
-        ("single", single_box, spec.sample_payload),
+        *(
+            (
+                m,
+                devtools.layout_box(spec, m),
+                spec.sample_payload if m == "single" else spec.effective_secondary_payload,
+            )
+            for m in devtools.modes_for_spec(spec)
+        ),
         *((f"extra_{i}", single_box, extra) for i, extra in enumerate(spec.extra_sample_payloads)),
     ]
-    if spec.supports_split:
-        configs.append(
-            ("secondary", single_box.split_horizontal()[1], spec.effective_secondary_payload)
-        )
 
     fonts_by_mode: dict[str, set[Length]] = {}
     for mode_name, box, raw_base in configs:
@@ -391,9 +422,9 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             if (opt_none := _clear_optionals(raw_base, std_obj)) != raw_base:
                 _render_check(opt_none, box, "single:opt_none")
 
-    if "single" in fonts_by_mode and "secondary" in fonts_by_mode:
-        assert max(fonts_by_mode["secondary"]) <= max(fonts_by_mode["single"])
-        assert min(fonts_by_mode["secondary"]) <= min(fonts_by_mode["single"])
+    if "single" in fonts_by_mode and "split_half" in fonts_by_mode:
+        assert max(fonts_by_mode["split_half"]) <= max(fonts_by_mode["single"])
+        assert min(fonts_by_mode["split_half"]) <= min(fonts_by_mode["single"])
 
 
 # ======================================================================
@@ -417,13 +448,22 @@ def test_reverse_calculation_invariants() -> None:
             assert meta.quota[1] <= lim.rec_chars <= lim.max_chars <= meta.quota[0]
         else:
             assert 5 <= lim.rec_chars <= lim.max_chars
-        if (
-            lim.layout_mode == "single"
-            and lim.template_id != "CORE-COMMON"
-            and TEMPLATE_REGISTRY[lim.template_id].supports_split
-        ):
-            slim = rules_by_key[(lim.template_id, "secondary", lim.field_path)]
-            assert slim.max_chars <= lim.max_chars and slim.rec_chars <= lim.rec_chars
+
+    for tid, spec in TEMPLATE_REGISTRY.items():
+        modes = devtools.modes_for_spec(spec)
+        text_fields = [fp for fp, m in metas_by_tid[tid].items() if m.is_text]
+        for wider, narrower in pairwise(modes):
+            for fp in text_fields:
+                wlim = rules_by_key[(tid, wider, fp)]
+                nlim = rules_by_key[(tid, narrower, fp)]
+                assert nlim.rec_chars <= wlim.rec_chars, (tid, wider, narrower, fp)
+                assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
+        for mode in modes:
+            for extra in spec.extra_sample_payloads:
+                for elim in devtools.calculate_field_limits(tid, extra, mode):
+                    ref = rules_by_key[(tid, mode, elim.field_path)]
+                    assert elim.rec_chars >= ref.rec_chars, (tid, mode, elim.field_path)
+                    assert elim.max_chars >= ref.max_chars, (tid, mode, elim.field_path)
 
 
 # ======================================================================

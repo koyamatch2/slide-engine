@@ -50,9 +50,8 @@ SPEC = TemplateSpec(
     payload_type=Core20Payload,
     description="Process Flow",
     summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階)",
-    sample_payload={"steps": _PROCESS_STEPS[:4]},
-    secondary_sample_payload={"steps": _PROCESS_STEPS},
-    extra_sample_payloads=[{"steps": _PROCESS_STEPS}],
+    sample_payload={"steps": _PROCESS_STEPS},
+    extra_sample_payloads=[{"steps": _PROCESS_STEPS[:3]}],
 )
 
 MIN_STEP_COL_WIDTH: Final[Length] = Inches(1.650)
@@ -65,7 +64,7 @@ STEP_CARD_STYLE: Final[CardStyle] = CardStyle(header_bg="primary", header_height
 
 def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
     """Render sequential steps with headed cards and intra-row flow arrows."""
-    grid = box.adaptive_grid(len(payload.steps), MIN_STEP_COL_WIDTH, STEP_GAP_X, balance_rows=False)
+    grid = box.adaptive_grid(len(payload.steps), MIN_STEP_COL_WIDTH, STEP_GAP_X, balance_rows=True)
     for idx, (step, step_box) in enumerate(zip(payload.steps, grid, strict=True)):
         ShapeBuilder.add_headed_card(
             slide,

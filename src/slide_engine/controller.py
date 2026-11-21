@@ -1,6 +1,6 @@
 """Integration and orchestration layer.
 
-Manages presentation lifecycle, master layout resolution, standard headers,
+Manages presentation lifecycle, master layout resolution, standard headers/footers,
 and dynamic template dispatching.
 """
 
@@ -28,6 +28,7 @@ from slide_engine.core_base import (
     SlideMaster,
 )
 from slide_engine.models import (
+    SPLIT_RATIO_WEIGHTS,
     BasePayload,
     PresentationDeck,
     SlideDefinition,
@@ -48,7 +49,7 @@ __all__ = [
     "build_dynamic_dispatch_table",
     "create_presentation",
     "generate_presentation",
-    "render_standard_header",
+    "render_standard_frame",
 ]
 
 type RenderFunction = Callable[[Slide, BasePayload, BoundingBox], None]
@@ -132,10 +133,14 @@ def add_clean_slide(prs: PresentationType, slide_type: SlideLayoutType = "body")
     return slide
 
 
-def render_standard_header(
-    slide: Slide, title: str | None, subtitle: str | None, lead_text: str | None
+def render_standard_frame(
+    slide: Slide,
+    title: str | None,
+    subtitle: str | None,
+    lead_text: str | None,
+    footnote: str | None,
 ) -> BoundingBox:
-    """Render standardized corporate slide header/lead text and return remaining body box."""
+    """Render header, optional lead text, divider rule, and optional footer; return body box."""
     sub = subtitle.upper() if subtitle else None
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
@@ -177,6 +182,17 @@ def render_standard_header(
             (lead_spec,),
             style=CardStyle(
                 bg_color="bg_light", border_color=None, vertical_anchor=MSO_ANCHOR.MIDDLE
+            ),
+        )
+    if footnote:
+        ShapeBuilder.add_styled_textbox(
+            slide,
+            SlideMaster.FOOTNOTE_BOX,
+            ParagraphSpec(
+                footnote,
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                max_lines=1,
             ),
         )
     return body_box
@@ -227,15 +243,17 @@ def _render_slide(
     spec = registry[slide_def.template_id]
     slide = add_clean_slide(prs, spec.layout_type)
     body_box = (
-        render_standard_header(slide, slide_def.title, slide_def.subtitle, slide_def.lead_text)
+        render_standard_frame(
+            slide, slide_def.title, slide_def.subtitle, slide_def.lead_text, slide_def.footnote
+        )
         if spec.renders_header
-        else SlideMaster.CONTENT_BOX
+        else SlideMaster.FULL_CONTENT_BOX
     )
     primary_fn = dispatch_table[slide_def.template_id]
     if slide_def.right_template_id is None or slide_def.right_payload is None:
         primary_fn(slide, slide_def.payload, body_box)
         return
-    left_box, right_box = body_box.split_horizontal()
+    left_box, right_box = body_box.split_horizontal(*SPLIT_RATIO_WEIGHTS[slide_def.split_ratio])
     primary_fn(slide, slide_def.payload, left_box)
     dispatch_table[slide_def.right_template_id](slide, slide_def.right_payload, right_box)
 
