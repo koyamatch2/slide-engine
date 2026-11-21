@@ -51,6 +51,48 @@
       }
     },
     {
+      "template_id": "CORE-03",
+      "title": "Executive Summary — 標準サンプル",
+      "subtitle": "EXECUTIVE SUMMARY",
+      "lead_text": "統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント)",
+      "payload": {
+        "conclusion_label": "統括結論・提言",
+        "conclusion": "基幹データ基盤のクラウド統合とガバナンス刷新により、意思決定リードタイムを半減する",
+        "pillars": [
+          {
+            "badge": "PILLAR 01",
+            "title": "戦略の柱 1: 領域最適化",
+            "points": [
+              "サイロ化された部門データの統合連携 (根拠1-1)",
+              "運用自動化による保守工数30%削減 (根拠1-2)",
+              "全社共通KPIダッシュボードの整備 (根拠1-3)"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "badge": "PILLAR 02",
+            "title": "戦略の柱 2: 領域最適化",
+            "points": [
+              "サイロ化された部門データの統合連携 (根拠2-1)",
+              "運用自動化による保守工数30%削減 (根拠2-2)",
+              "全社共通KPIダッシュボードの整備 (根拠2-3)"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "badge": "PILLAR 03",
+            "title": "戦略の柱 3: 領域最適化",
+            "points": [
+              "サイロ化された部門データの統合連携 (根拠3-1)",
+              "運用自動化による保守工数30%削減 (根拠3-2)",
+              "全社共通KPIダッシュボードの整備 (根拠3-3)"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
       "template_id": "CORE-10",
       "title": "Data Table — 標準サンプル",
       "subtitle": "DATA TABLE",
@@ -320,6 +362,40 @@
       }
     },
     {
+      "template_id": "CORE-90",
+      "title": "Structured Takeaways — 標準サンプル",
+      "subtitle": "STRUCTURED TAKEAWAYS",
+      "lead_text": "事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応)",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "主要示唆 1: 構造課題の特定",
+            "points": [
+              "主要ボトルネック要因の特定 (根拠1-1)",
+              "主要ボトルネック要因の特定 (根拠1-2)"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "主要示唆 2: 構造課題の特定",
+            "points": [
+              "主要ボトルネック要因の特定 (根拠2-1)",
+              "主要ボトルネック要因の特定 (根拠2-2)"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "主要示唆 3: 構造課題の特定",
+            "points": [
+              "主要ボトルネック要因の特定 (根拠3-1)",
+              "主要ボトルネック要因の特定 (根拠3-2)"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
       "template_id": "CORE-10",
       "title": "左右分割: Data Table × Process Flow",
       "subtitle": "SPLIT LAYOUT",
@@ -538,6 +614,112 @@
           ],
           "is_highlighted": true
         }
+      }
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "左右分割: Structured Takeaways × Data Table",
+      "subtitle": "SPLIT LAYOUT",
+      "lead_text": "左ペインに CORE-90（Structured Takeaways）、右ペインに CORE-10（Data Table）を並列配置。",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "主要示唆 1: 構造課題の特定",
+            "points": [
+              "主要ボトルネック要因の特定 (根拠1-1)",
+              "主要ボトルネック要因の特定 (根拠1-2)",
+              "主要ボトルネック要因の特定 (根拠1-3)"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "主要示唆 2: 構造課題の特定",
+            "points": [
+              "主要ボトルネック要因の特定 (根拠2-1)",
+              "主要ボトルネック要因の特定 (根拠2-2)",
+              "主要ボトルネック要因の特定 (根拠2-3)"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "主要示唆 3: 構造課題の特定",
+            "points": [
+              "主要ボトルネック要因の特定 (根拠3-1)",
+              "主要ボトルネック要因の特定 (根拠3-2)",
+              "主要ボトルネック要因の特定 (根拠3-3)"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "right_template_id": "CORE-10",
+      "right_payload": {
+        "headers": [
+          "指標 1",
+          "指標 2",
+          "指標 3",
+          "指標 4",
+          "指標 5"
+        ],
+        "rows": [
+          [
+            "値1-1",
+            "値1-2",
+            "値1-3",
+            "値1-4",
+            "値1-5"
+          ],
+          [
+            "値2-1",
+            "値2-2",
+            "値2-3",
+            "値2-4",
+            "値2-5"
+          ],
+          [
+            "値3-1",
+            "値3-2",
+            "値3-3",
+            "値3-4",
+            "値3-5"
+          ],
+          [
+            "値4-1",
+            "値4-2",
+            "値4-3",
+            "値4-4",
+            "値4-5"
+          ],
+          [
+            "値5-1",
+            "値5-2",
+            "値5-3",
+            "値5-4",
+            "値5-5"
+          ],
+          [
+            "値6-1",
+            "値6-2",
+            "値6-3",
+            "値6-4",
+            "値6-5"
+          ],
+          [
+            "値7-1",
+            "値7-2",
+            "値7-3",
+            "値7-4",
+            "値7-5"
+          ],
+          [
+            "値8-1",
+            "値8-2",
+            "値8-3",
+            "値8-4",
+            "値8-5"
+          ]
+        ],
+        "highlight_row_index": 0
       }
     }
   ]

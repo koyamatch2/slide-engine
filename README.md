@@ -163,12 +163,13 @@ docker compose run --rm engine \
 ### 5.2 標準テンプレートカタログ一覧
 
 <!-- BEGIN_TEMPLATE_CATALOG -->
-登録テンプレート数: **10種**（`src/slide_engine/render_core_*.py` から自動同期）
+登録テンプレート数: **12種**（`src/slide_engine/render_core_*.py` から自動同期）
 
 | ID | テンプレート名 | 左右分割 | 用途・構造制約 |
 | :--- | :--- | :---: | :--- |
 | `CORE-01` | Cover Slide | 不可 | プレゼンテーション表紙タイトル・サブタイトル・発表者・日付 |
 | `CORE-02` | Agenda / Section | 不可 | 目次・セクション中扉・現在地ハイライト (1〜5項目) |
+| `CORE-03` | Executive Summary | 不可 | 統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント) |
 | `CORE-10` | Data Table | 対応 | 可変構造化表 (1〜5列 × 1〜8行)・特定行ハイライト |
 | `CORE-20` | Process Flow | 対応 | 時系列・業務ステップ・フェーズ移行 (2〜5段階) |
 | `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・折れ線・円グラフ (円グラフは単一系列のみ) |
@@ -177,6 +178,7 @@ docker compose run --rm engine \
 | `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚) |
 | `CORE-70` | Comparison Box | 対応 | Before/After・As-Is/To-Be 比較ボックス (各列1〜5ポイント) |
 | `CORE-80` | Waterfall Chart | 不可 | 累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続) |
+| `CORE-90` | Structured Takeaways | 対応 | 事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン対応) |
 <!-- END_TEMPLATE_CATALOG -->
 
 ---
