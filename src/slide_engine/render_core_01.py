@@ -125,7 +125,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
             [
                 ParagraphSpec(
                     "  |  ".join(meta_parts),
-                    SlideMaster.FONT_PT_SUBTITLE,
+                    SlideMaster.FONT_PT_LABEL,
                     "text_muted",
                     bold=True,
                     max_lines=1,

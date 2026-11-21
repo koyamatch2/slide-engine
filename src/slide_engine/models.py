@@ -136,13 +136,13 @@ class SlideDefinition(StrictModel):
     template_id: TemplateId
     title: SafeText | None = Field(
         default=None,
-        description="スライドメインタイトル (2行以内、端的な結論)",
-        json_schema_extra={"quota": [68, 60]},
+        description="スライド主題タイトル (1行厳守、簡潔なトピック)",
+        json_schema_extra={"quota": [34, 30]},
     )
-    subtitle: SafeText | None = Field(
+    lead: SafeText | None = Field(
         default=None,
-        description="章名・セクション名 (1行厳守)",
-        json_schema_extra={"quota": [50, 40]},
+        description="スライド結論・リード文 (2行以内、So What＋定量根拠)",
+        json_schema_extra={"quota": [100, 80]},
     )
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
     payload: SerializeAsAny[BasePayload]
@@ -173,11 +173,11 @@ class SlideDefinition(StrictModel):
         registry = get_template_registry()
         renders_header = registry[self.template_id].renders_header
         if not renders_header and any(
-            v is not None for v in (self.title, self.subtitle, self.footnote)
+            v is not None for v in (self.title, self.lead, self.footnote)
         ):
-            raise ValueError(f"Template '{self.template_id}' forbids title/subtitle/footnote.")
-        if renders_header and (self.title is None or self.subtitle is None):
-            raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'subtitle'.")
+            raise ValueError(f"Template '{self.template_id}' forbids title/lead/footnote.")
+        if renders_header and (self.title is None or self.lead is None):
+            raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'lead'.")
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
         if self.right_template_id is None:

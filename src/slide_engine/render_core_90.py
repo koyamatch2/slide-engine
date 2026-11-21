@@ -32,7 +32,7 @@ class TakeawayBlock(BasePayload):
 
     heading: SafeText = Field(description="論点・示唆のブロック見出し")
     points: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=3, description="根拠・補足ポイント (1〜3点)"
+        min_length=1, max_length=3, description="根拠・補足ポイント (1〜3点・分割時は1〜2点推奨)"
     )
     is_highlighted: bool = Field(default=False, description="最重要示唆の強調表示フラグ")
 
@@ -67,6 +67,7 @@ SPEC = TemplateSpec(
     description="Structured Takeaways",
     summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目、単体全幅2カラム／左右分割縦積み対応)",
     sample_payload=_takeaway_sample(3, 3),
+    secondary_sample_payload=_takeaway_sample(3, 2),
 )
 
 BLOCK_ACCENT_WIDTH: Final[Length] = Inches(0.070)

@@ -126,7 +126,7 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
             [
                 ParagraphSpec(
                     metric.label,
-                    SlideMaster.FONT_PT_SUBTITLE,
+                    SlideMaster.FONT_PT_LABEL,
                     "text_muted",
                     bold=True,
                     alignment=PP_ALIGN.CENTER,

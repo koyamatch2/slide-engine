@@ -176,7 +176,7 @@ def _render_header_row(slide: Slide, header_box: BoundingBox, payload: Core70Pay
         (
             ParagraphSpec(
                 payload.axis_header,
-                SlideMaster.FONT_PT_SUBTITLE,
+                SlideMaster.FONT_PT_LABEL,
                 "text_light",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
@@ -229,7 +229,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
             [
                 ParagraphSpec(
                     row.axis,
-                    SlideMaster.FONT_PT_SUBTITLE,
+                    SlideMaster.FONT_PT_LABEL,
                     "primary",
                     bold=True,
                     max_lines=AXIS_MAX_LINES,

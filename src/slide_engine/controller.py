@@ -94,7 +94,7 @@ def add_clean_slide(prs: PresentationType) -> Slide:
 def render_standard_frame(
     slide: Slide,
     title: str | None,
-    subtitle: str | None,
+    lead: str | None,
     footnote: str | None,
 ) -> BoundingBox:
     """Render header, divider rule, page number, and optional footer; return body box."""
@@ -103,20 +103,21 @@ def render_standard_frame(
         _HEADER_BOX,
         (
             ParagraphSpec(
-                subtitle,
-                SlideMaster.FONT_PT_SUBTITLE,
-                "secondary",
-                bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
-                is_heading=True,
-            ),
-            ParagraphSpec(
                 title,
                 SlideMaster.FONT_PT_SLIDE_TITLE,
                 "primary",
                 bold=True,
-                max_lines=2,
+                space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+                max_lines=1,
                 is_heading=True,
+            ),
+            ParagraphSpec(
+                lead,
+                SlideMaster.FONT_PT_LEAD,
+                "text_dark",
+                bold=False,
+                max_lines=2,
+                is_heading=False,
             ),
         ),
     )
@@ -161,7 +162,7 @@ def _render_slide(
     spec = registry[slide_def.template_id]
     slide = add_clean_slide(prs)
     body_box = (
-        render_standard_frame(slide, slide_def.title, slide_def.subtitle, slide_def.footnote)
+        render_standard_frame(slide, slide_def.title, slide_def.lead, slide_def.footnote)
         if spec.renders_header
         else SlideMaster.FULL_CONTENT_BOX
     )

@@ -418,7 +418,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
         lambda: render_standard_frame(
             header_slide,
             _encode_marker("title"),
-            _encode_marker("subtitle"),
+            _encode_marker("lead"),
             _encode_marker("footnote"),
         ),
         "CORE-COMMON",
@@ -467,7 +467,7 @@ def _generate_rules_markdown(
     registry: Mapping[str, TemplateSpec], all_limits: Sequence[FieldLimit]
 ) -> str:
     hdr = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
-    t_lim, s_lim, f_lim = hdr["title"], hdr["subtitle"], hdr["footnote"]
+    t_lim, l_lim, f_lim = hdr["title"], hdr["lead"], hdr["footnote"]
     body_box = SlideMaster.CONTENT_BOX
     body_w_in = body_box.width.inches
     body_h_in = body_box.height.inches
@@ -493,9 +493,9 @@ def _generate_rules_markdown(
         "開発ツール（`src/slide_engine/devtools.py`）により、テンプレートの幾何寸法および固定フォントサイズから数学的に自動逆算された単一情報源（SSOT）である。",
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
-        f"1. **スライド共通フレーム（title, subtitle, footnote）の厳格遵守{no_hdr_note}:**",
-        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt・必須）:** 上限 **{t_lim.rec_chars}** 字（**2行以内**）。`subtitle` へ章名・セクション名を逃がし、`title` は So What（結論）＋定量根拠のみを2行以内で端的に提示せよ（`subtitle` との主語重複禁止）。",
-        f"   - **`subtitle`（章名・セクション名 / {s_lim.font_pt:g}pt・必須）:** 上限 **{s_lim.rec_chars}** 字（**1行厳守**）。章名・セクション名を日本語または混在表記で簡潔に記載せよ（大文字強制なし）。",
+        f"1. **スライド共通フレーム（title, lead, footnote）の厳格遵守{no_hdr_note}:**",
+        f"   - **`title`（スライド主題タイトル / {t_lim.font_pt:g}pt・必須）:** 上限 **{t_lim.rec_chars}** 字（**1行厳守**）。スライドの主題・論点を端的な体言止めまたは短い名詞句で1行以内に提示せよ（`lead` との主語・表現重複禁止）。",
+        f"   - **`lead`（スライド結論・リード文 / {l_lim.font_pt:g}pt・必須）:** 上限 **{l_lim.rec_chars}** 字（**2行以内**）。So What（結論）＋定量根拠を2行以内で明確に提示せよ。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (
@@ -548,8 +548,12 @@ def _build_deck(
         slides.append(
             SlideDefinition(
                 template_id=tid,
-                title=f"{spec.description} — {single_suffix}" if spec.renders_header else None,
-                subtitle=f"単体サンプル | {spec.description}" if spec.renders_header else None,
+                title=f"{spec.description}（{single_suffix}）" if spec.renders_header else None,
+                lead=(
+                    f"{spec.description} を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。"
+                    if spec.renders_header
+                    else None
+                ),
                 footnote=f"出典: 社内データ基盤統括部 ({tid} サンプル)"
                 if spec.renders_header
                 else None,
@@ -589,8 +593,8 @@ def _build_deck(
         slides.append(
             SlideDefinition(
                 template_id=left_tid,
-                title=f"{tag}: {left_spec.description} × {right_spec.description}",
-                subtitle=f"{tag} | {left_tid} × {right_tid}",
+                title=f"{tag}: {left_tid} × {right_tid}",
+                lead=f"{left_spec.description} と {right_spec.description} を並列配置し、{ratio} 比率で比較・示唆の伝達効率を高める。",
                 footnote=f"出典: {tag}レイアウト ({left_tid} × {right_tid})",
                 payload=payload_fn(left_tid, left_spec, l_mode),
                 right_template_id=right_tid,
@@ -621,7 +625,7 @@ def _build_visual_audit_deck() -> PresentationDeck:
     deck = _build_deck(registry, _audit_payload, "単体境界検証")
     hdr_updates = {
         key: _fill_to_limit(limits_map[("CORE-COMMON", "single", key)])
-        for key in ("title", "subtitle", "footnote")
+        for key in ("title", "lead", "footnote")
     }
     audit_slides = [
         s.model_copy(update=hdr_updates) if registry[s.template_id].renders_header else s

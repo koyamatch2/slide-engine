@@ -293,7 +293,7 @@ class SlideMaster:
     MARGIN_TOP: Final[Length] = Inches(0.320)
     MARGIN_BOTTOM: Final[Length] = Inches(0.340)
     COVER_MARGIN_Y: Final[Length] = Inches(0.500)
-    HEADER_HEIGHT: Final[Length] = Inches(0.880)
+    HEADER_HEIGHT: Final[Length] = Inches(1.240)
     HEADER_BODY_GAP: Final[Length] = Inches(0.160)
     FOOTNOTE_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
@@ -383,16 +383,16 @@ class SlideMaster:
 
     FONT_PT_COVER_TITLE: Final[float] = 32.0
     FONT_PT_COVER_SUB: Final[float] = 16.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 18.0
-    FONT_PT_SUBTITLE: Final[float] = 11.0
-    FONT_PT_CONCLUSION: Final[float] = 14.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 24.0
+    FONT_PT_LEAD: Final[float] = 16.0
     FONT_PT_CARD_TITLE: Final[float] = 13.0
     FONT_PT_BODY: Final[float] = 12.0
+    FONT_PT_LABEL: Final[float] = 11.0
     FONT_PT_TABLE_HEADER: Final[float] = 11.0
     FONT_PT_TABLE_CELL: Final[float] = 11.0
     FONT_PT_TABLE_COMPACT: Final[float] = 10.0
     FONT_PT_CAPTION: Final[float] = 10.0
-    FONT_PT_FOOTER: Final[float] = 9.0
+    FONT_PT_FOOTER: Final[float] = 10.0
     FONT_PT_KPI_VALUE: Final[float] = 36.0
     FONT_PT_KPI_SPLIT: Final[float] = 26.0
     LINE_HEIGHT_MULTIPLIER: Final[float] = 1.25
@@ -403,10 +403,10 @@ class SlideMaster:
             FONT_PT_COVER_TITLE,
             FONT_PT_COVER_SUB,
             FONT_PT_SLIDE_TITLE,
-            FONT_PT_SUBTITLE,
-            FONT_PT_CONCLUSION,
+            FONT_PT_LEAD,
             FONT_PT_CARD_TITLE,
             FONT_PT_BODY,
+            FONT_PT_LABEL,
             FONT_PT_TABLE_HEADER,
             FONT_PT_TABLE_CELL,
             FONT_PT_TABLE_COMPACT,

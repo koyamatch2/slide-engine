@@ -299,7 +299,7 @@ def _render_track_row(
         [
             ParagraphSpec(
                 track.name,
-                SlideMaster.FONT_PT_SUBTITLE,
+                SlideMaster.FONT_PT_LABEL,
                 "primary",
                 bold=True,
                 max_lines=TRACK_NAME_MAX_LINES,

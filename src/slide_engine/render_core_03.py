@@ -43,12 +43,6 @@ class SummaryPillar(BasePayload):
 class Core03Payload(BasePayload):
     """Payload for Executive Summary / Pillar Summary slide (CORE-03)."""
 
-    conclusion_label: SafeText | None = Field(
-        default=None,
-        description="統括結論バナー見出し (結論・提言等)",
-        json_schema_extra={"quota": [12, 10]},
-    )
-    conclusion: SafeText = Field(description="ピラミッド頂点の統括結論・キーメッセージ")
     pillars: ImmutableSeq[SummaryPillar] = Field(
         min_length=2, max_length=4, description="結論を支えるMECE並列ピラー (2〜4本)"
     )
@@ -56,8 +50,6 @@ class Core03Payload(BasePayload):
 
 def _pillar_sample(num_pillars: int) -> dict[str, Any]:
     return {
-        "conclusion_label": "統括結論・提言",
-        "conclusion": "基幹データ基盤のクラウド統合とガバナンス刷新により、意思決定リードタイムを半減する",
         "pillars": [
             {
                 "badge": f"PILLAR {i}",
@@ -78,21 +70,13 @@ SPEC = TemplateSpec(
     payload_type=Core03Payload,
     supports_split=False,
     description="Executive Summary",
-    summary_ja="統括結論バナー＋MECE並列ピラー構成 (2〜4本、各1〜3ポイント)",
+    summary_ja="MECE並列ピラー構成によるエグゼクティブサマリー (2〜4本、各1〜3ポイント)",
     sample_payload=_pillar_sample(4),
 )
 
-CONCLUSION_HEIGHT: Final[Length] = Inches(1.120)
-CONCLUSION_GAP: Final[Length] = Inches(0.220)
-CONCLUSION_ACCENT_WIDTH: Final[Length] = Inches(0.080)
 PILLAR_ACCENT_HEIGHT: Final[Length] = Inches(0.050)
 PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.950)
 
-CONCLUSION_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="highlight_bg",
-    border_color=None,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
-)
 PILLAR_ACCENT_COLORS: Final[Mapping[bool, ColorKey]] = MappingProxyType(
     {
         True: "accent",
@@ -112,36 +96,8 @@ PILLAR_BODY_STYLE: Final[CardStyle] = CardStyle(
 
 
 def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> None:
-    """Render top conclusion banner and parallel MECE pillar cards."""
-    banner_box, pillars_area = box.split_vertical_top(CONCLUSION_HEIGHT, CONCLUSION_GAP)
-    accent_box, conclusion_box = banner_box.split_horizontal_left(
-        CONCLUSION_ACCENT_WIDTH, Length(0)
-    )
-    ShapeBuilder.add_rect(slide, accent_box, "accent")
-    ShapeBuilder.add_styled_card(
-        slide,
-        conclusion_box,
-        [
-            ParagraphSpec(
-                payload.conclusion_label,
-                SlideMaster.FONT_PT_CAPTION,
-                "accent",
-                bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
-                is_heading=True,
-            ),
-            ParagraphSpec(
-                payload.conclusion,
-                SlideMaster.FONT_PT_CONCLUSION,
-                "primary",
-                bold=True,
-                max_lines=2,
-            ),
-        ],
-        style=CONCLUSION_CARD_STYLE,
-    )
-
-    grid = pillars_area.sub_grid(1, len(payload.pillars), SlideMaster.GRID_GAP)
+    """Render parallel MECE pillar cards."""
+    grid = box.sub_grid(1, len(payload.pillars), SlideMaster.GRID_GAP)
     for pillar, col_box in zip(payload.pillars, grid, strict=True):
         accent_col = PILLAR_ACCENT_COLORS[pillar.is_highlighted]
         accent_top_box, rest_box = col_box.split_vertical_top(PILLAR_ACCENT_HEIGHT, Length(0))

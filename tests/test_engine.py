@@ -320,7 +320,7 @@ def test_slide_definition_and_deck_rejections() -> None:
     base_split = {
         "template_id": split_tids[0],
         "title": "分割テストタイトル",
-        "subtitle": "分割テストスコープ",
+        "lead": "分割テストリード文",
         "payload": TEMPLATE_REGISTRY[split_tids[0]].effective_secondary_payload,
         "right_template_id": split_tids[-1],
         "right_payload": TEMPLATE_REGISTRY[split_tids[-1]].effective_secondary_payload,
@@ -328,10 +328,17 @@ def test_slide_definition_and_deck_rejections() -> None:
     hdr_tid = split_tids[0]
     hdr_payload = TEMPLATE_REGISTRY[hdr_tid].sample_payload
     bad_slides = [
-        {"template_id": "UNKNOWN-99", "title": "T", "subtitle": "S", "payload": {"title": "OK"}},
+        {"template_id": "UNKNOWN-99", "title": "T", "lead": "L", "payload": {"title": "OK"}},
+        {
+            "template_id": hdr_tid,
+            "title": "T",
+            "subtitle": "S",
+            "lead": "L",
+            "payload": hdr_payload,
+        },
         {k: v for k, v in base_split.items() if k != "right_payload"},
         {k: v for k, v in base_split.items() if k != "right_template_id"},
-        {"template_id": hdr_tid, "subtitle": "S", "payload": hdr_payload},
+        {"template_id": hdr_tid, "lead": "L", "payload": hdr_payload},
         {"template_id": hdr_tid, "title": "T", "payload": hdr_payload},
         {"template_id": hdr_tid, "payload": hdr_payload},
         *(
@@ -340,14 +347,14 @@ def test_slide_definition_and_deck_rejections() -> None:
                 "payload": TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
                 hdr: "H",
             }
-            for hdr in ("title", "subtitle", "footnote")
+            for hdr in ("title", "lead", "footnote")
         ),
         {**base_split, "template_id": no_split_tid, "payload": no_split_payload},
         {**base_split, "right_template_id": no_split_tid, "right_payload": no_split_payload},
         {
             "template_id": hdr_tid,
             "title": "T",
-            "subtitle": "S",
+            "lead": "L",
             "payload": hdr_payload,
             "split_ratio": "60:40",
         },
@@ -418,7 +425,10 @@ def test_standard_frame_geometry_and_typography() -> None:
     slide = controller.add_clean_slide(prs)
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
     body_box = controller.render_standard_frame(
-        slide, "標題", "02. 現状分析 | Scope", "出典: 社内試算 (2026年11月)"
+        slide,
+        "現状分析と最適化方針",
+        "クラウド統合により運用コストを40%削減し、意思決定リードタイムを半減する",
+        "出典: 社内試算 (2026年11月)",
     )
     shapes: list[Any] = list(slide.shapes)
     assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")
@@ -448,7 +458,7 @@ def test_first_slide_number_for_cover_and_body_decks() -> None:
         }
         if TEMPLATE_REGISTRY[first_tid].renders_header:
             slide_data["title"] = "検証タイトル"
-            slide_data["subtitle"] = "検証スコープ"
+            slide_data["lead"] = "検証リード文"
         deck = PresentationDeck(slides=[SlideDefinition.model_validate(slide_data)])
         prs, _ = controller.generate_presentation(deck)
         buf = io.BytesIO()

@@ -135,7 +135,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         [
             ParagraphSpec(
                 "▲ 高",
-                SlideMaster.FONT_PT_SUBTITLE,
+                SlideMaster.FONT_PT_LABEL,
                 "secondary",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
@@ -149,7 +149,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         y_mid_box,
         ParagraphSpec(
             payload.y_axis_label,
-            SlideMaster.FONT_PT_SUBTITLE,
+            SlideMaster.FONT_PT_LABEL,
             "secondary",
             bold=True,
             alignment=PP_ALIGN.CENTER,
@@ -162,7 +162,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         [
             ParagraphSpec(
                 "▼ 低",
-                SlideMaster.FONT_PT_SUBTITLE,
+                SlideMaster.FONT_PT_LABEL,
                 "secondary",
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
@@ -179,7 +179,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         x_label_box,
         ParagraphSpec(
             f"低 ◀  {payload.x_axis_label}  ▶ 高",
-            SlideMaster.FONT_PT_SUBTITLE,
+            SlideMaster.FONT_PT_LABEL,
             "secondary",
             bold=True,
             alignment=PP_ALIGN.CENTER,

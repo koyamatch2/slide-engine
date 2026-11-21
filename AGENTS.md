@@ -15,7 +15,7 @@
 
 ### Dumb Renderer・二元バリデーション・2特例
 - **Dumb Renderer 原則**: 実行時の文字幅推測・禁則シミュレーション・動的フォント縮小ループは全面禁止。`SlideMaster` 定数と固定行高倍率で愚直に描画する。
-- **構造エラーのみ遮断**: OpenXML 破壊・実行時クラッシュ・1,000文字超を防ぐ構造的エラーのみ Pydantic で即遮断する（Exit Code 1）。`renders_header=True` テンプレートでは `title`（18pt / `max_lines=2` / `MSO_ANCHOR.TOP` 固定）と `subtitle`（11pt / 1行）の双方を構造上必須とする。
+- **構造エラーのみ遮断**: OpenXML 破壊・実行時クラッシュ・1,000文字超を防ぐ構造的エラーのみ Pydantic で即遮断する（Exit Code 1）。`renders_header=True` テンプレートでは `title`（24pt / `max_lines=1` / `is_heading=True` / `MSO_ANCHOR.TOP` 固定）と `lead`（16pt / `max_lines=2` / `is_heading=False`）の双方を構造上必須とする。
 - **Build-time `quota` Fail-Fast 契約**: モデル定義に明示された `quota`（`[max, rec]`）が `observe_layout()` 実測の物理容量を超過した場合、`devtools.py` は Build-time で即座に `ValueError` を送出して停止する（Run-time の超過文字数無警告素通し原則は不変）。
 - **文字数超過は無条件素通し**: 上限文字数（内部推奨 `rec_chars` / 物理 `max_chars`）超過（1,000文字以内）や左右分割時の密度超過は遮断・警告・退避置換せずそのまま描画し、微調整は人間の PowerPoint 操作に委ねる。
 - **動的フォント切替の2特例**: 入力文字数に応じたスタイル分岐は厳禁。幾何・要素密度による固定トークン切替のみ以下2箇所を許可する。
