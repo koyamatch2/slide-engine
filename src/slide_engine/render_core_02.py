@@ -117,11 +117,8 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
     num_items = len(payload.items)
     gap_ratio = DENSE_MAX_GAP_RATIO if num_items >= DENSE_GAP_THRESHOLD else DEFAULT_MAX_GAP_RATIO
     gap = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * gap_ratio)
-    used_h = clamp_length(
-        int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1), max_val=box.height
-    )
-    list_box = BoundingBox(
-        box.left, Length(int(box.top + (box.height - used_h) / 2)), box.width, used_h
+    list_box = box.center_vertical(
+        Length(int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1))
     )
 
     for item, row_box in zip(

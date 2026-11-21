@@ -226,6 +226,7 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
         lambda: cbox.sub_grid(0, 1, Inches(0)),
+        lambda: cbox.center_vertical(Length(0)),
         lambda: cbox.split_horizontal(0, 1),
         lambda: cbox.split_horizontal(1, 0),
         lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),

@@ -337,35 +337,28 @@ def _render_header_row(
     slot_cols: Sequence[BoundingBox],
 ) -> None:
     """Render top-left corner header and horizontal period header slots."""
-    ShapeBuilder.add_rect(slide, corner_box, "primary")
-    if track_header:
-        ShapeBuilder.add_styled_textbox(
-            slide,
-            corner_box.inset(BAR_TEXT_PAD_X, HEADER_TEXT_PAD_Y),
-            ParagraphSpec(
-                track_header,
-                SlideMaster.FONT_PT_TABLE_HEADER,
-                "text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
-            ),
-        )
-    for label, col in zip(periods, slot_cols, strict=True):
-        cell_box = BoundingBox(col.left, corner_box.top, col.width, corner_box.height)
+    header_cells: list[tuple[BoundingBox, str | None]] = [
+        (corner_box, track_header),
+        *(
+            (BoundingBox(col.left, corner_box.top, col.width, corner_box.height), label)
+            for label, col in zip(periods, slot_cols, strict=True)
+        ),
+    ]
+    for cell_box, text in header_cells:
         ShapeBuilder.add_rect(slide, cell_box, "primary")
-        ShapeBuilder.add_styled_textbox(
-            slide,
-            cell_box.inset(BAR_TEXT_PAD_X, HEADER_TEXT_PAD_Y),
-            ParagraphSpec(
-                label,
-                SlideMaster.FONT_PT_TABLE_HEADER,
-                "text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
-            ),
-        )
+        if text:
+            ShapeBuilder.add_styled_textbox(
+                slide,
+                cell_box.inset(BAR_TEXT_PAD_X, HEADER_TEXT_PAD_Y),
+                ParagraphSpec(
+                    text,
+                    SlideMaster.FONT_PT_TABLE_HEADER,
+                    "text_light",
+                    bold=True,
+                    alignment=PP_ALIGN.CENTER,
+                    is_heading=True,
+                ),
+            )
 
 
 def _render_track_row(

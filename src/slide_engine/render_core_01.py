@@ -82,10 +82,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 max_lines=1,
             ),
         )
-    block_h = clamp_length(COVER_BLOCK_HEIGHT, max_val=box.height)
-    block_box = BoundingBox(
-        box.left, Length(int(box.top + (box.height - block_h) / 2)), box.width, block_h
-    )
+    block_box = box.center_vertical(COVER_BLOCK_HEIGHT)
     accent_bar, content_col = block_box.split_horizontal_left(COVER_ACCENT_WIDTH, COVER_ACCENT_GAP)
     ShapeBuilder.add_rect(slide, accent_bar, "primary")
 

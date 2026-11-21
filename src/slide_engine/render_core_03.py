@@ -17,6 +17,7 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    build_bullet_specs,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
@@ -170,20 +171,9 @@ def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> No
             ],
             style=PILLAR_HEADER_STYLE,
         )
-        last_idx = len(pillar.points) - 1
         ShapeBuilder.add_styled_card(
             slide,
             body_box,
-            [
-                ParagraphSpec(
-                    f"•  {pt}",
-                    SlideMaster.FONT_PT_BODY,
-                    "text_dark",
-                    bold_lead_in=True,
-                    space_after_pt=None if idx == last_idx else SlideMaster.SPACE_AFTER_BODY_PT,
-                    hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
-                )
-                for idx, pt in enumerate(pillar.points)
-            ],
+            build_bullet_specs(pillar.points),
             style=PILLAR_BODY_STYLE,
         )

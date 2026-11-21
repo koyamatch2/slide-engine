@@ -7,8 +7,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
-from pptx.enum.text import PP_ALIGN
-from pptx.util import Inches, Length
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
@@ -16,9 +14,7 @@ from slide_engine.core_base import (
     ChartStyle,
     ColorKey,
     DataLabelMode,
-    ParagraphSpec,
     ShapeBuilder,
-    SlideMaster,
 )
 from slide_engine.models import BasePayload, FiniteFloat, ImmutableSeq, SafeText, TemplateSpec
 
@@ -169,8 +165,6 @@ SPEC = TemplateSpec(
     ],
 )
 
-UNIT_HEIGHT: Final[Length] = Inches(0.240)
-UNIT_GAP: Final[Length] = Inches(0.040)
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
     {
         "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
@@ -193,21 +187,7 @@ SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
 
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
     """Render a native OpenXML chart with optional unit label and highlighted series."""
-    if payload.unit:
-        unit_box, chart_box = box.split_vertical_top(UNIT_HEIGHT, UNIT_GAP)
-        ShapeBuilder.add_styled_textbox(
-            slide,
-            unit_box,
-            ParagraphSpec(
-                f"(単位: {payload.unit})",
-                SlideMaster.FONT_PT_CAPTION,
-                "text_muted",
-                alignment=PP_ALIGN.RIGHT,
-                max_lines=1,
-            ),
-        )
-    else:
-        chart_box = box
+    chart_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
 
     if payload.highlight_series_index is not None:
         series_colors: tuple[ColorKey, ...] = tuple(

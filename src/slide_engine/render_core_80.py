@@ -147,8 +147,6 @@ SPEC = TemplateSpec(
     ],
 )
 
-UNIT_H: Final[Length] = Inches(0.240)
-UNIT_GAP_Y: Final[Length] = Inches(0.040)
 VAL_H: Final[Length] = Inches(0.350)
 LABEL_H: Final[Length] = Inches(0.450)
 MIN_BAR_H: Final[Length] = Inches(0.040)
@@ -300,21 +298,7 @@ def _draw_gap_lines(
 def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> None:
     """Render dynamic waterfall chart with baseline, optional unit header, and zero reference."""
     steps, max_v, min_v = _normalize_steps(payload.steps, invert_polarity=payload.invert_polarity)
-    if payload.unit:
-        unit_box, plot_box = box.split_vertical_top(UNIT_H, UNIT_GAP_Y)
-        ShapeBuilder.add_styled_textbox(
-            slide,
-            unit_box,
-            ParagraphSpec(
-                f"(単位: {payload.unit})",
-                SlideMaster.FONT_PT_CAPTION,
-                "text_muted",
-                alignment=PP_ALIGN.RIGHT,
-                max_lines=1,
-            ),
-        )
-    else:
-        plot_box = box
+    plot_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
 
     lbl_top = Length(plot_box.bottom - LABEL_H)
     chart_top = Length(plot_box.top + VAL_H)

@@ -16,6 +16,7 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    build_bullet_specs,
     clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
@@ -204,7 +205,6 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
         quadrants, quad_area.sub_grid(2, 2, SlideMaster.GRID_GAP, gap_y), strict=True
     ):
         header_text = f"[{quad.badge}] {quad.title}" if quad.badge else quad.title
-        last_idx = len(quad.points) - 1
         ShapeBuilder.add_headed_card(
             slide,
             cell_box,
@@ -217,16 +217,6 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                     is_heading=True,
                 ),
             ],
-            [
-                ParagraphSpec(
-                    f"•  {pt}",
-                    SlideMaster.FONT_PT_BODY,
-                    "text_dark",
-                    bold_lead_in=True,
-                    space_after_pt=None if idx == last_idx else SlideMaster.SPACE_AFTER_BODY_PT,
-                    hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
-                )
-                for idx, pt in enumerate(quad.points)
-            ],
+            build_bullet_specs(quad.points),
             style=QUADRANT_STYLES[quad.is_highlighted],
         )

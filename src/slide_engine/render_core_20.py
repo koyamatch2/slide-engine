@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 from pptx.util import Inches, Length
@@ -14,6 +13,7 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    build_bullet_specs,
     clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
@@ -83,21 +83,6 @@ STACKED_CARD_STYLE: Final[CardStyle] = CardStyle(
 )
 
 
-def _bullet_specs(points: Sequence[str], *, bullet_gap: float | None) -> list[ParagraphSpec]:
-    last_idx = len(points) - 1
-    return [
-        ParagraphSpec(
-            f"•  {pt}",
-            SlideMaster.FONT_PT_BODY,
-            "text_dark",
-            bold_lead_in=True,
-            space_after_pt=None if idx == last_idx else bullet_gap,
-            hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
-        )
-        for idx, pt in enumerate(points)
-    ]
-
-
 def _draw_step_arrow(
     slide: Slide, curr_box: BoundingBox, next_box: BoundingBox, *, is_split: bool
 ) -> None:
@@ -143,7 +128,7 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
                     is_heading=True,
                 ),
             ]
-            body_specs = _bullet_specs(step.points, bullet_gap=None)
+            body_specs = build_bullet_specs(step.points, space_after_pt=None)
         else:
             header_specs = [
                 ParagraphSpec(
@@ -164,7 +149,7 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
                     max_lines=2,
                     is_heading=True,
                 ),
-                *_bullet_specs(step.points, bullet_gap=SlideMaster.SPACE_AFTER_BODY_PT),
+                *build_bullet_specs(step.points),
             ]
         ShapeBuilder.add_headed_card(slide, step_box, header_specs, body_specs, style=card_style)
         if idx + 1 < len(grid):

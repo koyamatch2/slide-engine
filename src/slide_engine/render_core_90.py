@@ -18,6 +18,7 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    build_bullet_specs,
     clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
@@ -113,33 +114,15 @@ BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
 
 def _bullet_specs(points: Sequence[str]) -> list[ParagraphSpec]:
     """Build bulleted paragraph specs with density-aware inter-bullet spacing."""
-    last_idx = len(points) - 1
     bullet_gap = None if len(points) >= DENSE_POINT_THRESHOLD else SlideMaster.SPACE_AFTER_BODY_PT
-    return [
-        ParagraphSpec(
-            f"•  {pt}",
-            SlideMaster.FONT_PT_BODY,
-            "text_dark",
-            bold_lead_in=True,
-            space_after_pt=None if idx == last_idx else bullet_gap,
-            hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
-        )
-        for idx, pt in enumerate(points)
-    ]
+    return build_bullet_specs(points, space_after_pt=bullet_gap)
 
 
 def _render_wide_block(
     slide: Slide, block: TakeawayBlock, card_box: BoundingBox, style: _BlockStyle
 ) -> None:
     """Render a full-width takeaway block as a two-column left-heading / right-bullets row."""
-    card_style = style.card_style
-    body_box = card_box
-    if card_style.bottom_rule_color is not None:
-        body_box, rule_box = card_box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
-        ShapeBuilder.add_rect(slide, rule_box, card_style.bottom_rule_color)
-    elif card_style.bg_color is not None:
-        ShapeBuilder.add_rect(slide, body_box, card_style.bg_color)
-    inner = body_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
+    inner = ShapeBuilder.add_card_frame(slide, card_box, style=style.card_style)
     heading_box, body_pane_box = inner.split_horizontal_left(WIDE_HEADING_WIDTH, WIDE_COL_GAP)
     ShapeBuilder.add_styled_paragraph_stack(
         slide,

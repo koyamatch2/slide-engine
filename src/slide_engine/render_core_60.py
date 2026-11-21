@@ -17,7 +17,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
@@ -119,18 +118,10 @@ def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> No
         else SlideMaster.FONT_PT_KPI_VALUE
     )
     max_card_h = MAX_KPI_CARD_HEIGHT if is_split else MAX_KPI_CARD_HEIGHT_SINGLE
-    grid = box.adaptive_grid(
-        len(payload.metrics), MIN_KPI_COL_WIDTH, SlideMaster.GRID_GAP, balance_rows=True
-    )
+    grid = box.adaptive_grid(len(payload.metrics), MIN_KPI_COL_WIDTH, SlideMaster.GRID_GAP)
     for metric, card_box in zip(payload.metrics, grid, strict=True):
         trend_col = TREND_COLOR_MAP[metric.is_positive]
-        card_h = clamp_length(card_box.height, max_val=max_card_h)
-        fitted_box = BoundingBox(
-            card_box.left,
-            Length(int(card_box.top + (card_box.height - card_h) / 2)),
-            card_box.width,
-            card_h,
-        )
+        fitted_box = card_box.center_vertical(max_card_h)
         accent_box, body_box = fitted_box.split_vertical_top(KPI_ACCENT_HEIGHT, Length(0))
         ShapeBuilder.add_rect(slide, accent_box, trend_col)
         ShapeBuilder.add_styled_card(

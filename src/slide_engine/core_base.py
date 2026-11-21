@@ -43,6 +43,7 @@ __all__ = [
     "ParagraphSpec",
     "ShapeBuilder",
     "SlideMaster",
+    "build_bullet_specs",
     "clamp_length",
     "natural_sort_key",
     "observe_layout",
@@ -51,6 +52,8 @@ __all__ = [
 _MIN_INSET_W: Final[Length] = Inches(0.400)
 _MIN_INSET_H: Final[Length] = Inches(0.300)
 _HEADER_BAND_PAD_Y: Final[Length] = Inches(0.050)
+_UNIT_HEADER_HEIGHT: Final[Length] = Inches(0.240)
+_UNIT_HEADER_GAP: Final[Length] = Inches(0.040)
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
 _CHART_SER_WIDTH_RATIO: Final[float] = 0.80
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
@@ -178,13 +181,16 @@ class BoundingBox:
             for c in range(cols)
         ]
 
+    def center_vertical(self, max_height: Length) -> BoundingBox:
+        """Return a vertically centered sub-box clamped to at most max_height."""
+        h = clamp_length(_emu(max_height, min_val=1), max_val=self.height)
+        return BoundingBox(self.left, Length(int(self.top + (self.height - h) / 2)), self.width, h)
+
     def adaptive_grid(
         self,
         num_items: int,
         min_col_width: Length,
         gap_x: Length,
-        *,
-        balance_rows: bool = True,
     ) -> list[BoundingBox]:
         """Compute adaptive sub-grid bounding boxes adapting columns and rows to available width."""
         _require(num_items > 0, "adaptive_grid num_items must be positive.")
@@ -192,7 +198,7 @@ class BoundingBox:
         gx = _emu(gap_x, min_val=0)
         max_cols = max(1, min(num_items, int(self.width / min_w)))
         rows = math.ceil(num_items / max_cols)
-        cols = math.ceil(num_items / rows) if balance_rows else max_cols
+        cols = math.ceil(num_items / rows)
         eff_gx = clamp_length(gx, max_val=self.width * SlideMaster.MAX_GAP_X_RATIO)
         eff_gy = clamp_length(gx, max_val=self.height * SlideMaster.MAX_GAP_Y_RATIO)
         return self.sub_grid(rows, cols, eff_gx, eff_gy)[:num_items]
@@ -368,6 +374,26 @@ class ParagraphSpec:
         if self.max_lines is not None:
             return self.max_lines
         return 1 if self.is_heading else None
+
+
+def build_bullet_specs(
+    points: Sequence[str],
+    *,
+    space_after_pt: float | None = SlideMaster.SPACE_AFTER_BODY_PT,
+) -> list[ParagraphSpec]:
+    """Build bulleted paragraph specs with hanging indent and lead-in emphasis."""
+    last_idx = len(points) - 1
+    return [
+        ParagraphSpec(
+            f"•  {pt}",
+            SlideMaster.FONT_PT_BODY,
+            "text_dark",
+            bold_lead_in=True,
+            space_after_pt=None if idx == last_idx else space_after_pt,
+            hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
+        )
+        for idx, pt in enumerate(points)
+    ]
 
 
 type LayoutObserver = Callable[[BoundingBox, Sequence[ParagraphSpec]], None]
@@ -607,15 +633,14 @@ class ShapeBuilder:
         cls.add_styled_paragraph_stack(slide, box, (spec,), vertical_anchor=MSO_ANCHOR.MIDDLE)
 
     @classmethod
-    def add_styled_card(
+    def add_card_frame(
         cls,
         slide: Slide,
         box: BoundingBox,
-        specs: Sequence[ParagraphSpec],
         *,
         style: CardStyle = _DEFAULT_CARD_STYLE,
-    ) -> None:
-        """Render a rectangular card and populate an inset paragraph stack."""
+    ) -> BoundingBox:
+        """Render a card background, border, and optional bottom rule; return the inset inner box."""
         body_box = box
         if style.bottom_rule_color is not None:
             body_box, rule_box = box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
@@ -628,8 +653,39 @@ class ShapeBuilder:
                 style.border_color,
                 border_width_pt=style.border_width_pt,
             )
-        inner = body_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
+        return body_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
+
+    @classmethod
+    def add_styled_card(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        specs: Sequence[ParagraphSpec],
+        *,
+        style: CardStyle = _DEFAULT_CARD_STYLE,
+    ) -> None:
+        """Render a rectangular card and populate an inset paragraph stack."""
+        inner = cls.add_card_frame(slide, box, style=style)
         cls.add_styled_paragraph_stack(slide, inner, specs, vertical_anchor=style.vertical_anchor)
+
+    @classmethod
+    def add_unit_header(cls, slide: Slide, box: BoundingBox, unit: str | None) -> BoundingBox:
+        """Render an optional right-aligned unit label above box and return the remaining area."""
+        if not unit:
+            return box
+        unit_box, remaining = box.split_vertical_top(_UNIT_HEADER_HEIGHT, _UNIT_HEADER_GAP)
+        cls.add_styled_textbox(
+            slide,
+            unit_box,
+            ParagraphSpec(
+                f"(単位: {unit})",
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                alignment=PP_ALIGN.RIGHT,
+                max_lines=1,
+            ),
+        )
+        return remaining
 
     @classmethod
     def add_headed_card(
