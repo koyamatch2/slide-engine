@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, final
 
 from pptx.chart.data import ChartData
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION
 from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -62,6 +62,17 @@ _SLIDE_NUM_FIELD_ID: Final[str] = "{B6F15528-F159-4107-2D45-C7B5E268A3E5}"
 _P_PR_POST_BULLET_TAGS: Final[frozenset[str]] = frozenset(
     {qn("a:tabLst"), qn("a:defRPr"), qn("a:extLst")}
 )
+_R_PR_POST_FONT_TAGS: Final[frozenset[str]] = frozenset(
+    {qn("a:sym"), qn("a:hlinkClick"), qn("a:hlinkMouseOver"), qn("a:rtl"), qn("a:extLst")}
+)
+_SRGB_MAX: Final[float] = 255.0
+_SRGB_LINEAR_THRESHOLD: Final[float] = 0.03928
+_SRGB_LINEAR_DIVISOR: Final[float] = 12.92
+_SRGB_GAMMA_OFFSET: Final[float] = 0.055
+_SRGB_GAMMA_DIVISOR: Final[float] = 1.055
+_SRGB_GAMMA_EXP: Final[float] = 2.4
+_LUMINANCE_WEIGHTS: Final[tuple[float, float, float]] = (0.2126, 0.7152, 0.0722)
+_CONTRAST_OFFSET: Final[float] = 0.05
 _STACKED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
     {XL_CHART_TYPE.COLUMN_STACKED, XL_CHART_TYPE.BAR_STACKED}
 )
@@ -243,9 +254,10 @@ class SlideMaster:
     SLIDE_HEIGHT: Final[Length] = Inches(7.500)
     MARGIN_LEFT: Final[Length] = Inches(0.500)
     MARGIN_RIGHT: Final[Length] = Inches(0.500)
-    MARGIN_TOP: Final[Length] = Inches(0.500)
-    MARGIN_BOTTOM: Final[Length] = Inches(0.440)
-    HEADER_HEIGHT: Final[Length] = Inches(0.620)
+    MARGIN_TOP: Final[Length] = Inches(0.380)
+    MARGIN_BOTTOM: Final[Length] = Inches(0.380)
+    COVER_MARGIN_Y: Final[Length] = Inches(0.500)
+    HEADER_HEIGHT: Final[Length] = Inches(0.840)
     HEADER_BODY_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_GAP: Final[Length] = Inches(0.100)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
@@ -280,9 +292,9 @@ class SlideMaster:
     )
     FULL_CONTENT_BOX: Final[BoundingBox] = BoundingBox(
         MARGIN_LEFT,
-        MARGIN_TOP,
+        COVER_MARGIN_Y,
         CONTENT_BOX.width,
-        Length(SLIDE_HEIGHT - MARGIN_TOP * 2),
+        Length(SLIDE_HEIGHT - COVER_MARGIN_Y * 2),
     )
 
     GRID_GAP: Final[Length] = Inches(0.200)
@@ -297,9 +309,9 @@ class SlideMaster:
     MAX_GAP_Y_RATIO: Final[float] = 0.04
 
     TABLE_CELL_MARGIN_X_PT: Final[float] = 4.0
-    TABLE_CELL_MARGIN_Y_PT: Final[float] = 2.0
+    TABLE_CELL_MARGIN_Y_PT: Final[float] = 3.5
     SPACE_AFTER_COMPACT_PT: Final[float] = 2.0
-    SPACE_AFTER_BODY_PT: Final[float] = 3.0
+    SPACE_AFTER_BODY_PT: Final[float] = 6.0
     SPACE_AFTER_TITLE_PT: Final[float] = 4.0
     SPACE_AFTER_COVER_PT: Final[float] = 14.0
     BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
@@ -335,15 +347,16 @@ class SlideMaster:
 
     FONT_PT_COVER_TITLE: Final[float] = 32.0
     FONT_PT_COVER_SUB: Final[float] = 16.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 18.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 16.0
     FONT_PT_SUBTITLE: Final[float] = 11.0
-    FONT_PT_CONCLUSION: Final[float] = 16.0
-    FONT_PT_CARD_TITLE: Final[float] = 14.0
+    FONT_PT_CONCLUSION: Final[float] = 14.0
+    FONT_PT_CARD_TITLE: Final[float] = 13.0
     FONT_PT_BODY: Final[float] = 12.0
     FONT_PT_TABLE_HEADER: Final[float] = 11.0
     FONT_PT_TABLE_CELL: Final[float] = 11.0
     FONT_PT_TABLE_COMPACT: Final[float] = 10.0
     FONT_PT_CAPTION: Final[float] = 10.0
+    FONT_PT_FOOTER: Final[float] = 9.0
     FONT_PT_KPI_VALUE: Final[float] = 36.0
     FONT_PT_KPI_SPLIT: Final[float] = 26.0
     LINE_HEIGHT_MULTIPLIER: Final[float] = 1.25
@@ -362,6 +375,7 @@ class SlideMaster:
             FONT_PT_TABLE_CELL,
             FONT_PT_TABLE_COMPACT,
             FONT_PT_CAPTION,
+            FONT_PT_FOOTER,
             FONT_PT_KPI_VALUE,
             FONT_PT_KPI_SPLIT,
         }
@@ -517,8 +531,24 @@ def _add_solid_shape(
     return shape
 
 
+def _apply_font_scripts(font: Any, family: FontFamily) -> None:
+    """Apply East Asian and Latin/CS font scripts in strict ECMA-376 child order."""
+    latin = SlideMaster.FONT_FAMILY_SECONDARY
+    font.name = latin
+    r_pr = font._element
+    for tag in (qn("a:ea"), qn("a:cs")):
+        for child in r_pr.findall(tag):
+            r_pr.remove(child)
+    pos = next(
+        (idx for idx, child in enumerate(r_pr) if child.tag in _R_PR_POST_FONT_TAGS),
+        len(r_pr),
+    )
+    r_pr.insert(pos, parse_xml(f'<a:ea {nsdecls("a")} typeface="{family}"/>'))
+    r_pr.insert(pos + 1, parse_xml(f'<a:cs {nsdecls("a")} typeface="{latin}"/>'))
+
+
 def _set_chart_font(font: Any, color_key: ColorKey | None = None) -> None:
-    font.name = SlideMaster.FONT_FAMILY_PRIMARY
+    _apply_font_scripts(font, SlideMaster.FONT_FAMILY_PRIMARY)
     font.size = _pt(SlideMaster.FONT_PT_CAPTION)
     if color_key is not None:
         font.color.rgb = SlideMaster.COLORS[color_key]
@@ -542,13 +572,12 @@ def _split_lead_in(text: str) -> tuple[str, str] | None:
     return lead, rest
 
 
-def _apply_run_style(run: Any, text: str, spec: ParagraphSpec, *, bold: bool) -> None:
-    """Populate an OpenXML run with explicit font tokens from ParagraphSpec."""
-    run.text = text
-    run.font.name = spec.font_family
-    run.font.size = _pt(spec.font_pt)
-    run.font.color.rgb = SlideMaster.COLORS[spec.color_key]
-    run.font.bold = bold
+def _apply_font_style(font: Any, spec: ParagraphSpec, *, bold: bool) -> None:
+    """Apply font script separation, size, color, and weight tokens to a Font proxy."""
+    _apply_font_scripts(font, spec.font_family)
+    font.size = _pt(spec.font_pt)
+    font.color.rgb = SlideMaster.COLORS[spec.color_key]
+    font.bold = bold
 
 
 def _apply_native_bullet(p: Any, spec: ParagraphSpec) -> None:
@@ -562,7 +591,7 @@ def _apply_native_bullet(p: Any, spec: ParagraphSpec) -> None:
     bullet_xmls = (
         f'<a:buClr {nsdecls("a")}><a:srgbClr val="{color}"/></a:buClr>',
         f'<a:buSzPct {nsdecls("a")} val="{_OOXML_BULLET_SIZE_PCT}"/>',
-        f'<a:buFont {nsdecls("a")} typeface="{spec.font_family}"/>',
+        f'<a:buFont {nsdecls("a")} typeface="{SlideMaster.FONT_FAMILY_SECONDARY}"/>',
         f'<a:buChar {nsdecls("a")} char="•"/>',
     )
     for offset, xml in enumerate(bullet_xmls):
@@ -600,7 +629,35 @@ def _compute_table_row_heights(box_height: Length, num_rows: int) -> list[Length
     return [Length(header_h), *([Length(data_h)] * (num_rows - 1))]
 
 
-def _style_chart_axes(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle) -> None:
+def _relative_luminance(rgb: RGBColor) -> float:
+    """Compute WCAG relative luminance for an RGBColor."""
+    channels = (int(c) / _SRGB_MAX for c in rgb)
+    linear = (
+        c / _SRGB_LINEAR_DIVISOR
+        if c <= _SRGB_LINEAR_THRESHOLD
+        else ((c + _SRGB_GAMMA_OFFSET) / _SRGB_GAMMA_DIVISOR) ** _SRGB_GAMMA_EXP
+        for c in channels
+    )
+    return float(sum(w * v for w, v in zip(_LUMINANCE_WEIGHTS, linear, strict=True)))
+
+
+def _contrast_label_color(bg_key: ColorKey) -> ColorKey:
+    """Select text_light or text_dark maximizing WCAG contrast against bg_key."""
+    bg_lum = _relative_luminance(SlideMaster.COLORS[bg_key])
+    light_lum = _relative_luminance(SlideMaster.COLORS["text_light"])
+    dark_lum = _relative_luminance(SlideMaster.COLORS["text_dark"])
+    light_ratio = (max(bg_lum, light_lum) + _CONTRAST_OFFSET) / (
+        min(bg_lum, light_lum) + _CONTRAST_OFFSET
+    )
+    dark_ratio = (max(bg_lum, dark_lum) + _CONTRAST_OFFSET) / (
+        min(bg_lum, dark_lum) + _CONTRAST_OFFSET
+    )
+    return "text_light" if light_ratio >= dark_ratio else "text_dark"
+
+
+def _style_chart_axes(
+    chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle, *, has_negative: bool
+) -> None:
     """Style category/value axes and conditionally hide value axis noise."""
     cat_axis = chart.category_axis
     _set_chart_font(cat_axis.tick_labels.font, "text_muted")
@@ -608,7 +665,12 @@ def _style_chart_axes(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle
     cat_axis.has_major_gridlines = False
 
     val_axis = chart.value_axis
-    hide_value_axis = style.data_label_mode == "all" and chart_type not in _STACKED_CHART_TYPES
+    hide_value_axis = (
+        style.data_label_mode == "all"
+        and chart_type not in _STACKED_CHART_TYPES
+        and chart_type != XL_CHART_TYPE.LINE_MARKERS
+        and not has_negative
+    )
     if hide_value_axis:
         val_axis.has_major_gridlines = False
         val_axis.visible = False
@@ -656,16 +718,31 @@ def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartSty
                 )
 
 
-def _style_chart_data_labels(chart: Chart, style: ChartStyle) -> None:
-    """Apply data label visibility and font styling according to ChartStyle."""
+def _apply_series_data_label(series: Any, color_key: ColorKey, *, center_position: bool) -> None:
+    dl = series.data_labels
+    dl.show_value = True
+    if center_position:
+        dl.position = XL_LABEL_POSITION.CENTER
+    _set_chart_font(dl.font, color_key)
+
+
+def _style_chart_data_labels(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle) -> None:
+    """Apply data label visibility, position, and contrast-aware font styling."""
     plot = chart.plots[0]
-    if style.data_label_mode == "all":
-        plot.has_data_labels = True
-        plot.data_labels.show_value = True
-        _set_chart_font(plot.data_labels.font)
-        return
     if style.data_label_mode == "none":
         plot.has_data_labels = False
+        return
+    is_stacked = chart_type in _STACKED_CHART_TYPES
+    if style.data_label_mode == "all":
+        if not is_stacked:
+            plot.has_data_labels = True
+            plot.data_labels.show_value = True
+            _set_chart_font(plot.data_labels.font, "text_dark")
+            return
+        plot.has_data_labels = False
+        for idx, series in enumerate(chart.series):
+            bg_key = style.series_colors[idx % len(style.series_colors)]
+            _apply_series_data_label(series, _contrast_label_color(bg_key), center_position=True)
         return
     hl_idx = style.highlight_series_index
     if hl_idx is None or not (0 <= hl_idx < len(chart.series)):
@@ -673,9 +750,9 @@ def _style_chart_data_labels(chart: Chart, style: ChartStyle) -> None:
             f"highlight_series_index ({hl_idx}) out of bounds for {len(chart.series)} series."
         )
     plot.has_data_labels = False
-    dl = chart.series[hl_idx].data_labels
-    dl.show_value = True
-    _set_chart_font(dl.font)
+    bg_key = style.series_colors[hl_idx % len(style.series_colors)]
+    fg_key: ColorKey = _contrast_label_color(bg_key) if is_stacked else "text_dark"
+    _apply_series_data_label(chart.series[hl_idx], fg_key, center_position=is_stacked)
 
 
 class ShapeBuilder:
@@ -683,16 +760,9 @@ class ShapeBuilder:
 
     @staticmethod
     def clean_slide_canvas(slide: Slide) -> None:
-        """Purge all slide-level shapes from the slide canvas while preserving master backgrounds."""
+        """Purge all slide-level shapes from the slide canvas."""
         for shape in list(slide.shapes):
             shape.element.getparent().remove(shape.element)
-
-    @staticmethod
-    def purge_existing_slides(prs: PresentationType) -> None:
-        """Purge all pre-existing dummy slides from the master presentation."""
-        for i in range(len(prs.slides) - 1, -1, -1):
-            prs.part.drop_rel(prs.slides._sldIdLst[i].rId)
-            del prs.slides._sldIdLst[i]
 
     @staticmethod
     def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
@@ -710,19 +780,20 @@ class ShapeBuilder:
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.RIGHT
-        p.font.name = SlideMaster.FONT_FAMILY_PRIMARY
-        p.font.size = _pt(SlideMaster.FONT_PT_CAPTION)
+        _apply_font_scripts(p.font, SlideMaster.FONT_FAMILY_PRIMARY)
+        p.font.size = _pt(SlideMaster.FONT_PT_FOOTER)
         color = SlideMaster.COLORS["text_muted"]
         p.font.color.rgb = color
-        sz_val = int(SlideMaster.FONT_PT_CAPTION * _OOXML_FONT_PT_SCALE)
-        font_name = SlideMaster.FONT_FAMILY_PRIMARY
+        sz_val = int(SlideMaster.FONT_PT_FOOTER * _OOXML_FONT_PT_SCALE)
+        latin = SlideMaster.FONT_FAMILY_SECONDARY
+        ea = SlideMaster.FONT_FAMILY_PRIMARY
         fld = parse_xml(
             f'<a:fld {nsdecls("a")} id="{_SLIDE_NUM_FIELD_ID}" type="slidenum">'
             f'<a:rPr lang="ja-JP" sz="{sz_val}">'
             f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
-            f'<a:latin typeface="{font_name}"/>'
-            f'<a:ea typeface="{font_name}"/>'
-            f'<a:cs typeface="{font_name}"/>'
+            f'<a:latin typeface="{latin}"/>'
+            f'<a:ea typeface="{ea}"/>'
+            f'<a:cs typeface="{latin}"/>'
             f"</a:rPr>"
             f"<a:t>‹#›</a:t>"
             f"</a:fld>"
@@ -743,19 +814,19 @@ class ShapeBuilder:
     def _write_paragraph(tf: TextFrame, spec: ParagraphSpec, *, reuse_first: bool) -> None:
         """Populate and style a single OpenXML paragraph from a validated ParagraphSpec."""
         p = tf.paragraphs[0] if reuse_first else tf.add_paragraph()
-        p.font.name = spec.font_family
-        p.font.size = _pt(spec.font_pt)
+        _apply_font_style(p.font, spec, bold=spec.bold)
         p.line_spacing = _pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
-        p.font.bold = spec.bold
-        p.font.color.rgb = SlideMaster.COLORS[spec.color_key]
         raw_text = "" if spec.text is None else spec.text
         split_parts = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
-        if split_parts is not None:
-            lead, rest = split_parts
-            _apply_run_style(p.add_run(), lead, spec, bold=True)
-            _apply_run_style(p.add_run(), rest, spec, bold=False)
-        else:
-            p.text = raw_text
+        run_parts: tuple[tuple[str, bool], ...] = (
+            ((split_parts[0], True), (split_parts[1], False))
+            if split_parts is not None
+            else ((raw_text, spec.bold),)
+        )
+        for text_part, is_bold in run_parts:
+            run = p.add_run()
+            run.text = text_part
+            _apply_font_style(run.font, spec, bold=is_bold)
         p.alignment = PP_ALIGN.LEFT if spec.alignment is None else spec.alignment
         if spec.space_after_pt is not None:
             p.space_after = _pt(spec.space_after_pt)
@@ -1019,9 +1090,10 @@ class ShapeBuilder:
             chart_type, box.left, box.top, box.width, box.height, chart_data
         )
         chart = frame.chart
-        _style_chart_axes(chart, chart_type, style)
+        has_negative = any(v < 0 for _, values in series for v in values)
+        _style_chart_axes(chart, chart_type, style, has_negative=has_negative)
         _style_chart_series(chart, chart_type, style)
-        _style_chart_data_labels(chart, style)
+        _style_chart_data_labels(chart, chart_type, style)
         series_names = [name for name, _ in series]
         for items, ratio in (
             (categories, _CHART_CAT_WIDTH_RATIO),

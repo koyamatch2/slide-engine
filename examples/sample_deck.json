@@ -1,5 +1,4 @@
 {
-  "theme_name": "corporate_blue",
   "slides": [
     {
       "template_id": "CORE-01",
@@ -15,7 +14,7 @@
     {
       "template_id": "CORE-02",
       "title": "Agenda / Section — 標準サンプル",
-      "subtitle": "AGENDA / SECTION",
+      "subtitle": "単体サンプル | Agenda / Section",
       "footnote": "出典: 社内データ基盤統括部 (CORE-02 サンプル)",
       "payload": {
         "items": [
@@ -56,7 +55,7 @@
     {
       "template_id": "CORE-03",
       "title": "Executive Summary — 標準サンプル",
-      "subtitle": "EXECUTIVE SUMMARY",
+      "subtitle": "単体サンプル | Executive Summary",
       "footnote": "出典: 社内データ基盤統括部 (CORE-03 サンプル)",
       "payload": {
         "conclusion_label": "統括結論・提言",
@@ -109,7 +108,7 @@
     {
       "template_id": "CORE-10",
       "title": "Data Table — 標準サンプル",
-      "subtitle": "DATA TABLE",
+      "subtitle": "単体サンプル | Data Table",
       "footnote": "出典: 社内データ基盤統括部 (CORE-10 サンプル)",
       "payload": {
         "headers": [
@@ -184,7 +183,7 @@
     {
       "template_id": "CORE-20",
       "title": "Process Flow — 標準サンプル",
-      "subtitle": "PROCESS FLOW",
+      "subtitle": "単体サンプル | Process Flow",
       "footnote": "出典: 社内データ基盤統括部 (CORE-20 サンプル)",
       "payload": {
         "steps": [
@@ -240,7 +239,7 @@
     {
       "template_id": "CORE-25",
       "title": "Timeline / Roadmap — 標準サンプル",
-      "subtitle": "TIMELINE / ROADMAP",
+      "subtitle": "単体サンプル | Timeline / Roadmap",
       "footnote": "出典: 社内データ基盤統括部 (CORE-25 サンプル)",
       "payload": {
         "track_header": "領域 / テーマ",
@@ -369,7 +368,7 @@
     {
       "template_id": "CORE-30",
       "title": "Native Chart — 標準サンプル",
-      "subtitle": "NATIVE CHART",
+      "subtitle": "単体サンプル | Native Chart",
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "payload": {
         "chart_type": "column",
@@ -435,7 +434,7 @@
     {
       "template_id": "CORE-40",
       "title": "2x2 Matrix — 標準サンプル",
-      "subtitle": "2X2 MATRIX",
+      "subtitle": "単体サンプル | 2x2 Matrix",
       "footnote": "出典: 社内データ基盤統括部 (CORE-40 サンプル)",
       "payload": {
         "x_axis_label": "実現容易性",
@@ -486,7 +485,7 @@
     {
       "template_id": "CORE-50",
       "title": "Visual Guide Frame — 標準サンプル",
-      "subtitle": "VISUAL GUIDE FRAME",
+      "subtitle": "単体サンプル | Visual Guide Frame",
       "footnote": "出典: 社内データ基盤統括部 (CORE-50 サンプル)",
       "payload": {
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
@@ -497,7 +496,7 @@
     {
       "template_id": "CORE-60",
       "title": "KPI Summary Cards — 標準サンプル",
-      "subtitle": "KPI SUMMARY CARDS",
+      "subtitle": "単体サンプル | KPI Summary Cards",
       "footnote": "出典: 社内データ基盤統括部 (CORE-60 サンプル)",
       "payload": {
         "metrics": [
@@ -539,7 +538,7 @@
     {
       "template_id": "CORE-70",
       "title": "Comparison Box — 標準サンプル",
-      "subtitle": "COMPARISON BOX",
+      "subtitle": "単体サンプル | Comparison Box",
       "footnote": "出典: 社内データ基盤統括部 (CORE-70 サンプル)",
       "payload": {
         "axis_header": "比較観点",
@@ -580,7 +579,7 @@
     {
       "template_id": "CORE-80",
       "title": "Waterfall Chart — 標準サンプル",
-      "subtitle": "WATERFALL CHART",
+      "subtitle": "単体サンプル | Waterfall Chart",
       "footnote": "出典: 社内データ基盤統括部 (CORE-80 サンプル)",
       "payload": {
         "unit": "百万円",
@@ -633,7 +632,7 @@
     {
       "template_id": "CORE-90",
       "title": "Structured Takeaways — 標準サンプル",
-      "subtitle": "STRUCTURED TAKEAWAYS",
+      "subtitle": "単体サンプル | Structured Takeaways",
       "footnote": "出典: 社内データ基盤統括部 (CORE-90 サンプル)",
       "payload": {
         "blocks": [
@@ -671,7 +670,7 @@
     {
       "template_id": "CORE-10",
       "title": "左右分割: Data Table × Process Flow",
-      "subtitle": "SPLIT LAYOUT",
+      "subtitle": "左右分割 | CORE-10 × CORE-20",
       "footnote": "出典: 左右分割レイアウト (CORE-10 × CORE-20)",
       "payload": {
         "headers": [
@@ -783,7 +782,7 @@
     {
       "template_id": "CORE-30",
       "title": "左右分割: Native Chart × Visual Guide Frame",
-      "subtitle": "SPLIT LAYOUT",
+      "subtitle": "左右分割 | CORE-30 × CORE-50",
       "footnote": "出典: 左右分割レイアウト (CORE-30 × CORE-50)",
       "payload": {
         "chart_type": "line",
@@ -836,7 +835,7 @@
     {
       "template_id": "CORE-60",
       "title": "左右分割: KPI Summary Cards × Structured Takeaways",
-      "subtitle": "SPLIT LAYOUT",
+      "subtitle": "左右分割 | CORE-60 × CORE-90",
       "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-90)",
       "payload": {
         "metrics": [
@@ -910,7 +909,7 @@
     {
       "template_id": "CORE-10",
       "title": "60:40分割: Data Table × Visual Guide Frame",
-      "subtitle": "ASYMMETRIC SPLIT LAYOUT",
+      "subtitle": "60:40分割 | CORE-10 × CORE-50",
       "footnote": "出典: 60:40分割レイアウト (CORE-10 × CORE-50)",
       "payload": {
         "headers": [
@@ -990,7 +989,7 @@
     {
       "template_id": "CORE-20",
       "title": "60:40分割: Process Flow × Structured Takeaways",
-      "subtitle": "ASYMMETRIC SPLIT LAYOUT",
+      "subtitle": "60:40分割 | CORE-20 × CORE-90",
       "footnote": "出典: 60:40分割レイアウト (CORE-20 × CORE-90)",
       "payload": {
         "steps": [

@@ -22,27 +22,25 @@ RUN pip install --no-cache-dir hatchling \
 FROM python:3.12-slim-bookworm AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    SLIDE_ENGINE_ASSETS_DIR=/app/assets
+    PYTHONDONTWRITEBYTECODE=1
 
 RUN groupadd -g 1000 appuser && \
     useradd -u 1000 -g appuser -s /bin/bash -m appuser
 
 WORKDIR /app
 
-# Create assets and output directories with proper permissions
-RUN mkdir -p /app/assets /app/output /app/examples && \
+# Create output and examples directories with proper permissions
+RUN mkdir -p /app/output /app/examples && \
     chown -R appuser:appuser /app
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin/slide-engine /usr/local/bin/slide-engine
 
-COPY --chown=appuser:appuser assets/ /app/assets/
 COPY --chown=appuser:appuser examples/ /app/examples/
 
 USER appuser
 
-VOLUME ["/app/assets", "/app/output", "/app/examples"]
+VOLUME ["/app/output", "/app/examples"]
 
 ENTRYPOINT ["slide-engine"]
 CMD ["--help"]

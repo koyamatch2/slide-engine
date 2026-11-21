@@ -124,12 +124,14 @@ def _collect_font_sizes(shapes: Sequence[Any], tid: str) -> list[Length]:
         for p in tf.paragraphs:
             if p.text.strip():
                 assert isinstance(p.font.size, Length) and p.font.size in ALLOWED_FONT_SIZES, tid
+                assert p.font.name == SlideMaster.FONT_FAMILY_SECONDARY, tid
                 for run in p.runs:
                     if run.text.strip() and (len(p.runs) > 1 or run.font.size is not None):
                         assert (
                             isinstance(run.font.size, Length)
                             and run.font.size in ALLOWED_FONT_SIZES
                         ), tid
+                        assert run.font.name == SlideMaster.FONT_FAMILY_SECONDARY, tid
                 sizes.append(p.font.size)
     return sizes
 
@@ -256,7 +258,7 @@ def test_safetext_fail_fast_bounds() -> None:
 
 
 def test_slide_definition_and_deck_rejections() -> None:
-    """Verify SlideDefinition and PresentationDeck reject invalid IDs, splits, headers, and themes."""
+    """Verify SlideDefinition and PresentationDeck reject invalid IDs, splits, and headers."""
     split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
     no_hdr_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.renders_header)
     no_split_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.supports_split)
@@ -267,14 +269,21 @@ def test_slide_definition_and_deck_rejections() -> None:
     wide_only_payload = TEMPLATE_REGISTRY[wide_only_tid].effective_secondary_payload
     base_split = {
         "template_id": split_tids[0],
+        "title": "分割テストタイトル",
+        "subtitle": "分割テストスコープ",
         "payload": TEMPLATE_REGISTRY[split_tids[0]].effective_secondary_payload,
         "right_template_id": split_tids[-1],
         "right_payload": TEMPLATE_REGISTRY[split_tids[-1]].effective_secondary_payload,
     }
+    hdr_tid = split_tids[0]
+    hdr_payload = TEMPLATE_REGISTRY[hdr_tid].sample_payload
     bad_slides = [
-        {"template_id": "UNKNOWN-99", "payload": {"title": "OK"}},
+        {"template_id": "UNKNOWN-99", "title": "T", "subtitle": "S", "payload": {"title": "OK"}},
         {k: v for k, v in base_split.items() if k != "right_payload"},
         {k: v for k, v in base_split.items() if k != "right_template_id"},
+        {"template_id": hdr_tid, "subtitle": "S", "payload": hdr_payload},
+        {"template_id": hdr_tid, "title": "T", "payload": hdr_payload},
+        {"template_id": hdr_tid, "payload": hdr_payload},
         *(
             {
                 "template_id": no_hdr_tid,
@@ -286,8 +295,10 @@ def test_slide_definition_and_deck_rejections() -> None:
         {**base_split, "template_id": no_split_tid, "payload": no_split_payload},
         {**base_split, "right_template_id": no_split_tid, "right_payload": no_split_payload},
         {
-            "template_id": split_tids[0],
-            "payload": TEMPLATE_REGISTRY[split_tids[0]].sample_payload,
+            "template_id": hdr_tid,
+            "title": "T",
+            "subtitle": "S",
+            "payload": hdr_payload,
             "split_ratio": "60:40",
         },
         {
@@ -307,12 +318,8 @@ def test_slide_definition_and_deck_rejections() -> None:
         with pytest.raises(ValidationError):
             SlideDefinition.model_validate(bad_slide)
 
-    rep_tid, rep_spec = next(iter(TEMPLATE_REGISTRY.items()))
-    valid_slide = SlideDefinition.model_validate(
-        {"template_id": rep_tid, "payload": rep_spec.sample_payload}
-    )
     with pytest.raises(ValidationError):
-        PresentationDeck.model_validate({"theme_name": "../escaped", "slides": [valid_slide]})
+        PresentationDeck.model_validate({"slides": []})
 
 
 # ======================================================================
@@ -385,41 +392,20 @@ def test_first_slide_number_for_cover_and_body_decks() -> None:
     body_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if s.layout_type == "body")
 
     for first_tid, expected in ((cover_tid, "0"), (body_tid, None)):
-        deck = PresentationDeck(
-            slides=[
-                SlideDefinition.model_validate(
-                    {
-                        "template_id": first_tid,
-                        "payload": TEMPLATE_REGISTRY[first_tid].sample_payload,
-                    }
-                )
-            ]
-        )
+        slide_data: dict[str, Any] = {
+            "template_id": first_tid,
+            "payload": TEMPLATE_REGISTRY[first_tid].sample_payload,
+        }
+        if TEMPLATE_REGISTRY[first_tid].renders_header:
+            slide_data["title"] = "検証タイトル"
+            slide_data["subtitle"] = "検証スコープ"
+        deck = PresentationDeck(slides=[SlideDefinition.model_validate(slide_data)])
         prs, _ = controller.generate_presentation(deck)
         buf = io.BytesIO()
         prs.save(buf)
         with zipfile.ZipFile(buf) as zf:
             pres_xml = ET.fromstring(zf.read("ppt/presentation.xml"))
         assert pres_xml.attrib.get("firstSlideNum") == expected
-
-
-def test_cover_layout_resolution_avoids_content_layouts() -> None:
-    """Verify cover layout resolution ignores 'Title and Content' and prefers cover layouts."""
-    prs_exact = controller.create_presentation()
-    for layout in prs_exact.slide_layouts:
-        layout.name = "Unused"
-    prs_exact.slide_layouts[0].name = "タイトルとコンテンツ"
-    prs_exact.slide_layouts[1].name = "表紙"
-    assert controller.add_clean_slide(prs_exact, "cover").slide_layout.name == "表紙"
-
-    prs_partial = controller.create_presentation()
-    for layout in prs_partial.slide_layouts:
-        layout.name = "Unused"
-    prs_partial.slide_layouts[0].name = "Title and Content"
-    prs_partial.slide_layouts[1].name = "Custom Cover Layout"
-    assert (
-        controller.add_clean_slide(prs_partial, "cover").slide_layout.name == "Custom Cover Layout"
-    )
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
@@ -522,7 +508,6 @@ def test_cli_stdin_stdout_pipe_and_telemetry(monkeypatch: pytest.MonkeyPatch) ->
         ("engine_error", 2),
         ("missing_input", 3),
         ("unwritable_output", 3),
-        ("corrupt_master", 3),
     ],
 )
 def test_cli_error_exit_codes(
@@ -547,20 +532,9 @@ def test_cli_error_exit_codes(
             in_file = SAMPLE_DECK_PATH
         case "missing_input":
             in_file = tmp_path / "missing.json"
-        case "unwritable_output":
+        case _:
             in_file = SAMPLE_DECK_PATH
             out_file = tmp_path / "no_dir" / "nested" / "out.pptx"
-        case _:
-            (tmp_path / "test_corrupt_theme.pptx").write_bytes(b"NOT A VALID PPTX ZIP")
-            monkeypatch.setenv("SLIDE_ENGINE_ASSETS_DIR", str(tmp_path))
-            deck = PresentationDeck.model_validate_json(SAMPLE_DECK_PATH.read_bytes())
-            in_file = tmp_path / "corrupt_theme.json"
-            in_file.write_text(
-                PresentationDeck(
-                    theme_name="test_corrupt_theme", slides=[deck.slides[0]]
-                ).model_dump_json(),
-                encoding="utf-8",
-            )
 
     monkeypatch.setattr(sys, "argv", ["slide-engine", "-i", str(in_file), "-o", str(out_file)])
     with pytest.raises(SystemExit) as exc_cli:

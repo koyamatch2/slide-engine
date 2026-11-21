@@ -291,6 +291,10 @@ def _extract_marker_limits(
     max_allocs = _allocate_marker_budget(avail_max, [q[0] if q else None for q in quotas])
     results: list[tuple[str, int, int]] = []
     for marker, m_max, quota in zip(markers, max_allocs, quotas, strict=True):
+        if quota is not None and m_max < quota[0]:
+            raise ValueError(
+                f"Field '{marker}' physical capacity ({m_max}) below quota max ({quota[0]})."
+            )
         if (safe_rec := math.floor(m_max * safety_factor)) < 1:
             raise ValueError(
                 f"Field '{marker}' capacity ({m_max} chars) too small for safety {safety_factor:.2f}."
@@ -490,8 +494,8 @@ def _generate_rules_markdown(
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
         f"1. **スライド共通フレーム（title, subtitle, footnote）の厳格遵守{no_hdr_note}:**",
-        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt）:** 上限 **{t_lim.rec_chars}** 字（**1行厳守**）。`subtitle` へ主語・対象スコープを逃がし、`title` は So What（結論）＋定量根拠のみを1行で端的に提示せよ（`subtitle` との主語重複禁止）。",
-        f"   - **`subtitle`（章トラッカー・対象スコープ / {s_lim.font_pt:g}pt）:** 上限 **{s_lim.rec_chars}** 字（**1行厳守**）。章トラッカー・対象スコープ・前提を日本語または混在表記で簡潔に記載せよ（大文字強制なし）。",
+        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt・必須）:** 上限 **{t_lim.rec_chars}** 字（**2行以内**）。`subtitle` へ章名・分析スコープ・前提条件を逃がし、`title` は So What（結論）＋定量根拠のみを2行以内で端的に提示せよ（`subtitle` との主語重複禁止）。",
+        f"   - **`subtitle`（章名・分析スコープ・前提条件 / {s_lim.font_pt:g}pt・必須）:** 上限 **{s_lim.rec_chars}** 字（**1行厳守**）。章名・分析スコープ・前提条件のいずれかを日本語または混在表記で簡潔に記載せよ（大文字強制なし）。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (
@@ -545,7 +549,7 @@ def _build_deck(
             SlideDefinition(
                 template_id=tid,
                 title=f"{spec.description} — {single_suffix}" if spec.renders_header else None,
-                subtitle=spec.description.upper() if spec.renders_header else None,
+                subtitle=f"単体サンプル | {spec.description}" if spec.renders_header else None,
                 footnote=f"出典: 社内データ基盤統括部 ({tid} サンプル)"
                 if spec.renders_header
                 else None,
@@ -586,7 +590,7 @@ def _build_deck(
             SlideDefinition(
                 template_id=left_tid,
                 title=f"{tag}: {left_spec.description} × {right_spec.description}",
-                subtitle="SPLIT LAYOUT" if ratio == "50:50" else "ASYMMETRIC SPLIT LAYOUT",
+                subtitle=f"{tag} | {left_tid} × {right_tid}",
                 footnote=f"出典: {tag}レイアウト ({left_tid} × {right_tid})",
                 payload=payload_fn(left_tid, left_spec, l_mode),
                 right_template_id=right_tid,
@@ -594,23 +598,36 @@ def _build_deck(
                 split_ratio=ratio,
             )
         )
-    return PresentationDeck(theme_name="corporate_blue", slides=slides)
+    return PresentationDeck(slides=slides)
+
+
+def _fill_to_limit(lim: FieldLimit) -> str:
+    seed = _ASCII_SEED if lim.ascii_only else _JA_SEED
+    return (seed * ((lim.rec_chars // len(seed)) + 1))[: lim.rec_chars]
 
 
 def _build_visual_audit_deck() -> PresentationDeck:
+    registry = get_template_registry()
     limits_map = {(r.template_id, r.layout_mode, r.field_path): r for r in collect_all_rules()}
 
     def _audit_payload(tid: str, spec: TemplateSpec, mode: LayoutMode) -> Any:
         def _fill(cpath: str, _val: str) -> str:
-            lim = limits_map[(tid, mode, cpath)]
-            seed = _ASCII_SEED if lim.ascii_only else _JA_SEED
-            return (seed * ((lim.rec_chars // len(seed)) + 1))[: lim.rec_chars]
+            return _fill_to_limit(limits_map[(tid, mode, cpath)])
 
         return transform_payload_strings(
             _sample_for_mode(spec, mode), extract_field_metadata(spec.payload_type), _fill
         )
 
-    return _build_deck(get_template_registry(), _audit_payload, "単体境界検証")
+    deck = _build_deck(registry, _audit_payload, "単体境界検証")
+    hdr_updates = {
+        key: _fill_to_limit(limits_map[("CORE-COMMON", "single", key)])
+        for key in ("title", "subtitle", "footnote")
+    }
+    audit_slides = [
+        s.model_copy(update=hdr_updates) if registry[s.template_id].renders_header else s
+        for s in deck.slides
+    ]
+    return PresentationDeck(slides=audit_slides)
 
 
 def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:

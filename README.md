@@ -2,7 +2,7 @@
 
 **設計時の事前計算（Build-time）と、実行時の高速・単純レンダリング（Run-time）を分離したエンタープライズ向け PowerPoint 自動生成エンジン**
 
-本ドキュメントは、`slide_engine` のアーキテクチャ概要、環境構築、CLI / Docker 実行、企業スライドマスター（`.pptx`）の配置、およびデザイン変更・テンプレート改修時の運用ワークフローを定義します。
+本ドキュメントは、`slide_engine` のアーキテクチャ概要、環境構築、CLI / Docker 実行、およびデザイン変更・テンプレート改修時の運用ワークフローを定義します。
 
 > **関連ドキュメント（SSOT）:**
 >
@@ -37,8 +37,6 @@ slide-engine/
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
 │   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・上限文字数ルール定義書
 │   └── visual_check_deck.pptx    # 逆算された上限文字数（安全率適用後）を流し込んだ目視確認用サンプルスライド
-├── assets/                       # 企業マスター (.pptx) 格納ディレクトリ
-│   └── corporate_blue.pptx       # デフォルト参照されるベーステンプレート (任意配置)
 ├── examples/
 │   └── sample_deck.json          # [自動同期] 各テンプレートSSOTから決定論的に生成される動作確認用サンプルJSON
 ├── output/                       # 生成された .pptx の出力先ディレクトリ
@@ -130,18 +128,16 @@ docker compose run --rm engine \
 | **`0`** | **正常完了 (Success)** | すべてのスライドが正常に `.pptx` として出力された状態。 |
 | **`1`** | **入力・構造検証エラー (Validation Error)** | JSON構文エラー、未知の `template_id`、必須キーの欠落、リスト要素数の上限・下限違反、テーブルの列数不一致、チャートの系列数不一致など、構造的な不整合がある場合。`STDERR` のエラー箇所を確認してJSONを修正します。 |
 | **`2`** | **エンジン実行時エラー (Engine Error)** | 描画ディスパッチやプレゼンテーション生成中に継続不可能な例外が発生した場合。 |
-| **`3`** | **入出力・マスター破損エラー (I/O Error)** | 出力先ディレクトリの書き込み権限不足・保存失敗、または配置された企業マスター `.pptx` が破損しており読み込み・パージに失敗した場合（`MasterAssetError`）。 |
+| **`3`** | **入出力エラー (I/O Error)** | 入力 JSON ファイルの読み込み失敗、または出力先ディレクトリの書き込み権限不足・保存失敗時。 |
 
-*(※旧バージョンの `--fail-on-fallback` オプション、Exit Code `4`、および `CORE-00` 退避スライド機能は廃止されました)*
-
-*(※**v2.0.0〜v3.0.0 仕様変更:** 左右余白の 0.500in 化・`footnote` 新設・`CORE-30` 上限変更（v2.0.0）、`split_ratio` と `supports_narrow_pane` 追加（v2.1.0）、`lead_text` 廃止による実効ボディ高 5.500in 確定（v2.2.0）に加え、**v3.0.0** では共通タイトル 18pt 化・共通サブタイトル 10pt 化（上限40字）＆大文字強制廃止、`CORE-03` 統括結論 16pt 化＆バナー高拡張、`CORE-90` 単体全幅 2 カラム化、`AI_SLIDE_RULES.md` の安全率適用済み上限文字数一本化（100%物理上限のAI非公開化）、`CORE-30` `data_label_mode`、`CORE-10` `col_widths`（20% Safe Floor `1〜4`）＆行高上限クランプ、`CORE-02`/`CORE-50` 行数引き締め、`CORE-60` `note` 追加、`CORE-80` 極性反転、`CORE-01` 機密区分、および **破壊的変更として `CORE-40` の `MatrixQuadrant.description` → `points`（1〜3点箇条書き）置換と `CORE-70` の単体専用化（`supports_split=False`）＆ `ComparisonColumn` → `ComparisonRow`（観点ペア水平アライン型）刷新** を適用しています。)*
+*(※現行凍結仕様：上下余白 `0.380in`・実効ボディ高 `5.460in`、共通タイトル `16pt`（2行以内・上限60字・必須）／サブタイトル `11pt`（1行・上限40字・必須）／フッター・ページ番号 `9pt`、4段階フォント階層 `16 → 14 → 13 → 12pt`、和欧フォント分離（和文 `Meiryo UI` / 欧文 `Arial`）、16:9 白紙プレゼンテーション固定生成。)*
 
 #### 構造化テレメトリログ
 
 生成完了時、**標準エラー出力（`STDERR`）** に以下の JSON ログが1行出力されます。
 
 ```json
-{"event": "deck_generation_summary", "total_slides": 12, "rendered_slides": 12, "duration_ms": 135.4, "theme_name": "corporate_blue", "master_loaded": true}
+{"event": "deck_generation_summary", "total_slides": 12, "rendered_slides": 12, "duration_ms": 135.4}
 ```
 
 ### Step 3: 人間による最終確認・微調整（Post-Process）
@@ -153,16 +149,7 @@ docker compose run --rm engine \
 
 ---
 
-## 5. 企業スライドマスター（.pptx）の配置と標準テンプレートカタログ
-
-### 5.1 企業スライドマスターの継承仕様
-
-1. **配置場所:** PowerPoint で作成したマスターファイルを `assets/{theme_name}.pptx`（デフォルトは `assets/corporate_blue.pptx`）として配置します。
-2. **不在時のフォールバック:** 指定された `.pptx` が存在しない場合、エラー終了せず、自動的に 16:9（13.333 × 7.5 インチ）の白紙プレゼンテーションをメモリ上で初期化します（テレメトリの `master_loaded: false`）。
-3. **破損・ロード失敗時の厳格停止:** マスターファイルが存在するにもかかわらず破損していたりアクセス権限がない場合、サイレントに白紙フォールバックせず、Exit Code 3（I/O Error: `MasterAssetError`）で即座にエラー停止して障害検知を可能とします。
-4. **既存ダミースライドの自動パージと初期枠消去:** マスター `.pptx` 内の既存スライドはロード時に自動削除され、各スライド生成直後に `clean_slide_canvas()` によってスライド上の図形（レイアウトプレースホルダー等）がすべて消去されクリーンな描画領域が確保されます（マスター／レイアウト側の背景グラフィック・企業ロゴ・フッターはそのまま維持されます）。
-
-### 5.2 標準テンプレートカタログ一覧
+## 5. 標準テンプレートカタログ
 
 <!-- BEGIN_TEMPLATE_CATALOG -->
 登録テンプレート数: **13種**（`src/slide_engine/render_core_*.py` から自動同期）

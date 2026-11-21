@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from pydantic import ValidationError
 
-from slide_engine.controller import MasterAssetError, generate_presentation
+from slide_engine.controller import generate_presentation
 from slide_engine.models import PresentationDeck
 
 if TYPE_CHECKING:
@@ -82,9 +82,6 @@ def _run() -> _ExitCode:
 
     try:
         prs, summary = generate_presentation(deck)
-    except MasterAssetError as exc:
-        sys.stderr.write(f"Master Asset I/O Error: {exc}\n")
-        return _ExitCode.IO_ERROR
     except Exception as exc:
         sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
         return _ExitCode.ENGINE_ERROR

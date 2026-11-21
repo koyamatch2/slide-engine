@@ -41,7 +41,6 @@ __all__ = [
     "StrictModel",
     "TemplateId",
     "TemplateSpec",
-    "ThemeName",
     "get_template_registry",
 ]
 
@@ -66,7 +65,6 @@ type SafeText = Annotated[
     StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
 ]
 type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
-type ThemeName = Annotated[SafeText, StringConstraints(pattern=r"^[a-zA-Z0-9_-]+$")]
 type SlideLayoutType = Literal["cover", "body"]
 type SplitRatio = Literal["50:50", "60:40", "40:60"]
 type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
@@ -127,11 +125,13 @@ class SlideDefinition(StrictModel):
 
     template_id: TemplateId
     title: SafeText | None = Field(
-        default=None, description="スライドメインタイトル (1行厳守、端的な結論)"
+        default=None,
+        description="スライドメインタイトル (2行以内、端的な結論)",
+        json_schema_extra={"quota": [68, 60]},
     )
     subtitle: SafeText | None = Field(
         default=None,
-        description="章トラッカー・対象スコープ（主語・前提の記載欄、1行厳守）",
+        description="章名・分析スコープ・前提条件のいずれかを簡潔に記載 (1行厳守)",
         json_schema_extra={"quota": [50, 40]},
     )
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
@@ -159,12 +159,15 @@ class SlideDefinition(StrictModel):
 
     @model_validator(mode="after")
     def _validate_slide_layout(self) -> Self:
-        """Enforce header suppression, paired split fields, and split ratio contracts."""
+        """Enforce header requirements/suppression, paired split fields, and split ratio contracts."""
         registry = get_template_registry()
-        if not registry[self.template_id].renders_header and any(
+        renders_header = registry[self.template_id].renders_header
+        if not renders_header and any(
             v is not None for v in (self.title, self.subtitle, self.footnote)
         ):
             raise ValueError(f"Template '{self.template_id}' forbids title/subtitle/footnote.")
+        if renders_header and (self.title is None or self.subtitle is None):
+            raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'subtitle'.")
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
         if self.right_template_id is None:
@@ -191,7 +194,6 @@ class SlideDefinition(StrictModel):
 class PresentationDeck(StrictModel):
     """Root model for an entire presentation deck."""
 
-    theme_name: ThemeName = Field(default="corporate_blue")
     slides: ImmutableSeq[SlideDefinition] = Field(min_length=1, max_length=MAX_SLIDES_PER_DECK)
 
 
