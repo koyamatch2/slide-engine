@@ -17,8 +17,14 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, final
 
 from pptx.chart.data import ChartData
+from pptx.chart.plot import BarPlot
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION
+from pptx.enum.chart import (
+    XL_CHART_TYPE,
+    XL_LABEL_POSITION,
+    XL_LEGEND_POSITION,
+    XL_TICK_LABEL_POSITION,
+)
 from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -76,6 +82,16 @@ _CONTRAST_OFFSET: Final[float] = 0.05
 _STACKED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
     {XL_CHART_TYPE.COLUMN_STACKED, XL_CHART_TYPE.BAR_STACKED}
 )
+_BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
+    {
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        XL_CHART_TYPE.BAR_CLUSTERED,
+        XL_CHART_TYPE.COLUMN_STACKED,
+        XL_CHART_TYPE.BAR_STACKED,
+    }
+)
+_CHART_GAP_WIDTH: Final[int] = 80
+_CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
 
 
@@ -242,7 +258,7 @@ type ColorKey = Literal[
     "chart_muted_2",
     "chart_muted_3",
 ]
-type FontFamily = Literal["Meiryo UI", "Arial"]
+type FontFamily = Literal["BIZ UDPGothic", "Arial"]
 type DataLabelMode = Literal["all", "highlight_only", "none"]
 
 
@@ -308,7 +324,7 @@ class SlideMaster:
     MAX_GAP_X_RATIO: Final[float] = 0.03
     MAX_GAP_Y_RATIO: Final[float] = 0.04
 
-    TABLE_CELL_MARGIN_X_PT: Final[float] = 4.0
+    TABLE_CELL_MARGIN_X_PT: Final[float] = 6.0
     TABLE_CELL_MARGIN_Y_PT: Final[float] = 3.5
     SPACE_AFTER_COMPACT_PT: Final[float] = 2.0
     SPACE_AFTER_BODY_PT: Final[float] = 6.0
@@ -341,7 +357,7 @@ class SlideMaster:
         }
     )
 
-    FONT_FAMILY_PRIMARY: Final[FontFamily] = "Meiryo UI"
+    FONT_FAMILY_PRIMARY: Final[FontFamily] = "BIZ UDPGothic"
     FONT_FAMILY_SECONDARY: Final[FontFamily] = "Arial"
     FONT_WIDTH_RATIO_SECONDARY: Final[float] = 0.60
 
@@ -655,14 +671,34 @@ def _contrast_label_color(bg_key: ColorKey) -> ColorKey:
     return "text_light" if light_ratio >= dark_ratio else "text_dark"
 
 
+def _resolve_chart_number_format(series: Sequence[tuple[str, Sequence[float]]]) -> str | None:
+    """Return comma-grouped integer format when all series values are integral, else None."""
+    all_integral = all(float(v).is_integer() for _, values in series for v in values)
+    return _CHART_INT_NUMBER_FORMAT if all_integral else None
+
+
+def _apply_number_format(target: Any, number_format: str | None) -> None:
+    """Apply explicit unlinked OpenXML number format to axis tick labels or data labels."""
+    if number_format is not None:
+        target.number_format_is_linked = False
+        target.number_format = number_format
+
+
 def _style_chart_axes(
-    chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle, *, has_negative: bool
+    chart: Chart,
+    chart_type: XL_CHART_TYPE,
+    style: ChartStyle,
+    *,
+    has_negative: bool,
+    number_format: str | None,
 ) -> None:
     """Style category/value axes and conditionally hide value axis noise."""
     cat_axis = chart.category_axis
     _set_chart_font(cat_axis.tick_labels.font, "text_muted")
     _set_line(cat_axis.format.line, SlideMaster.COLORS["border"], SlideMaster.BORDER_WIDTH_THIN_PT)
     cat_axis.has_major_gridlines = False
+    if has_negative:
+        cat_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
 
     val_axis = chart.value_axis
     hide_value_axis = (
@@ -676,6 +712,7 @@ def _style_chart_axes(
         val_axis.visible = False
         return
     _set_chart_font(val_axis.tick_labels.font, "text_muted")
+    _apply_number_format(val_axis.tick_labels, number_format)
     _set_line(val_axis.format.line, SlideMaster.COLORS["border"], SlideMaster.BORDER_WIDTH_THIN_PT)
     val_axis.has_major_gridlines = True
     _set_line(
@@ -687,6 +724,8 @@ def _style_chart_axes(
 
 def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle) -> None:
     """Style chart legend, series fills, line weights/markers, and stacked boundaries."""
+    if chart_type in _BAR_CHART_TYPES and isinstance(plot := chart.plots[0], BarPlot):
+        plot.gap_width = _CHART_GAP_WIDTH
     colors = [SlideMaster.COLORS[k] for k in style.series_colors]
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
@@ -718,15 +757,28 @@ def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartSty
                 )
 
 
-def _apply_series_data_label(series: Any, color_key: ColorKey, *, center_position: bool) -> None:
+def _apply_series_data_label(
+    series: Any,
+    color_key: ColorKey,
+    *,
+    center_position: bool,
+    number_format: str | None,
+) -> None:
     dl = series.data_labels
     dl.show_value = True
     if center_position:
         dl.position = XL_LABEL_POSITION.CENTER
     _set_chart_font(dl.font, color_key)
+    _apply_number_format(dl, number_format)
 
 
-def _style_chart_data_labels(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle) -> None:
+def _style_chart_data_labels(
+    chart: Chart,
+    chart_type: XL_CHART_TYPE,
+    style: ChartStyle,
+    *,
+    number_format: str | None,
+) -> None:
     """Apply data label visibility, position, and contrast-aware font styling."""
     plot = chart.plots[0]
     if style.data_label_mode == "none":
@@ -738,11 +790,17 @@ def _style_chart_data_labels(chart: Chart, chart_type: XL_CHART_TYPE, style: Cha
             plot.has_data_labels = True
             plot.data_labels.show_value = True
             _set_chart_font(plot.data_labels.font, "text_dark")
+            _apply_number_format(plot.data_labels, number_format)
             return
         plot.has_data_labels = False
         for idx, series in enumerate(chart.series):
             bg_key = style.series_colors[idx % len(style.series_colors)]
-            _apply_series_data_label(series, _contrast_label_color(bg_key), center_position=True)
+            _apply_series_data_label(
+                series,
+                _contrast_label_color(bg_key),
+                center_position=True,
+                number_format=number_format,
+            )
         return
     hl_idx = style.highlight_series_index
     if hl_idx is None or not (0 <= hl_idx < len(chart.series)):
@@ -752,7 +810,12 @@ def _style_chart_data_labels(chart: Chart, chart_type: XL_CHART_TYPE, style: Cha
     plot.has_data_labels = False
     bg_key = style.series_colors[hl_idx % len(style.series_colors)]
     fg_key: ColorKey = _contrast_label_color(bg_key) if is_stacked else "text_dark"
-    _apply_series_data_label(chart.series[hl_idx], fg_key, center_position=is_stacked)
+    _apply_series_data_label(
+        chart.series[hl_idx],
+        fg_key,
+        center_position=is_stacked,
+        number_format=number_format,
+    )
 
 
 class ShapeBuilder:
@@ -815,7 +878,7 @@ class ShapeBuilder:
         """Populate and style a single OpenXML paragraph from a validated ParagraphSpec."""
         p = tf.paragraphs[0] if reuse_first else tf.add_paragraph()
         _apply_font_style(p.font, spec, bold=spec.bold)
-        p.line_spacing = _pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
+        p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         raw_text = "" if spec.text is None else spec.text
         split_parts = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
         run_parts: tuple[tuple[str, bool], ...] = (
@@ -1082,7 +1145,8 @@ class ShapeBuilder:
     ) -> None:
         """Add styled OpenXML chart and notify label observers."""
         _require(chart_type != XL_CHART_TYPE.PIE, "Pie charts are not supported.")
-        chart_data = ChartData()
+        number_format = _resolve_chart_number_format(series)
+        chart_data = ChartData(number_format=number_format or "General")
         chart_data.categories = list(categories)
         for name, values in series:
             chart_data.add_series(name, list(values))
@@ -1091,9 +1155,11 @@ class ShapeBuilder:
         )
         chart = frame.chart
         has_negative = any(v < 0 for _, values in series for v in values)
-        _style_chart_axes(chart, chart_type, style, has_negative=has_negative)
+        _style_chart_axes(
+            chart, chart_type, style, has_negative=has_negative, number_format=number_format
+        )
         _style_chart_series(chart, chart_type, style)
-        _style_chart_data_labels(chart, chart_type, style)
+        _style_chart_data_labels(chart, chart_type, style, number_format=number_format)
         series_names = [name for name, _ in series]
         for items, ratio in (
             (categories, _CHART_CAT_WIDTH_RATIO),

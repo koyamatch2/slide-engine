@@ -80,7 +80,7 @@ class Core30Payload(BasePayload):
         return self
 
 
-SAMPLE_SERIES_MULTIPLIER: Final[int] = 10
+SAMPLE_SERIES_MULTIPLIER: Final[int] = 1000
 
 
 def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
@@ -106,6 +106,11 @@ SPEC = TemplateSpec(
     secondary_sample_payload={
         **_chart_sample(4, 3),
         "chart_type": "line",
+        "series": [
+            {"name": "事業部 1", "values": [-12.5, 4.5, 18.2, 26.8]},
+            {"name": "事業部 2", "values": [-4.0, 8.5, 12.0, 19.5]},
+            {"name": "事業部 3", "values": [2.5, 6.0, 9.5, 14.0]},
+        ],
         "highlight_series_index": 0,
         "data_label_mode": "highlight_only",
     },
