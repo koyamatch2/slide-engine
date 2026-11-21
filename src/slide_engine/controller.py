@@ -143,7 +143,7 @@ def render_standard_frame(
         (
             ParagraphSpec(
                 subtitle,
-                SlideMaster.FONT_PT_SUBTITLE,
+                SlideMaster.FONT_PT_CAPTION,
                 "secondary",
                 bold=True,
                 space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,

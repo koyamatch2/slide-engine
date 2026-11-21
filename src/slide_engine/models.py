@@ -132,7 +132,9 @@ class SlideDefinition(StrictModel):
         default=None, description="スライドメインタイトル (1行厳守、端的な結論)"
     )
     subtitle: SafeText | None = Field(
-        default=None, description="章トラッカー・対象スコープ（主語・前提の記載欄、1行厳守）"
+        default=None,
+        description="章トラッカー・対象スコープ（主語・前提の記載欄、1行厳守）",
+        json_schema_extra={"quota": [50, 40]},
     )
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
     payload: SerializeAsAny[BasePayload]

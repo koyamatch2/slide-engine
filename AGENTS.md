@@ -8,15 +8,15 @@
 
 ### 4層分離と単方向 DAG・OCP
 1. **第1層 SSOT (`core_base.py`, `render_core_*.py`)**: `SlideMaster`（寸法・余白・色・固定フォント）と各テンプレートの自己完結定義を保持する。
-2. **第2層 Build-time 逆算 (`devtools.py`)**: `observe_layout()` で実効枠と `ParagraphSpec` を傍受し、安全率（見出し 90% / 本文・セル 80%）で推奨文字数を逆算し、`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx` を同期する。
-3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、推奨文字数内に要約した構造化 JSON を出力する。
+2. **第2層 Build-time 逆算 (`devtools.py`)**: `observe_layout()` で実効枠と `ParagraphSpec` を傍受し、安全率（見出し 90% / 本文・セル 80%）で推奨文字数（内部 `rec_chars`。`artifacts/AI_SLIDE_RULES.md` 上では過充填防止のため 100% 物理上限を非公開とし「上限文字数」として提示）を逆算し、`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx` を同期する。
+3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、上限文字数内に要約した構造化 JSON を出力する。
 4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 受け取った JSON を固定座標・固定フォントで OpenXML へ変換する。
 - **DAG 原則**: 依存方向は `core_base` ← `models` ← `render_core_*` ← `controller` ← `__main__` / `devtools` に厳格固定し、テンプレート間の横参照を禁ずる。
 
 ### Dumb Renderer・二元バリデーション・2特例
 - **Dumb Renderer 原則**: 実行時の文字幅推測・禁則シミュレーション・動的フォント縮小ループは全面禁止。`SlideMaster` 定数と固定行高倍率で愚直に描画する。
 - **構造エラーのみ遮断**: OpenXML 破壊・実行時クラッシュ・1,000文字超を防ぐ構造的エラーのみ Pydantic で即遮断する（Exit Code 1）。
-- **文字数超過は無条件素通し**: 推奨/物理文字数超過（1,000文字以内）や左右分割時の密度超過は遮断・警告・退避置換せずそのまま描画し、微調整は人間の PowerPoint 操作に委ねる。
+- **文字数超過は無条件素通し**: 上限文字数（内部推奨 `rec_chars` / 物理 `max_chars`）超過（1,000文字以内）や左右分割時の密度超過は遮断・警告・退避置換せずそのまま描画し、微調整は人間の PowerPoint 操作に委ねる。
 - **動的フォント切替の2特例**: 入力文字数に応じたスタイル分岐は厳禁。幾何・要素密度による固定トークン切替のみ以下2箇所を許可する。
   - `CORE-10`（データテーブル）: 行数 > 6、列数 > 4、または左右分割時（`box.width < SlideMaster.CONTENT_BOX.width`）に `FONT_PT_TABLE_COMPACT`、標準時は `FONT_PT_TABLE_CELL`。
   - `CORE-60`（KPI サマリー）: 要素数 > 3 または左右分割時（`box.width < SlideMaster.CONTENT_BOX.width`）に `FONT_PT_KPI_SPLIT`、標準時は `FONT_PT_KPI_VALUE`。
@@ -59,7 +59,7 @@
   - ペイロードは `BasePayload`、文字列フィールドは `SafeText` を継承・使用し、`SPEC = TemplateSpec(...)` を定義する。
   - フォントサイズ・余白・色は必ず `SlideMaster` 定数と `ColorKey` のみを参照する（独自数値のハードコード禁止）。
   - エントリーポイントは `render_core_<数値>(slide: Slide, payload: CoreXXPayload, box: BoundingBox) -> None` とし、`box` 起点の相対座標で全図形を 1 EMU 以内に収める。
-  - カード内の見出しと本文は別ボックスに分割せず、`ShapeBuilder.add_styled_paragraph_stack`（または `add_styled_card` / `add_headed_card` / `add_styled_textbox` / `add_table` / `add_chart`）に統一し、図形・矢印描画には `add_rect` / `add_arrow` を使用して `devtools.py` の `observe_layout()` 傍受経路に乗せる。
+  - 同一ペイン内の縦積み見出しと本文は別ボックスに上下分割せず、`ShapeBuilder.add_styled_paragraph_stack`（または `add_styled_card` / `add_headed_card` / `add_styled_textbox` / `add_table` / `add_chart`）に統一し、図形・矢印描画には `add_rect` / `add_arrow` を使用して `devtools.py` の `observe_layout()` 傍受経路に乗せる。
 - **実装上の落とし穴**:
   - **EMU 二重スケーリング厳禁**: `box.left` 等はすでに EMU（`Length`）のため `Inches(box.left + ...)` は厳禁。EMU 演算結果は必ず `Length(int(...))` でラップする。
   - **`ParagraphSpec` の宣言的組版指定**: `bold` と `is_heading`（既定 `False`）は独立であり、見出し（安全率90%・既定1行）には `is_heading=True` を明示し、非見出しの1行固定ラベルには `max_lines=1` を明示する。`bold_lead_in=True` は `bold=False` の場合にのみ `"："` または `": "` の先頭一致位置で決定論的に 2-Run 分割（先頭記号・空白を除いた前半および後半がともに非空の場合のみ）を行う。

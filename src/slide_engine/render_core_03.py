@@ -82,7 +82,7 @@ SPEC = TemplateSpec(
     extra_sample_payloads=[_pillar_sample(2)],
 )
 
-CONCLUSION_HEIGHT: Final[Length] = Inches(1.000)
+CONCLUSION_HEIGHT: Final[Length] = Inches(1.120)
 CONCLUSION_GAP: Final[Length] = Inches(0.220)
 CONCLUSION_ACCENT_WIDTH: Final[Length] = Inches(0.080)
 PILLAR_ACCENT_HEIGHT: Final[Length] = Inches(0.050)
@@ -124,7 +124,7 @@ def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> No
         [
             ParagraphSpec(
                 payload.conclusion_label,
-                SlideMaster.FONT_PT_SUBTITLE,
+                SlideMaster.FONT_PT_CAPTION,
                 "accent",
                 bold=True,
                 space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
@@ -132,7 +132,7 @@ def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> No
             ),
             ParagraphSpec(
                 payload.conclusion,
-                SlideMaster.FONT_PT_CARD_TITLE,
+                SlideMaster.FONT_PT_CONCLUSION,
                 "primary",
                 bold=True,
                 max_lines=2,

@@ -19,9 +19,9 @@
 1. **単一情報源（SSOT: `src/slide_engine/`）:**
    スライド寸法、余白（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、カラーパレット、および階層別の固定フォントサイズ（`FONT_PT_*`）を `SlideMaster`（`core_base.py`）で一元管理し、各テンプレート（`render_core_*.py`）は相対座標の分割と固定フォント描画のみを定義します。
 2. **設計時の上限文字数逆算（Build-time: `src/slide_engine/devtools.py`）:**
-   開発ツール（`python -m slide_engine.devtools`）が全テンプレートにマーカー文字列を注入してダミー描画を行い、各テキスト枠の実寸と固定フォントサイズから「推奨文字数（見出し安全率90%・本文/セル安全率80%）」を自動逆算して、生成AI用のルール定義書（`artifacts/AI_SLIDE_RULES.md`）と目視確認用スライド（`artifacts/visual_check_deck.pptx`）を出力します。
+   開発ツール（`python -m slide_engine.devtools`）が全テンプレートにマーカー文字列を注入してダミー描画を行い、各テキスト枠の実寸と固定フォントサイズから安全率（見出し90%・本文/セル80%）適用後の上限文字数（内部 `rec_chars`、過充填防止のため100%物理上限はAI向け定義書には非公開）を自動逆算して、生成AI用のルール定義書（`artifacts/AI_SLIDE_RULES.md`）と目視確認用スライド（`artifacts/visual_check_deck.pptx`）を出力します。
 3. **上流AIによる文字数統制（LLM Prompting）:**
-   生成AIは `artifacts/AI_SLIDE_RULES.md` をシステムプロンプト（知識ベース）として読み込み、指定された推奨文字数以内に要約したJSONペイロードを生成します。
+   生成AIは `artifacts/AI_SLIDE_RULES.md` をシステムプロンプト（知識ベース）として読み込み、指定された上限文字数以内に要約したJSONペイロードを生成します。
 4. **実行時の単純・高速描画（Run-time: Dumb Renderer）:**
    本番レンダラーは、実行時に文字幅の推測や動的フォント縮小ループを一切行いません。受け取ったJSONの「OpenXMLを破壊する構造整合性」のみを検証し、固定座標・固定フォントサイズでそのまま `.pptx` を出力します（万一の数文字のはみ出しはエラー停止させず、出力後に人間がPowerPoint上で微調整する運用とします）。
 
@@ -35,8 +35,8 @@ slide-engine/
 ├── .githooks/
 │   └── pre-commit                # コミット時に devtools を自動実行・ステージングするローカルGitフック
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
-│   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・推奨文字数ルール定義書
-│   └── visual_check_deck.pptx    # 逆算された推奨文字数を流し込んだ目視確認用サンプルスライド
+│   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・上限文字数ルール定義書
+│   └── visual_check_deck.pptx    # 逆算された上限文字数（安全率適用後）を流し込んだ目視確認用サンプルスライド
 ├── assets/                       # 企業マスター (.pptx) 格納ディレクトリ
 │   └── corporate_blue.pptx       # デフォルト参照されるベーステンプレート (任意配置)
 ├── examples/
@@ -99,7 +99,7 @@ pytest tests/ -v
 
 ### Step 1: 生成AI（LLM）によるJSONの作成
 
-上流の生成AI（Microsoft 365 Copilot エージェント等）のシステムプロンプトまたは知識ベースに、最新版の `artifacts/AI_SLIDE_RULES.md` を登録します。生成AIは記載された「単体配置時・左右分割時のフィールド別推奨文字数」および執筆ルール（体言止め等）に従ってプレゼンテーション構成JSONを出力します。
+上流の生成AI（Microsoft 365 Copilot エージェント等）のシステムプロンプトまたは知識ベースに、最新版の `artifacts/AI_SLIDE_RULES.md` を登録します。生成AIは記載された「単体配置時・左右分割時のフィールド別上限文字数」および執筆ルール（体言止め・余白確保等）に従ってプレゼンテーション構成JSONを出力します。
 
 ### Step 2: CLI / Docker による `.pptx` ファイルの生成
 
@@ -123,7 +123,7 @@ docker compose run --rm engine \
 
 #### CLI 終了コード（Exit Codes）仕様
 
-本番レンダラーは「OpenXMLを破壊する構造エラー」のみを遮断し、推奨文字数の超過では停止しません。
+本番レンダラーは「OpenXMLを破壊する構造エラー」のみを遮断し、上限文字数の超過では停止しません。
 
 | 終了コード | 状態 | 発生条件と対処方法 |
 | :---: | :--- | :--- |
@@ -134,7 +134,7 @@ docker compose run --rm engine \
 
 *(※旧バージョンの `--fail-on-fallback` オプション、Exit Code `4`、および `CORE-00` 退避スライド機能は廃止されました)*
 
-*(※**v2.0.0〜v3.0.0 仕様変更:** 左右余白の 0.500in 化・`footnote` 新設・`CORE-30` 上限変更（v2.0.0）、`split_ratio` と `supports_narrow_pane` 追加（v2.1.0）、`lead_text` 廃止による実効ボディ高 5.500in 確定（v2.2.0）に加え、**v3.0.0** では共通タイトル 16pt 化・`subtitle` 大文字強制廃止、`CORE-30` `data_label_mode`、`CORE-10` `col_widths`（20% Safe Floor `1〜4`）＆行高上限クランプ、`CORE-02`/`CORE-50` 行数引き締め、`CORE-60` `note` 追加、`CORE-80` 極性反転、`CORE-01` 機密区分、および **破壊的変更として `CORE-40` の `MatrixQuadrant.description` → `points`（1〜3点箇条書き）置換と `CORE-70` の単体専用化（`supports_split=False`）＆ `ComparisonColumn` → `ComparisonRow`（観点ペア水平アライン型）刷新** を適用しています。)*
+*(※**v2.0.0〜v3.0.0 仕様変更:** 左右余白の 0.500in 化・`footnote` 新設・`CORE-30` 上限変更（v2.0.0）、`split_ratio` と `supports_narrow_pane` 追加（v2.1.0）、`lead_text` 廃止による実効ボディ高 5.500in 確定（v2.2.0）に加え、**v3.0.0** では共通タイトル 18pt 化・共通サブタイトル 10pt 化（上限40字）＆大文字強制廃止、`CORE-03` 統括結論 16pt 化＆バナー高拡張、`CORE-90` 単体全幅 2 カラム化、`AI_SLIDE_RULES.md` の安全率適用済み上限文字数一本化（100%物理上限のAI非公開化）、`CORE-30` `data_label_mode`、`CORE-10` `col_widths`（20% Safe Floor `1〜4`）＆行高上限クランプ、`CORE-02`/`CORE-50` 行数引き締め、`CORE-60` `note` 追加、`CORE-80` 極性反転、`CORE-01` 機密区分、および **破壊的変更として `CORE-40` の `MatrixQuadrant.description` → `points`（1〜3点箇条書き）置換と `CORE-70` の単体専用化（`supports_split=False`）＆ `ComparisonColumn` → `ComparisonRow`（観点ペア水平アライン型）刷新** を適用しています。)*
 
 #### 構造化テレメトリログ
 
@@ -149,7 +149,7 @@ docker compose run --rm engine \
 生成された `.pptx` ファイルをPowerPointで開き、以下の最終仕上げを行います。
 
 1. **`CORE-50`（ビジュアルガイド枠）への図解挿入:** ガイド枠の指示テキストに従い、システム構成図やスクリーンショット等の画像を貼り付けます。
-2. **微細な文字溢れの調整:** 生成AIが推奨文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。
+2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。
 
 ---
 
@@ -181,7 +181,7 @@ docker compose run --rm engine \
 | `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨) |
 | `CORE-70` | Comparison Box | 不可 | 観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点) |
 | `CORE-80` | Waterfall Chart | 不可 | 累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続・コスト削減向け極性反転対応) |
-| `CORE-90` | Structured Takeaways | 対応 (40%可) | 事実に対する示唆・論点整理ブロック (2〜3項目、左右分割の右ペイン配置推奨) |
+| `CORE-90` | Structured Takeaways | 対応 (40%可) | 事実に対する示唆・論点整理ブロック (2〜3項目、単体全幅2カラム／左右分割縦積み対応) |
 <!-- END_TEMPLATE_CATALOG -->
 
 ---
@@ -214,10 +214,10 @@ python -m slide_engine.devtools
 
 このモジュールが全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下を一括同期します。
 
-- `artifacts/AI_SLIDE_RULES.md`（最新の推奨文字数が反映されたAI用プロンプト仕様書）
+- `artifacts/AI_SLIDE_RULES.md`（最新の上限文字数が反映されたAI用プロンプト仕様書）
 - `examples/sample_deck.json`（登録済み全テンプレートの単体・左右分割サンプルJSON）
 - `README.md`（標準テンプレートカタログ一覧テーブルおよび登録数）
-- `artifacts/visual_check_deck.pptx`（最新の推奨文字数を詰め込んだ目視確認用スライド）
+- `artifacts/visual_check_deck.pptx`（最新の上限文字数・安全率適用後を詰め込んだ目視確認用スライド）
 
 #### 手順3：目視確認と品質検査（Type / Lint / Test）
 

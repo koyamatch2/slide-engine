@@ -303,8 +303,9 @@ class SlideMaster:
 
     FONT_PT_COVER_TITLE: Final[float] = 32.0
     FONT_PT_COVER_SUB: Final[float] = 16.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 16.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 18.0
     FONT_PT_SUBTITLE: Final[float] = 11.0
+    FONT_PT_CONCLUSION: Final[float] = 16.0
     FONT_PT_CARD_TITLE: Final[float] = 14.0
     FONT_PT_BODY: Final[float] = 12.0
     FONT_PT_TABLE_HEADER: Final[float] = 11.0
@@ -322,6 +323,7 @@ class SlideMaster:
             FONT_PT_COVER_SUB,
             FONT_PT_SLIDE_TITLE,
             FONT_PT_SUBTITLE,
+            FONT_PT_CONCLUSION,
             FONT_PT_CARD_TITLE,
             FONT_PT_BODY,
             FONT_PT_TABLE_HEADER,
