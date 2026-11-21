@@ -55,28 +55,28 @@ class Core70Payload(BasePayload):
 _BASE_ROWS: list[dict[str, str]] = [
     {
         "axis": "データ連携方式",
-        "left_text": "部門ごとの夜間バッチ手動実行により集計が翌朝以降に遅延",
-        "right_text": "イベント駆動APIによる全社リアルタイム自動連携の確立",
+        "left_text": "手動バッチ：部門ごとの夜間処理により集計が翌朝以降に遅延",
+        "right_text": "リアルタイム：イベント駆動APIによる全社自動連携の確立",
     },
     {
         "axis": "基盤保守コスト",
-        "left_text": "個別最適されたオンプレミス環境維持に年間保守工数の7割を消費",
-        "right_text": "マネージドクラウド統合により運用・保守コストを40%削減",
+        "left_text": "個別最適：オンプレミス環境維持に年間保守工数の7割を消費",
+        "right_text": "クラウド統合：マネージド化により運用・保守コストを40%削減",
     },
     {
         "axis": "ガバナンス統制",
-        "left_text": "部署別に定義・権限が分散し全社横断の監査追跡が困難",
-        "right_text": "統合カタログと一元権限管理によるリアルタイム監査対応",
+        "left_text": "権限分散：部署別に定義が分断され全社横断の監査追跡が困難",
+        "right_text": "一元管理：統合カタログと共通権限によるリアルタイム監査対応",
     },
     {
         "axis": "スケーラビリティ",
-        "left_text": "繁忙期ピーク時に処理帯域が逼迫し新規施策の迅速展開を阻害",
-        "right_text": "オートスケール構成により需要変動へ即応する弾力性を確保",
+        "left_text": "帯域逼迫：繁忙期ピーク時に処理が遅延し新規施策の展開を阻害",
+        "right_text": "弾力確保：オートスケール構成により需要変動へ即応する基盤",
     },
     {
         "axis": "AI活用基盤",
-        "left_text": "非構造データと業務マスタが分断されモデル学習の前処理が停滞",
-        "right_text": "整備済み統合レイクから直結し新規AIユースケースを即時展開",
+        "left_text": "データ分断：非構造データと業務マスタが乖離し前処理が停滞",
+        "right_text": "レイク直結：整備済み統合基盤から新規AIユースケースを即時展開",
     },
 ]
 
@@ -114,7 +114,6 @@ HEADER_GAP: Final[Length] = Inches(0.120)
 HEADER_PAD_Y: Final[Length] = Inches(0.050)
 AXIS_COL_WIDTH: Final[Length] = Inches(2.000)
 AXIS_COL_GAP: Final[Length] = Inches(0.140)
-AXIS_ACCENT_WIDTH: Final[Length] = Inches(0.060)
 ARROW_GAP: Final[Length] = Inches(0.360)
 ROW_GAP: Final[Length] = Inches(0.120)
 MAX_ROW_HEIGHT: Final[Length] = Inches(1.250)
@@ -129,16 +128,26 @@ HEADER_BG_MAP: Final[Mapping[bool, ColorKey]] = MappingProxyType(
         False: "secondary",
     }
 )
-AXIS_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
+AXIS_CARD_STYLE: Final[CardStyle] = CardStyle(
+    bg_color=None,
+    border_color=None,
+    bottom_rule_color="border",
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
 SIDE_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
         True: CardStyle(
             bg_color="highlight_bg",
-            border_color="accent",
-            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+            border_color=None,
+            bottom_rule_color="border",
             vertical_anchor=MSO_ANCHOR.MIDDLE,
         ),
-        False: CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE),
+        False: CardStyle(
+            bg_color=None,
+            border_color=None,
+            bottom_rule_color="border",
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
     }
 )
 
@@ -197,11 +206,9 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
         payload.rows, active_area.sub_grid(num_rows, 1, Inches(0), gap_y), strict=True
     ):
         axis_area, pair_area = row_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
-        accent_box, axis_card = axis_area.split_horizontal_left(AXIS_ACCENT_WIDTH, Length(0))
-        ShapeBuilder.add_rect(slide, accent_box, "primary")
         ShapeBuilder.add_styled_card(
             slide,
-            axis_card,
+            axis_area,
             [
                 ParagraphSpec(
                     row.axis,
@@ -227,6 +234,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                         text,
                         SlideMaster.FONT_PT_BODY,
                         "text_dark",
+                        bold_lead_in=True,
                         max_lines=CELL_MAX_LINES,
                     ),
                 ],
@@ -239,4 +247,4 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                 ARROW_W,
                 ARROW_H,
             )
-            ShapeBuilder.add_arrow(slide, arrow_box, "accent", direction="right")
+            ShapeBuilder.add_arrow(slide, arrow_box, "secondary", direction="right")

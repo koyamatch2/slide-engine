@@ -55,18 +55,18 @@ _SAMPLE_CORE40: dict[str, Any] = {
         "title": "重点投資",
         "badge": "P1",
         "points": [
-            "中長期の競争優位性を確立する基盤投資",
-            "全社共通データモデルの段階的整備",
-            "専門人材の採用と育成ロードマップ策定",
+            "基盤投資：中長期の競争優位性を確立する基盤構築",
+            "データ統合：全社共通データモデルの段階的整備",
+            "人材育成：専門人材の採用と育成ロードマップ策定",
         ],
     },
     "top_right": {
         "title": "最優先推進",
         "badge": "P0",
         "points": [
-            "直ちに全社展開するコア施策の実行",
-            "主要業務KPIのリアルタイム可視化",
-            "意思決定リードタイムの50%短縮達成",
+            "全社展開：直ちに実行するコア施策の推進",
+            "リアルタイム化：主要業務KPIの即時可視化",
+            "リードタイム半減：意思決定の50%短縮達成",
         ],
         "is_highlighted": True,
     },
@@ -74,18 +74,18 @@ _SAMPLE_CORE40: dict[str, Any] = {
         "title": "段階的縮退",
         "badge": "P3",
         "points": [
-            "老朽化オンプレミス資産の計画的廃棄",
-            "重複機能の統廃合による保守費圧縮",
-            "レガシーバッチ処理の順次停止・移行",
+            "資産廃棄：老朽化オンプレミス資産の計画的整理",
+            "保守費圧縮：重複機能の統廃合によるコスト削減",
+            "バッチ移行：レガシー処理の順次停止・刷新",
         ],
     },
     "bottom_right": {
         "title": "クイックウィン",
         "badge": "P2",
         "points": [
-            "短期で投資回収が可能な業務改善施策",
-            "定型レポート作成の自動化パイロット",
-            "既存BIツールの権限・ライセンス最適化",
+            "短期回収：即効性の高い業務改善施策の着手",
+            "自動化試行：定型レポート作成のパイロット導入",
+            "ライセンス最適化：既存BIツールの権限見直し",
         ],
     },
 }
@@ -222,6 +222,7 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
                     f"•  {pt}",
                     SlideMaster.FONT_PT_BODY,
                     "text_dark",
+                    bold_lead_in=True,
                     space_after_pt=None if idx == last_idx else SlideMaster.SPACE_AFTER_BODY_PT,
                     hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
                 )

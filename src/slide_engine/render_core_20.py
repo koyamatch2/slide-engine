@@ -53,7 +53,7 @@ def _process_steps(num_steps: int, num_points: int) -> dict[str, Any]:
                 "step_number": i,
                 "title": f"工程 {i}: 基盤構築",
                 "points": [
-                    f"第{i}群の自動デプロイと監視確立 (項目{p})" for p in range(1, num_points + 1)
+                    f"自動配備：第{i}群の監視確立 (項目{p})" for p in range(1, num_points + 1)
                 ],
             }
             for i in range(1, num_steps + 1)
@@ -90,6 +90,7 @@ def _bullet_specs(points: Sequence[str], *, bullet_gap: float | None) -> list[Pa
             f"•  {pt}",
             SlideMaster.FONT_PT_BODY,
             "text_dark",
+            bold_lead_in=True,
             space_after_pt=None if idx == last_idx else bullet_gap,
             hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
         )

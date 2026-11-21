@@ -73,7 +73,7 @@ class Core80Payload(BasePayload):
     )
     invert_polarity: bool = Field(
         default=False,
-        description="増減の極性色を反転する (True: コスト削減ブリッジ向けに増加=オレンジ/減少=青)",
+        description="増減の極性色を反転する (True: コスト削減ブリッジ向けに増加=赤/減少=青緑)",
     )
 
     @model_validator(mode="after")
@@ -167,15 +167,15 @@ class _StepKind(StrEnum):
 STEP_BAR_COLORS: Final[Mapping[_StepKind, ColorKey]] = MappingProxyType(
     {
         _StepKind.TOTAL: "primary",
-        _StepKind.POSITIVE: "secondary",
-        _StepKind.NEGATIVE: "accent",
+        _StepKind.POSITIVE: "status_positive",
+        _StepKind.NEGATIVE: "status_negative",
     }
 )
 INVERTED_STEP_BAR_COLORS: Final[Mapping[_StepKind, ColorKey]] = MappingProxyType(
     {
         _StepKind.TOTAL: "primary",
-        _StepKind.POSITIVE: "accent",
-        _StepKind.NEGATIVE: "secondary",
+        _StepKind.POSITIVE: "status_negative",
+        _StepKind.NEGATIVE: "status_positive",
     }
 )
 

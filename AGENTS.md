@@ -62,7 +62,8 @@
   - カード内の見出しと本文は別ボックスに分割せず、`ShapeBuilder.add_styled_paragraph_stack`（または `add_styled_card` / `add_headed_card` / `add_styled_textbox` / `add_table` / `add_chart`）に統一し、図形・矢印描画には `add_rect` / `add_arrow` を使用して `devtools.py` の `observe_layout()` 傍受経路に乗せる。
 - **実装上の落とし穴**:
   - **EMU 二重スケーリング厳禁**: `box.left` 等はすでに EMU（`Length`）のため `Inches(box.left + ...)` は厳禁。EMU 演算結果は必ず `Length(int(...))` でラップする。
-  - **`ParagraphSpec` の宣言的組版指定**: `bold` と `is_heading`（既定 `False`）は独立であり、見出し（安全率90%・既定1行）には `is_heading=True` を明示し、非見出しの1行固定ラベルには `max_lines=1` を明示する。
+  - **`ParagraphSpec` の宣言的組版指定**: `bold` と `is_heading`（既定 `False`）は独立であり、見出し（安全率90%・既定1行）には `is_heading=True` を明示し、非見出しの1行固定ラベルには `max_lines=1` を明示する。`bold_lead_in=True` は `bold=False` の場合にのみ `"："` または `": "` の先頭一致位置で決定論的に 2-Run 分割（先頭記号・空白を除いた前半および後半がともに非空の場合のみ）を行う。
+  - **セマンティックカラー規律とオープン設計**: `status_positive` / `status_negative` は数値・増減の極性表現専用とし、`accent` は戦略・最重要項目の強調専用として意味を分離する。`CardStyle` で背景なし（`bg_color=None`）とする場合は `border_color=None` 必須とし、区切りには `bottom_rule_color="border"`（`SlideMaster.RULE_THICKNESS` 固定）を用いる。
   - **メタデータ書式**: `Field(description="...")`、`json_schema_extra={"quota": [max, rec]}`（`quota` はリスト表記）。
 
 ---

@@ -46,7 +46,7 @@ class KpiMetric(BasePayload):
     )
     is_positive: bool | None = Field(
         default=None,
-        description="トレンド極性（True: 好転/青, False: 悪化/オレンジ, None: 中立/灰）",
+        description="トレンド極性（True: 好転/青緑, False: 悪化/赤, None: 中立/灰）",
     )
     note: SafeText | None = Field(
         default=None,
@@ -98,11 +98,13 @@ KPI_COMPACT_COUNT: Final[int] = 3
 MAX_KPI_CARD_HEIGHT: Final[Length] = Inches(2.500)
 MAX_KPI_CARD_HEIGHT_SINGLE: Final[Length] = Inches(2.900)
 KPI_ACCENT_HEIGHT: Final[Length] = Inches(0.070)
-KPI_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
+KPI_CARD_STYLE: Final[CardStyle] = CardStyle(
+    bg_color="bg_light", border_color=None, vertical_anchor=MSO_ANCHOR.MIDDLE
+)
 TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
     {
-        True: "secondary",
-        False: "accent",
+        True: "status_positive",
+        False: "status_negative",
         None: "text_muted",
     }
 )

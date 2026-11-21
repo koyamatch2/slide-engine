@@ -22,6 +22,7 @@ from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.core_base import (
     BoundingBox,
+    CardStyle,
     ChartStyle,
     ParagraphSpec,
     ShapeBuilder,
@@ -148,6 +149,12 @@ def _assert_shapes_and_typography(
         for p in tf.paragraphs:
             if p.text.strip():
                 assert isinstance(p.font.size, Length) and p.font.size in ALLOWED_FONT_SIZES, tid
+                for run in p.runs:
+                    if run.text.strip() and (len(p.runs) > 1 or run.font.size is not None):
+                        assert (
+                            isinstance(run.font.size, Length)
+                            and run.font.size in ALLOWED_FONT_SIZES
+                        ), tid
                 expected = int(p.font.size * SlideMaster.LINE_HEIGHT_MULTIPLIER)
                 assert isinstance(p.line_spacing, Length), f"No line_spacing: {tid} ({ctx})"
                 assert abs(int(p.line_spacing) - expected) <= 10
@@ -223,6 +230,7 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: cbox.split_horizontal(1, 0),
         lambda: clamp_length(Inches(1), min_val=Inches(2), max_val=Inches(1)),
         lambda: ParagraphSpec("x", font_pt=11.5),
+        lambda: CardStyle(bg_color=None, border_color="border"),
         lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
         lambda: ChartStyle(series_colors=()),
         lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
@@ -439,6 +447,7 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
 
     fonts_by_mode: dict[str, set[Length]] = {}
     for mode_name, box, raw_base in configs:
+        _render_check(raw_base, box, f"{mode_name}:raw_base")
         char_1 = devtools.transform_payload_strings(raw_base, metas, lambda _p, _: "A")
         sizes_1, has_chart = _render_check(char_1, box, f"{mode_name}:1_char")
         if not has_chart:

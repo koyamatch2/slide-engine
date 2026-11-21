@@ -13,6 +13,7 @@ from pydantic import Field
 from slide_engine.core_base import (
     BoundingBox,
     CardStyle,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -61,9 +62,9 @@ def _pillar_sample(num_pillars: int) -> dict[str, Any]:
                 "badge": f"PILLAR {i}",
                 "title": f"戦略の柱 {i}: 領域最適化",
                 "points": [
-                    f"サイロ化された部門データの統合連携 (根拠{i}-1)",
-                    f"運用自動化による保守工数30%削減 (根拠{i}-2)",
-                    f"全社共通KPIダッシュボードの整備 (根拠{i}-3)",
+                    f"部門統合：サイロ化された部門データの連携基盤を構築 (根拠{i}-1)",
+                    f"自動化：運用自動化による保守工数30%削減を達成 (根拠{i}-2)",
+                    f"可視化：全社共通KPIダッシュボードを整備 (根拠{i}-3)",
                 ],
                 "is_highlighted": i == 1,
             }
@@ -84,27 +85,29 @@ SPEC = TemplateSpec(
 CONCLUSION_HEIGHT: Final[Length] = Inches(1.000)
 CONCLUSION_GAP: Final[Length] = Inches(0.220)
 CONCLUSION_ACCENT_WIDTH: Final[Length] = Inches(0.080)
-PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.820)
+PILLAR_ACCENT_HEIGHT: Final[Length] = Inches(0.050)
+PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.950)
 
 CONCLUSION_CARD_STYLE: Final[CardStyle] = CardStyle(
     bg_color="highlight_bg",
-    border_color="primary",
-    border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+    border_color=None,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
-PILLAR_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
+PILLAR_ACCENT_COLORS: Final[Mapping[bool, ColorKey]] = MappingProxyType(
     {
-        True: CardStyle(
-            border_color="accent",
-            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
-            header_bg="accent",
-            header_height=PILLAR_HEADER_HEIGHT,
-        ),
-        False: CardStyle(
-            header_bg="primary",
-            header_height=PILLAR_HEADER_HEIGHT,
-        ),
+        True: "accent",
+        False: "primary",
     }
+)
+PILLAR_HEADER_STYLE: Final[CardStyle] = CardStyle(
+    bg_color=None,
+    border_color=None,
+    bottom_rule_color="border",
+    vertical_anchor=MSO_ANCHOR.BOTTOM,
+)
+PILLAR_BODY_STYLE: Final[CardStyle] = CardStyle(
+    bg_color=None,
+    border_color=None,
 )
 
 
@@ -140,15 +143,18 @@ def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> No
 
     grid = pillars_area.sub_grid(1, len(payload.pillars), SlideMaster.GRID_GAP)
     for pillar, col_box in zip(payload.pillars, grid, strict=True):
-        last_idx = len(pillar.points) - 1
-        ShapeBuilder.add_headed_card(
+        accent_col = PILLAR_ACCENT_COLORS[pillar.is_highlighted]
+        accent_top_box, rest_box = col_box.split_vertical_top(PILLAR_ACCENT_HEIGHT, Length(0))
+        header_box, body_box = rest_box.split_vertical_top(PILLAR_HEADER_HEIGHT, Length(0))
+        ShapeBuilder.add_rect(slide, accent_top_box, accent_col)
+        ShapeBuilder.add_styled_card(
             slide,
-            col_box,
+            header_box,
             [
                 ParagraphSpec(
                     pillar.badge,
                     SlideMaster.FONT_PT_CAPTION,
-                    "text_light",
+                    accent_col,
                     bold=True,
                     space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                     is_heading=True,
@@ -156,21 +162,28 @@ def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> No
                 ParagraphSpec(
                     pillar.title,
                     SlideMaster.FONT_PT_CARD_TITLE,
-                    "text_light",
+                    accent_col,
                     bold=True,
                     max_lines=2,
                     is_heading=True,
                 ),
             ],
+            style=PILLAR_HEADER_STYLE,
+        )
+        last_idx = len(pillar.points) - 1
+        ShapeBuilder.add_styled_card(
+            slide,
+            body_box,
             [
                 ParagraphSpec(
                     f"•  {pt}",
                     SlideMaster.FONT_PT_BODY,
                     "text_dark",
+                    bold_lead_in=True,
                     space_after_pt=None if idx == last_idx else SlideMaster.SPACE_AFTER_BODY_PT,
                     hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
                 )
                 for idx, pt in enumerate(pillar.points)
             ],
-            style=PILLAR_STYLES[pillar.is_highlighted],
+            style=PILLAR_BODY_STYLE,
         )

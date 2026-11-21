@@ -50,7 +50,8 @@ def _takeaway_sample(num_blocks: int, num_points: int) -> dict[str, Any]:
             {
                 "heading": f"主要示唆 {i}: 構造課題の特定",
                 "points": [
-                    f"主要ボトルネック要因の特定 (根拠{i}-{p})" for p in range(1, num_points + 1)
+                    f"構造ボトルネック：部門間の連携遅延を特定 (根拠{i}-{p})"
+                    for p in range(1, num_points + 1)
                 ],
                 "is_highlighted": i == 1,
             }
@@ -69,7 +70,7 @@ SPEC = TemplateSpec(
 )
 
 BLOCK_ACCENT_WIDTH: Final[Length] = Inches(0.070)
-BLOCK_GAP_Y: Final[Length] = Inches(0.100)
+BLOCK_GAP_Y: Final[Length] = Inches(0.085)
 DENSE_POINT_THRESHOLD: Final[int] = 3
 
 
@@ -89,15 +90,19 @@ BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
             heading_color="accent",
             card_style=CardStyle(
                 bg_color="highlight_bg",
-                border_color="accent",
-                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+                border_color=None,
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
             ),
         ),
         False: _BlockStyle(
             accent_bg="primary",
             heading_color="primary",
-            card_style=CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE),
+            card_style=CardStyle(
+                bg_color=None,
+                border_color=None,
+                bottom_rule_color="border",
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+            ),
         ),
     }
 )
@@ -134,6 +139,7 @@ def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> No
                         f"•  {pt}",
                         SlideMaster.FONT_PT_BODY,
                         "text_dark",
+                        bold_lead_in=True,
                         space_after_pt=None if idx == last_idx else bullet_gap,
                         hanging_indent_pt=SlideMaster.BULLET_HANGING_INDENT_PT,
                     )

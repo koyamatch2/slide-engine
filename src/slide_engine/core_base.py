@@ -203,6 +203,8 @@ type ColorKey = Literal[
     "secondary",
     "secondary_light",
     "accent",
+    "status_positive",
+    "status_negative",
     "text_dark",
     "text_light",
     "text_muted",
@@ -283,6 +285,8 @@ class SlideMaster:
             "secondary": RGBColor(45, 92, 143),
             "secondary_light": RGBColor(122, 158, 196),
             "accent": RGBColor(212, 88, 38),
+            "status_positive": RGBColor(16, 118, 110),
+            "status_negative": RGBColor(180, 40, 56),
             "text_dark": RGBColor(30, 36, 43),
             "text_light": RGBColor(255, 255, 255),
             "text_muted": RGBColor(100, 110, 122),
@@ -339,6 +343,7 @@ class ParagraphSpec:
     color_key: ColorKey = "text_dark"
     _: KW_ONLY
     bold: bool = False
+    bold_lead_in: bool = False
     alignment: PP_ALIGN | None = None
     font_family: FontFamily = SlideMaster.FONT_FAMILY_PRIMARY
     space_after_pt: float | None = None
@@ -385,12 +390,17 @@ def observe_layout(observer: LayoutObserver) -> Iterator[None]:
 class CardStyle:
     """Visual styling tokens for rectangular cards and optional header bands."""
 
-    bg_color: ColorKey = "bg_white"
+    bg_color: ColorKey | None = "bg_white"
     border_color: ColorKey | None = "border"
     border_width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
     vertical_anchor: MSO_ANCHOR | None = None
     header_bg: ColorKey = "primary"
     header_height: Length = SlideMaster.HEADER_BAND_HEIGHT
+    bottom_rule_color: ColorKey | None = None
+
+    def __post_init__(self) -> None:
+        if self.bg_color is None and self.border_color is not None:
+            raise ValueError("CardStyle with bg_color=None cannot set border_color.")
 
 
 _DEFAULT_CARD_STYLE: Final[CardStyle] = CardStyle()
@@ -461,6 +471,28 @@ def _set_line(line: Any, color: RGBColor, width_pt: float) -> None:
     line.width = _pt(width_pt)
 
 
+def _split_lead_in(text: str) -> tuple[str, str] | None:
+    """Split text at the earliest '：' or ': ' separator when both sides are non-empty."""
+    candidates = [(idx, sep) for sep in ("：", ": ") if (idx := text.find(sep)) >= 0]
+    if not candidates:
+        return None
+    idx, sep = min(candidates, key=lambda item: item[0])
+    split_at = idx + len(sep)
+    lead, rest = text[:split_at], text[split_at:]
+    if not text[:idx].lstrip("• \t\u3000").strip() or not rest.strip():
+        return None
+    return lead, rest
+
+
+def _apply_run_style(run: Any, text: str, spec: ParagraphSpec, *, bold: bool) -> None:
+    """Populate an OpenXML run with explicit font tokens from ParagraphSpec."""
+    run.text = text
+    run.font.name = spec.font_family
+    run.font.size = _pt(spec.font_pt)
+    run.font.color.rgb = SlideMaster.COLORS[spec.color_key]
+    run.font.bold = bold
+
+
 class ShapeBuilder:
     """Type-safe, self-validating primitives for OpenXML shapes, tables, and charts."""
 
@@ -487,12 +519,19 @@ class ShapeBuilder:
     def _write_paragraph(tf: TextFrame, spec: ParagraphSpec, *, reuse_first: bool) -> None:
         """Populate and style a single OpenXML paragraph from a validated ParagraphSpec."""
         p = tf.paragraphs[0] if reuse_first else tf.add_paragraph()
-        p.text = "" if spec.text is None else spec.text
         p.font.name = spec.font_family
         p.font.size = _pt(spec.font_pt)
         p.line_spacing = _pt(spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER)
         p.font.bold = spec.bold
         p.font.color.rgb = SlideMaster.COLORS[spec.color_key]
+        raw_text = "" if spec.text is None else spec.text
+        split_parts = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
+        if split_parts is not None:
+            lead, rest = split_parts
+            _apply_run_style(p.add_run(), lead, spec, bold=True)
+            _apply_run_style(p.add_run(), rest, spec, bold=False)
+        else:
+            p.text = raw_text
         if spec.alignment is not None:
             p.alignment = spec.alignment
         if spec.space_after_pt is not None:
@@ -575,10 +614,19 @@ class ShapeBuilder:
         style: CardStyle = _DEFAULT_CARD_STYLE,
     ) -> None:
         """Render a rectangular card and populate an inset paragraph stack."""
-        inner = box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
-        cls.add_rect(
-            slide, box, style.bg_color, style.border_color, border_width_pt=style.border_width_pt
-        )
+        body_box = box
+        if style.bottom_rule_color is not None:
+            body_box, rule_box = box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
+            cls.add_rect(slide, rule_box, style.bottom_rule_color)
+        if style.bg_color is not None:
+            cls.add_rect(
+                slide,
+                body_box,
+                style.bg_color,
+                style.border_color,
+                border_width_pt=style.border_width_pt,
+            )
+        inner = body_box.inset(SlideMaster.CARD_PADDING_X, SlideMaster.CARD_PADDING_Y)
         cls.add_styled_paragraph_stack(slide, inner, specs, vertical_anchor=style.vertical_anchor)
 
     @classmethod

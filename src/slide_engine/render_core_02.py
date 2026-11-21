@@ -77,6 +77,7 @@ class _AgendaRowStyle:
     """Cohesive color palette for active vs. inactive agenda rows."""
 
     badge_bg: ColorKey
+    badge_text: ColorKey
     card_style: CardStyle
     title: ColorKey
     description: ColorKey
@@ -86,18 +87,24 @@ AGENDA_ROW_STYLES: Final[Mapping[bool, _AgendaRowStyle]] = MappingProxyType(
     {
         True: _AgendaRowStyle(
             badge_bg="accent",
+            badge_text="text_light",
             card_style=CardStyle(
                 bg_color="highlight_bg",
-                border_color="primary",
-                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+                border_color=None,
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
             ),
             title="primary",
             description="text_dark",
         ),
         False: _AgendaRowStyle(
-            badge_bg="primary",
-            card_style=CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE),
+            badge_bg="bg_light",
+            badge_text="text_muted",
+            card_style=CardStyle(
+                bg_color=None,
+                border_color=None,
+                bottom_rule_color="border",
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+            ),
             title="text_dark",
             description="text_muted",
         ),
@@ -129,7 +136,7 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
             ParagraphSpec(
                 item.number,
                 SlideMaster.FONT_PT_CARD_TITLE,
-                "text_light",
+                style.badge_text,
                 bold=True,
                 alignment=PP_ALIGN.CENTER,
                 max_lines=1,
