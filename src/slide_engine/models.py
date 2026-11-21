@@ -49,7 +49,17 @@ MAX_TEXT_LEN: Final[int] = 1000
 
 
 def _normalize_line_breaks(value: Any) -> Any:
-    return " ".join(value.splitlines()).strip() if isinstance(value, str) else value
+    if not isinstance(value, str):
+        return value
+    parts = [stripped for line in value.splitlines() if (stripped := line.strip())]
+    if not parts:
+        return ""
+    merged = [parts[0]]
+    for part in parts[1:]:
+        if merged[-1][-1].isascii() and part[0].isascii():
+            merged.append(" ")
+        merged.append(part)
+    return "".join(merged)
 
 
 def _validate_template_id(value: str) -> str:
@@ -131,7 +141,7 @@ class SlideDefinition(StrictModel):
     )
     subtitle: SafeText | None = Field(
         default=None,
-        description="章名・分析スコープ・前提条件のいずれかを簡潔に記載 (1行厳守)",
+        description="章名・セクション名 (1行厳守)",
         json_schema_extra={"quota": [50, 40]},
     )
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")

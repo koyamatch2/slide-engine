@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass
+from decimal import Decimal
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, final
 
@@ -61,9 +62,11 @@ _HEADER_BAND_PAD_Y: Final[Length] = Inches(0.050)
 _UNIT_HEADER_HEIGHT: Final[Length] = Inches(0.240)
 _UNIT_HEADER_GAP: Final[Length] = Inches(0.040)
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
+_CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
 _CHART_SER_WIDTH_RATIO: Final[float] = 0.80
 _OOXML_FONT_PT_SCALE: Final[int] = 100
 _OOXML_BULLET_SIZE_PCT: Final[str] = "100000"
+_OOXML_LANG: Final[str] = "ja-JP"
 _SLIDE_NUM_FIELD_ID: Final[str] = "{B6F15528-F159-4107-2D45-C7B5E268A3E5}"
 _P_PR_POST_BULLET_TAGS: Final[frozenset[str]] = frozenset(
     {qn("a:tabLst"), qn("a:defRPr"), qn("a:extLst")}
@@ -82,6 +85,9 @@ _CONTRAST_OFFSET: Final[float] = 0.05
 _STACKED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
     {XL_CHART_TYPE.COLUMN_STACKED, XL_CHART_TYPE.BAR_STACKED}
 )
+_HORIZONTAL_BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
+    {XL_CHART_TYPE.BAR_CLUSTERED, XL_CHART_TYPE.BAR_STACKED}
+)
 _BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
     {
         XL_CHART_TYPE.COLUMN_CLUSTERED,
@@ -90,8 +96,22 @@ _BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
         XL_CHART_TYPE.BAR_STACKED,
     }
 )
+_SUPPORTED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = _BAR_CHART_TYPES | {
+    XL_CHART_TYPE.LINE_MARKERS
+}
+_CHART_DATA_LABEL_POSITIONS: Final[Mapping[XL_CHART_TYPE, XL_LABEL_POSITION]] = MappingProxyType(
+    {
+        XL_CHART_TYPE.COLUMN_CLUSTERED: XL_LABEL_POSITION.OUTSIDE_END,
+        XL_CHART_TYPE.BAR_CLUSTERED: XL_LABEL_POSITION.OUTSIDE_END,
+        XL_CHART_TYPE.LINE_MARKERS: XL_LABEL_POSITION.ABOVE,
+        XL_CHART_TYPE.COLUMN_STACKED: XL_LABEL_POSITION.CENTER,
+        XL_CHART_TYPE.BAR_STACKED: XL_LABEL_POSITION.CENTER,
+    }
+)
 _CHART_GAP_WIDTH: Final[int] = 80
-_CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
+_CHART_NUMBER_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
+    {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
+)
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
 
 
@@ -270,12 +290,12 @@ class SlideMaster:
     SLIDE_HEIGHT: Final[Length] = Inches(7.500)
     MARGIN_LEFT: Final[Length] = Inches(0.500)
     MARGIN_RIGHT: Final[Length] = Inches(0.500)
-    MARGIN_TOP: Final[Length] = Inches(0.380)
-    MARGIN_BOTTOM: Final[Length] = Inches(0.380)
+    MARGIN_TOP: Final[Length] = Inches(0.320)
+    MARGIN_BOTTOM: Final[Length] = Inches(0.340)
     COVER_MARGIN_Y: Final[Length] = Inches(0.500)
-    HEADER_HEIGHT: Final[Length] = Inches(0.840)
-    HEADER_BODY_GAP: Final[Length] = Inches(0.120)
-    FOOTNOTE_GAP: Final[Length] = Inches(0.100)
+    HEADER_HEIGHT: Final[Length] = Inches(0.880)
+    HEADER_BODY_GAP: Final[Length] = Inches(0.160)
+    FOOTNOTE_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
     PAGE_NUMBER_WIDTH: Final[Length] = Inches(0.600)
     PAGE_NUMBER_GAP: Final[Length] = Inches(0.120)
@@ -363,7 +383,7 @@ class SlideMaster:
 
     FONT_PT_COVER_TITLE: Final[float] = 32.0
     FONT_PT_COVER_SUB: Final[float] = 16.0
-    FONT_PT_SLIDE_TITLE: Final[float] = 16.0
+    FONT_PT_SLIDE_TITLE: Final[float] = 18.0
     FONT_PT_SUBTITLE: Final[float] = 11.0
     FONT_PT_CONCLUSION: Final[float] = 14.0
     FONT_PT_CARD_TITLE: Final[float] = 13.0
@@ -552,6 +572,7 @@ def _apply_font_scripts(font: Any, family: FontFamily) -> None:
     latin = SlideMaster.FONT_FAMILY_SECONDARY
     font.name = latin
     r_pr = font._element
+    r_pr.set("lang", _OOXML_LANG)
     for tag in (qn("a:ea"), qn("a:cs")):
         for child in r_pr.findall(tag):
             r_pr.remove(child)
@@ -671,10 +692,16 @@ def _contrast_label_color(bg_key: ColorKey) -> ColorKey:
     return "text_light" if light_ratio >= dark_ratio else "text_dark"
 
 
+def _decimal_places(value: float) -> int:
+    """Return the number of significant fractional decimal digits of a finite float."""
+    exp = Decimal(str(float(value))).normalize().as_tuple().exponent
+    return max(0, -exp) if isinstance(exp, int) else 0
+
+
 def _resolve_chart_number_format(series: Sequence[tuple[str, Sequence[float]]]) -> str | None:
-    """Return comma-grouped integer format when all series values are integral, else None."""
-    all_integral = all(float(v).is_integer() for _, values in series for v in values)
-    return _CHART_INT_NUMBER_FORMAT if all_integral else None
+    """Return deterministic number format by max decimal places (0-2), or None for 3+."""
+    max_decimals = max(_decimal_places(v) for _, values in series for v in values)
+    return _CHART_NUMBER_FORMATS.get(max_decimals)
 
 
 def _apply_number_format(target: Any, number_format: str | None) -> None:
@@ -695,7 +722,10 @@ def _style_chart_axes(
     """Style category/value axes and conditionally hide value axis noise."""
     cat_axis = chart.category_axis
     _set_chart_font(cat_axis.tick_labels.font, "text_muted")
-    _set_line(cat_axis.format.line, SlideMaster.COLORS["border"], SlideMaster.BORDER_WIDTH_THIN_PT)
+    cat_line_color: ColorKey = "text_muted" if has_negative else "border"
+    _set_line(
+        cat_axis.format.line, SlideMaster.COLORS[cat_line_color], SlideMaster.BORDER_WIDTH_THIN_PT
+    )
     cat_axis.has_major_gridlines = False
     if has_negative:
         cat_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
@@ -761,13 +791,12 @@ def _apply_series_data_label(
     series: Any,
     color_key: ColorKey,
     *,
-    center_position: bool,
+    position: XL_LABEL_POSITION,
     number_format: str | None,
 ) -> None:
     dl = series.data_labels
     dl.show_value = True
-    if center_position:
-        dl.position = XL_LABEL_POSITION.CENTER
+    dl.position = position
     _set_chart_font(dl.font, color_key)
     _apply_number_format(dl, number_format)
 
@@ -785,10 +814,12 @@ def _style_chart_data_labels(
         plot.has_data_labels = False
         return
     is_stacked = chart_type in _STACKED_CHART_TYPES
+    label_pos = _CHART_DATA_LABEL_POSITIONS[chart_type]
     if style.data_label_mode == "all":
         if not is_stacked:
             plot.has_data_labels = True
             plot.data_labels.show_value = True
+            plot.data_labels.position = label_pos
             _set_chart_font(plot.data_labels.font, "text_dark")
             _apply_number_format(plot.data_labels, number_format)
             return
@@ -798,7 +829,7 @@ def _style_chart_data_labels(
             _apply_series_data_label(
                 series,
                 _contrast_label_color(bg_key),
-                center_position=True,
+                position=label_pos,
                 number_format=number_format,
             )
         return
@@ -813,7 +844,7 @@ def _style_chart_data_labels(
     _apply_series_data_label(
         chart.series[hl_idx],
         fg_key,
-        center_position=is_stacked,
+        position=label_pos,
         number_format=number_format,
     )
 
@@ -843,6 +874,7 @@ class ShapeBuilder:
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.RIGHT
+        p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         _apply_font_scripts(p.font, SlideMaster.FONT_FAMILY_PRIMARY)
         p.font.size = _pt(SlideMaster.FONT_PT_FOOTER)
         color = SlideMaster.COLORS["text_muted"]
@@ -852,7 +884,7 @@ class ShapeBuilder:
         ea = SlideMaster.FONT_FAMILY_PRIMARY
         fld = parse_xml(
             f'<a:fld {nsdecls("a")} id="{_SLIDE_NUM_FIELD_ID}" type="slidenum">'
-            f'<a:rPr lang="ja-JP" sz="{sz_val}">'
+            f'<a:rPr lang="{_OOXML_LANG}" sz="{sz_val}">'
             f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
             f'<a:latin typeface="{latin}"/>'
             f'<a:ea typeface="{ea}"/>'
@@ -1074,7 +1106,8 @@ class ShapeBuilder:
         header_box, body_box = box.split_vertical_top(style.header_height, Length(0))
         header_style = CardStyle(
             bg_color=style.header_bg,
-            border_color=None,
+            border_color=style.header_bg if style.border_color is not None else None,
+            border_width_pt=style.border_width_pt,
             vertical_anchor=MSO_ANCHOR.MIDDLE,
             pad_x=SlideMaster.CARD_PADDING_X,
             pad_y=_HEADER_BAND_PAD_Y,
@@ -1092,8 +1125,14 @@ class ShapeBuilder:
         col_weights: Sequence[int] | None = None,
     ) -> None:
         """Render a 2D grid of (ParagraphSpec, fill ColorKey) cells and notify observers."""
+        _require(bool(cell_grid), "Table cell_grid cannot be empty.")
         num_rows = len(cell_grid)
         num_cols = len(cell_grid[0])
+        _require(num_cols >= 1, "Table rows cannot be empty.")
+        _require(
+            all(len(row) == num_cols for row in cell_grid),
+            f"All table rows must have {num_cols} columns.",
+        )
         col_ws = _compute_col_widths(int(box.width), num_cols, col_weights)
         row_hs = _compute_table_row_heights(box.height, num_rows)
         pad_x = _pt(SlideMaster.TABLE_CELL_MARGIN_X_PT)
@@ -1144,7 +1183,17 @@ class ShapeBuilder:
         style: ChartStyle,
     ) -> None:
         """Add styled OpenXML chart and notify label observers."""
-        _require(chart_type != XL_CHART_TYPE.PIE, "Pie charts are not supported.")
+        _require(chart_type in _SUPPORTED_CHART_TYPES, f"Unsupported chart_type: {chart_type}.")
+        _require(bool(categories), "Chart categories cannot be empty.")
+        _require(bool(series), "Chart series cannot be empty.")
+        _require(
+            all(len(values) == len(categories) for _, values in series),
+            "All chart series values must match categories length.",
+        )
+        _require(
+            all(math.isfinite(v) for _, values in series for v in values),
+            "All chart series values must be finite numbers.",
+        )
         number_format = _resolve_chart_number_format(series)
         chart_data = ChartData(number_format=number_format or "General")
         chart_data.categories = list(categories)
@@ -1161,11 +1210,16 @@ class ShapeBuilder:
         _style_chart_series(chart, chart_type, style)
         _style_chart_data_labels(chart, chart_type, style, number_format=number_format)
         series_names = [name for name, _ in series]
-        for items, ratio in (
-            (categories, _CHART_CAT_WIDTH_RATIO),
-            (series_names, _CHART_SER_WIDTH_RATIO),
-        ):
-            lbl_w = Length(_emu((box.width * ratio) / len(items), min_val=1))
+        cat_w = Length(
+            _emu(
+                box.width * _CHART_HBAR_CAT_WIDTH_RATIO
+                if chart_type in _HORIZONTAL_BAR_CHART_TYPES
+                else (box.width * _CHART_CAT_WIDTH_RATIO) / len(categories),
+                min_val=1,
+            )
+        )
+        ser_w = Length(_emu((box.width * _CHART_SER_WIDTH_RATIO) / len(series_names), min_val=1))
+        for items, lbl_w in ((categories, cat_w), (series_names, ser_w)):
             lbl_box = BoundingBox(box.left, box.top, lbl_w, box.height)
             for text in items:
                 cls._notify_paragraph_stack(

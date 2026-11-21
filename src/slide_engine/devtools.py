@@ -494,8 +494,8 @@ def _generate_rules_markdown(
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
         f"1. **スライド共通フレーム（title, subtitle, footnote）の厳格遵守{no_hdr_note}:**",
-        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt・必須）:** 上限 **{t_lim.rec_chars}** 字（**2行以内**）。`subtitle` へ章名・分析スコープ・前提条件を逃がし、`title` は So What（結論）＋定量根拠のみを2行以内で端的に提示せよ（`subtitle` との主語重複禁止）。",
-        f"   - **`subtitle`（章名・分析スコープ・前提条件 / {s_lim.font_pt:g}pt・必須）:** 上限 **{s_lim.rec_chars}** 字（**1行厳守**）。章名・分析スコープ・前提条件のいずれかを日本語または混在表記で簡潔に記載せよ（大文字強制なし）。",
+        f"   - **`title`（スライドメインタイトル / {t_lim.font_pt:g}pt・必須）:** 上限 **{t_lim.rec_chars}** 字（**2行以内**）。`subtitle` へ章名・セクション名を逃がし、`title` は So What（結論）＋定量根拠のみを2行以内で端的に提示せよ（`subtitle` との主語重複禁止）。",
+        f"   - **`subtitle`（章名・セクション名 / {s_lim.font_pt:g}pt・必須）:** 上限 **{s_lim.rec_chars}** 字（**1行厳守**）。章名・セクション名を日本語または混在表記で簡潔に記載せよ（大文字強制なし）。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (

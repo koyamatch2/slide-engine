@@ -59,7 +59,7 @@ class DeckGenerationSummary(TypedDict):
 
 _DEFAULT_BLANK_LAYOUT_INDEX: Final[int] = 6
 _MS_PER_SECOND: Final[float] = 1000.0
-_HEADER_RULE_OFFSET: Final[Length] = Inches(0.040)
+_HEADER_RULE_OFFSET: Final[Length] = Inches(0.020)
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.MARGIN_LEFT,
     SlideMaster.MARGIN_TOP,
