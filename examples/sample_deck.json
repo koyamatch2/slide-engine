@@ -111,7 +111,7 @@
       "template_id": "CORE-10",
       "title": "Data Table — 標準サンプル",
       "subtitle": "DATA TABLE",
-      "lead_text": "可変構造化表 (1〜5列 × 1〜8行)・特定行ハイライト",
+      "lead_text": "可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え",
       "footnote": "出典: 社内データ基盤統括部 (CORE-10 サンプル)",
       "payload": {
         "headers": [
@@ -221,10 +221,140 @@
       "split_ratio": "50:50"
     },
     {
+      "template_id": "CORE-25",
+      "title": "Timeline / Roadmap — 標準サンプル",
+      "subtitle": "TIMELINE / ROADMAP",
+      "lead_text": "横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行)",
+      "footnote": "出典: 社内データ基盤統括部 (CORE-25 サンプル)",
+      "payload": {
+        "track_header": "領域 / テーマ",
+        "periods": [
+          "FY26上期",
+          "FY26下期",
+          "FY27上期",
+          "FY27下期",
+          "FY28上期",
+          "FY28下期"
+        ],
+        "tracks": [
+          {
+            "name": "データ基盤刷新",
+            "items": [
+              {
+                "label": "要件定義",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "クラウド統合基盤の構築・移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": true
+              },
+              {
+                "label": "全社運用最適化",
+                "start_period": 5,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "データ統制整備",
+            "items": [
+              {
+                "label": "標準ルール策定",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "データカタログ全社展開",
+                "start_period": 3,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "業務アプリ連携",
+            "items": [
+              {
+                "label": "現行棚卸",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "基幹API連携開発",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "段階カットオーバー",
+                "start_period": 4,
+                "end_period": 6,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "AI活用基盤構築",
+            "items": [
+              {
+                "label": "PoC検証",
+                "start_period": 2,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "業務AIエージェント本番展開",
+                "start_period": 3,
+                "end_period": 6,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "組織・人材育成",
+            "items": [
+              {
+                "label": "体制発足",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "育成計画策定",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "内製化研修展開",
+                "start_period": 4,
+                "end_period": 5,
+                "is_highlighted": false
+              },
+              {
+                "label": "自走移行",
+                "start_period": 6,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ]
+      },
+      "split_ratio": "50:50"
+    },
+    {
       "template_id": "CORE-30",
       "title": "Native Chart — 標準サンプル",
       "subtitle": "NATIVE CHART",
-      "lead_text": "OpenXML 縦棒・横棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
+      "lead_text": "OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "payload": {
         "chart_type": "column",

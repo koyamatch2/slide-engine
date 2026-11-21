@@ -25,13 +25,15 @@ class ChartSeries(BasePayload):
     )
 
 
-type ChartType = Literal["column", "bar", "line", "pie"]
+type ChartType = Literal["column", "bar", "stacked_column", "stacked_bar", "line", "pie"]
 
 
 class Core30Payload(BasePayload):
     """Payload for Native OpenXML Chart slide (CORE-30)."""
 
-    chart_type: ChartType = Field(description="チャート種別 (column, bar, line, pie)")
+    chart_type: ChartType = Field(
+        description="チャート種別 (column, bar, stacked_column, stacked_bar, line, pie)"
+    )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=6, description="X軸カテゴリラベル"
     )
@@ -73,11 +75,13 @@ def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     description="Native Chart",
-    summary_ja="OpenXML 縦棒・横棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
+    summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線・円グラフ (1〜6カテゴリ・1〜4系列、円グラフは単一系列のみ)",
     sample_payload=_chart_sample(6, 4),
     extra_sample_payloads=[
         {**_chart_sample(4, 1), "chart_type": "pie"},
         {**_chart_sample(4, 2), "chart_type": "line"},
+        {**_chart_sample(4, 3), "chart_type": "stacked_column"},
+        {**_chart_sample(4, 3), "chart_type": "stacked_bar"},
     ],
     invalid_sample_payloads=[
         {
@@ -97,6 +101,8 @@ CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
     {
         "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
         "bar": XL_CHART_TYPE.BAR_CLUSTERED,
+        "stacked_column": XL_CHART_TYPE.COLUMN_STACKED,
+        "stacked_bar": XL_CHART_TYPE.BAR_STACKED,
         "line": XL_CHART_TYPE.LINE_MARKERS,
         "pie": XL_CHART_TYPE.PIE,
     }
