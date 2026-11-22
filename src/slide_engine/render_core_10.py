@@ -78,7 +78,9 @@ class Core10Payload(BasePayload):
         if self.col_widths is not None and min(self.col_widths) * MIN_COL_RATIO_DENOM < sum(
             self.col_widths
         ):
-            raise ValueError("col_widths minimum column ratio must be >= 20%.")
+            raise ValueError(
+                f"col_widths minimum column ratio must be >= {100 / MIN_COL_RATIO_DENOM:g}%."
+            )
         return self
 
 

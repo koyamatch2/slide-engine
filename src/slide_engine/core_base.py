@@ -536,35 +536,36 @@ class ChartStyle:
             )
 
 
-def _apply_booktabs_borders(cell: Any, row_idx: int, num_rows: int) -> None:
-    """Apply horizontal-only booktabs borders to a table cell before fill setup."""
-    tc_pr = cell._tc.get_or_add_tcPr()
-    for side in ("lnL", "lnR", "lnT"):
-        tc_pr.append(parse_xml(f"<a:{side} {nsdecls('a')}><a:noFill/></a:{side}>"))
-    color = SlideMaster.COLORS["primary" if row_idx in (0, num_rows - 1) else "border"]
-    w_pt = (
-        SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
-        if row_idx == 0
-        else SlideMaster.BORDER_WIDTH_DEFAULT_PT
-        if row_idx == num_rows - 1
-        else SlideMaster.BORDER_WIDTH_HAIRLINE_PT
-    )
-    tc_pr.append(
-        parse_xml(
-            f'<a:lnB {nsdecls("a")} w="{int(_pt(w_pt))}" cap="flat" cmpd="sng" algn="ctr">'
-            f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:lnB>'
-        )
-    )
+# ======================================================================
+# Shapes
+# ======================================================================
+
+
+def _set_line(line: Any, color: RGBColor, width_pt: float) -> None:
+    line.color.rgb = color
+    line.width = _pt(width_pt)
 
 
 def _add_solid_shape(
-    slide: Slide, shape_type: MSO_SHAPE, box: BoundingBox, bg_color: ColorKey
+    slide: Slide,
+    shape_type: MSO_SHAPE,
+    box: BoundingBox,
+    bg_color: ColorKey,
+    border_color: ColorKey | None = None,
+    border_width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT,
 ) -> Any:
     shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
     shape.fill.solid()
     shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
     shape.line.fill.background()
+    if border_color is not None:
+        _set_line(shape.line, SlideMaster.COLORS[border_color], border_width_pt)
     return shape
+
+
+# ======================================================================
+# Text & Typography
+# ======================================================================
 
 
 def _apply_font_scripts(font: Any, family: FontFamily) -> None:
@@ -582,18 +583,6 @@ def _apply_font_scripts(font: Any, family: FontFamily) -> None:
     )
     r_pr.insert(pos, parse_xml(f'<a:ea {nsdecls("a")} typeface="{family}"/>'))
     r_pr.insert(pos + 1, parse_xml(f'<a:cs {nsdecls("a")} typeface="{latin}"/>'))
-
-
-def _set_chart_font(font: Any, color_key: ColorKey | None = None) -> None:
-    _apply_font_scripts(font, SlideMaster.FONT_FAMILY_PRIMARY)
-    font.size = _pt(SlideMaster.FONT_PT_CAPTION)
-    if color_key is not None:
-        font.color.rgb = SlideMaster.COLORS[color_key]
-
-
-def _set_line(line: Any, color: RGBColor, width_pt: float) -> None:
-    line.color.rgb = color
-    line.width = _pt(width_pt)
 
 
 def _split_lead_in(text: str) -> tuple[str, str] | None:
@@ -635,6 +624,32 @@ def _apply_native_bullet(p: Any, spec: ParagraphSpec) -> None:
         p_pr.insert(pos + offset, parse_xml(xml))
 
 
+# ======================================================================
+# Tables
+# ======================================================================
+
+
+def _apply_booktabs_borders(cell: Any, row_idx: int, num_rows: int) -> None:
+    """Apply horizontal-only booktabs borders to a table cell before fill setup."""
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for side in ("lnL", "lnR", "lnT"):
+        tc_pr.append(parse_xml(f"<a:{side} {nsdecls('a')}><a:noFill/></a:{side}>"))
+    color = SlideMaster.COLORS["primary" if row_idx in (0, num_rows - 1) else "border"]
+    w_pt = (
+        SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+        if row_idx == 0
+        else SlideMaster.BORDER_WIDTH_DEFAULT_PT
+        if row_idx == num_rows - 1
+        else SlideMaster.BORDER_WIDTH_HAIRLINE_PT
+    )
+    tc_pr.append(
+        parse_xml(
+            f'<a:lnB {nsdecls("a")} w="{int(_pt(w_pt))}" cap="flat" cmpd="sng" algn="ctr">'
+            f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:lnB>'
+        )
+    )
+
+
 def _compute_col_widths(
     total_w: int, num_cols: int, col_weights: Sequence[int] | None
 ) -> list[int]:
@@ -664,6 +679,18 @@ def _compute_table_row_heights(box_height: Length, num_rows: int) -> list[Length
     rem_h = int(box_height) - header_h
     data_h = min(rem_h // (num_rows - 1), int(SlideMaster.TABLE_ROW_MAX_HEIGHT))
     return [Length(header_h), *([Length(data_h)] * (num_rows - 1))]
+
+
+# ======================================================================
+# Charts
+# ======================================================================
+
+
+def _set_chart_font(font: Any, color_key: ColorKey | None = None) -> None:
+    _apply_font_scripts(font, SlideMaster.FONT_FAMILY_PRIMARY)
+    font.size = _pt(SlideMaster.FONT_PT_CAPTION)
+    if color_key is not None:
+        font.color.rgb = SlideMaster.COLORS[color_key]
 
 
 def _relative_luminance(rgb: RGBColor) -> float:
@@ -787,14 +814,14 @@ def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartSty
                 )
 
 
-def _apply_series_data_label(
-    series: Any,
+def _apply_data_labels(
+    owner: Any,
     color_key: ColorKey,
     *,
     position: XL_LABEL_POSITION,
     number_format: str | None,
 ) -> None:
-    dl = series.data_labels
+    dl = owner.data_labels
     dl.show_value = True
     dl.position = position
     _set_chart_font(dl.font, color_key)
@@ -818,15 +845,17 @@ def _style_chart_data_labels(
     if style.data_label_mode == "all":
         if not is_stacked:
             plot.has_data_labels = True
-            plot.data_labels.show_value = True
-            plot.data_labels.position = label_pos
-            _set_chart_font(plot.data_labels.font, "text_dark")
-            _apply_number_format(plot.data_labels, number_format)
+            _apply_data_labels(
+                plot,
+                "text_dark",
+                position=label_pos,
+                number_format=number_format,
+            )
             return
         plot.has_data_labels = False
         for idx, series in enumerate(chart.series):
             bg_key = style.series_colors[idx % len(style.series_colors)]
-            _apply_series_data_label(
+            _apply_data_labels(
                 series,
                 _contrast_label_color(bg_key),
                 position=label_pos,
@@ -841,7 +870,7 @@ def _style_chart_data_labels(
     plot.has_data_labels = False
     bg_key = style.series_colors[hl_idx % len(style.series_colors)]
     fg_key: ColorKey = _contrast_label_color(bg_key) if is_stacked else "text_dark"
-    _apply_series_data_label(
+    _apply_data_labels(
         chart.series[hl_idx],
         fg_key,
         position=label_pos,
@@ -962,11 +991,11 @@ class ShapeBuilder:
         dashed: bool = False,
     ) -> None:
         """Add a sharp rectangular shape accepting only SlideMaster ColorKey tokens."""
-        shape = _add_solid_shape(slide, MSO_SHAPE.RECTANGLE, box, bg_color)
-        if border_color is not None:
-            _set_line(shape.line, SlideMaster.COLORS[border_color], border_width_pt)
-            if dashed:
-                shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+        shape = _add_solid_shape(
+            slide, MSO_SHAPE.RECTANGLE, box, bg_color, border_color, border_width_pt
+        )
+        if border_color is not None and dashed:
+            shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
 
     @staticmethod
     def add_arrow(
@@ -1014,6 +1043,29 @@ class ShapeBuilder:
         cls.add_styled_paragraph_stack(slide, box, (spec,), vertical_anchor=MSO_ANCHOR.MIDDLE)
 
     @classmethod
+    def _render_card_surface(
+        cls, slide: Slide, box: BoundingBox, style: CardStyle
+    ) -> tuple[BoundingBox, BoundingBox, Any | None]:
+        """Render optional bottom rule and background shape; return body, inner, and shape."""
+        body_box = box
+        if style.bottom_rule_color is not None:
+            body_box, rule_box = box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
+            cls.add_rect(slide, rule_box, style.bottom_rule_color)
+        shape = (
+            _add_solid_shape(
+                slide,
+                MSO_SHAPE.RECTANGLE,
+                body_box,
+                style.bg_color,
+                style.border_color,
+                style.border_width_pt,
+            )
+            if style.bg_color is not None
+            else None
+        )
+        return body_box, body_box.inset(style.pad_x, style.pad_y), shape
+
+    @classmethod
     def add_card_frame(
         cls,
         slide: Slide,
@@ -1022,19 +1074,8 @@ class ShapeBuilder:
         style: CardStyle = _DEFAULT_CARD_STYLE,
     ) -> BoundingBox:
         """Render a card background, border, and optional bottom rule; return the inset inner box."""
-        body_box = box
-        if style.bottom_rule_color is not None:
-            body_box, rule_box = box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
-            cls.add_rect(slide, rule_box, style.bottom_rule_color)
-        if style.bg_color is not None:
-            cls.add_rect(
-                slide,
-                body_box,
-                style.bg_color,
-                style.border_color,
-                border_width_pt=style.border_width_pt,
-            )
-        return body_box.inset(style.pad_x, style.pad_y)
+        _, inner, _ = cls._render_card_surface(slide, box, style)
+        return inner
 
     @classmethod
     def add_styled_card(
@@ -1047,23 +1088,15 @@ class ShapeBuilder:
     ) -> None:
         """Render a rectangular card and populate an inset paragraph stack."""
         _require(bool(specs), "Paragraph stack specs cannot be empty.")
-        if style.bg_color is None:
-            inner = cls.add_card_frame(slide, box, style=style)
+        body_box, inner, shape = cls._render_card_surface(slide, box, style)
+        if shape is None:
             cls.add_styled_paragraph_stack(
                 slide, inner, specs, vertical_anchor=style.vertical_anchor
             )
             return
-        body_box = box
-        if style.bottom_rule_color is not None:
-            body_box, rule_box = box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
-            cls.add_rect(slide, rule_box, style.bottom_rule_color)
-        shape = _add_solid_shape(slide, MSO_SHAPE.RECTANGLE, body_box, style.bg_color)
-        if style.border_color is not None:
-            _set_line(shape.line, SlideMaster.COLORS[style.border_color], style.border_width_pt)
         active_specs = tuple(s for s in specs if s.has_content)
         if not active_specs:
             return
-        inner = body_box.inset(style.pad_x, style.pad_y)
         cls._notify_paragraph_stack(inner, active_specs)
         cls._populate_text_frame(
             shape.text_frame,

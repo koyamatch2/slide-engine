@@ -22,12 +22,15 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
+MAX_CATEGORIES: Final[int] = 6
+
+
 class ChartSeries(BasePayload):
     """Data series for native charts."""
 
     name: SafeText = Field(description="凡例・系列名")
     values: ImmutableSeq[FiniteFloat] = Field(
-        min_length=1, max_length=6, description="系列データ数値リスト"
+        min_length=1, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
     )
 
 
@@ -46,7 +49,7 @@ class Core30Payload(BasePayload):
         json_schema_extra={"quota": [8, 6]},
     )
     categories: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=6, description="X軸カテゴリラベル"
+        min_length=1, max_length=MAX_CATEGORIES, description="X軸カテゴリラベル"
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1, max_length=4, description="データ系列リスト"

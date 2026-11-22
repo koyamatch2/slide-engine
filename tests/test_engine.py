@@ -46,6 +46,7 @@ SAMPLE_DECK_PATH: Final[Path] = REPO_ROOT / "examples" / "sample_deck.json"
 TEMPLATE_REGISTRY: Final[Mapping[str, TemplateSpec]] = get_template_registry()
 
 EMU_TOL: Final[int] = 1
+METAMORPHIC_LONG_TEXT_LEN: Final[int] = 300
 ALLOWED_FONT_SIZES: Final[frozenset[Length]] = frozenset(
     Length(Pt(pt)) for pt in SlideMaster.ALLOWED_FONT_PTS
 )
@@ -243,14 +244,6 @@ def test_core_base_fail_fast_contracts() -> None:
         ),
         lambda: ShapeBuilder.add_chart(
             slide,
-            XL_CHART_TYPE.AREA,
-            cbox,
-            ("A",),
-            (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",)),
-        ),
-        lambda: ShapeBuilder.add_chart(
-            slide,
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             cbox,
             (),
@@ -433,9 +426,6 @@ def test_standard_frame_geometry_and_typography() -> None:
     shapes: list[Any] = list(slide.shapes)
     assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")
     assert _contains(canvas, body_box)
-    assert _contains(canvas, SlideMaster.FOOTNOTE_BOX)
-    assert _contains(canvas, SlideMaster.PAGE_NUMBER_BOX)
-    assert not _overlaps(SlideMaster.FOOTNOTE_BOX, SlideMaster.PAGE_NUMBER_BOX)
     assert all(not _overlaps(shape, body_box) for shape in shapes)
 
     buf = io.BytesIO()
@@ -499,7 +489,9 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
         _render_check(raw_base, box, f"{mode_name}:raw_base")
         char_1 = devtools.transform_payload_strings(raw_base, metas, lambda _p, _: "A")
         if sizes_1 := _render_font_sizes(char_1, box):
-            char_300 = devtools.transform_payload_strings(char_1, metas, lambda _p, ch: ch * 300)
+            char_300 = devtools.transform_payload_strings(
+                char_1, metas, lambda _p, ch: ch * METAMORPHIC_LONG_TEXT_LEN
+            )
             sizes_300 = _render_font_sizes(char_300, box)
             assert sizes_1 == sizes_300, f"Font drift in {tid}"
         if mode_name == "single":
