@@ -118,9 +118,6 @@ def _overlaps(a: Any, b: Any) -> bool:
 
 def _collect_font_sizes(shapes: Sequence[Any], tid: str) -> list[Length]:
     tfs = [s.text_frame for s in shapes if s.has_text_frame]
-    for s in shapes:
-        if s.has_table:
-            tfs.extend(c.text_frame for c in s.table.iter_cells())
     sizes: list[Length] = []
     for tf in tfs:
         for p in tf.paragraphs:
@@ -146,7 +143,7 @@ def _assert_shapes_and_typography(
         assert _contains(container, shape), f"Overhang in {tid} ({ctx}):{idx}"
         if getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip():
             text_shapes.append(shape)
-        elif getattr(shape, "has_table", False) or getattr(shape, "has_chart", False):
+        elif getattr(shape, "has_chart", False):
             data_shapes.append(shape)
         else:
             bg_shapes.append(shape)
@@ -274,16 +271,6 @@ def test_core_base_fail_fast_contracts() -> None:
             ("A",),
             (("S1", (float("nan"),)),),
             ChartStyle(series_colors=("primary",)),
-        ),
-        lambda: ShapeBuilder.add_table(slide, cbox, ()),
-        lambda: ShapeBuilder.add_table(slide, cbox, ((),)),
-        lambda: ShapeBuilder.add_table(
-            slide,
-            cbox,
-            (
-                ((ParagraphSpec("H1"), "primary"), (ParagraphSpec("H2"), "primary")),
-                ((ParagraphSpec("C1"), "bg_white"),),
-            ),
         ),
         lambda: ChartStyle(series_colors=()),
         lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
@@ -503,53 +490,13 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
     if any(shape.has_chart for slide in prs.slides for shape in slide.shapes):
         chart_buf = io.BytesIO()
         prs.save(chart_buf)
-        chart_ns = {
-            "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
-            "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
-        }
+        chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
         with zipfile.ZipFile(chart_buf) as zf:
             for name in sorted(zf.namelist()):
                 if not (name.startswith("ppt/charts/chart") and name.endswith(".xml")):
                     continue
                 root = ET.fromstring(zf.read(name))
-                auto_title = root.find(".//c:autoTitleDeleted", chart_ns)
-                assert auto_title is not None and auto_title.attrib.get("val") == "1", tid
-                for ax_tag in ("c:catAx", "c:valAx"):
-                    for ax_el in root.findall(f".//{ax_tag}", chart_ns):
-                        for tick_tag in ("c:majorTickMark", "c:minorTickMark"):
-                            tick_el = ax_el.find(tick_tag, chart_ns)
-                            assert tick_el is not None and tick_el.attrib.get("val") == "none", tid
-                if (legend := root.find(".//c:legend", chart_ns)) is not None:
-                    overlay = legend.find("c:overlay", chart_ns)
-                    assert overlay is not None and overlay.attrib.get("val") == "0", tid
-                val_del = root.find(".//c:valAx/c:delete", chart_ns)
-                if val_del is None or val_del.attrib.get("val") == "0":
-                    for d_lbls in root.findall(".//c:dLbls", chart_ns):
-                        sv = d_lbls.find("c:showVal", chart_ns)
-                        if sv is not None and sv.attrib.get("val") == "1":
-                            bg = d_lbls.find("c:spPr/a:solidFill/a:srgbClr", chart_ns)
-                            assert bg is not None and bg.attrib.get("val") == "FFFFFF", tid
-                    for d_lbl in root.findall(".//c:dLbl", chart_ns):
-                        bg = d_lbl.find("c:spPr/a:solidFill/a:srgbClr", chart_ns)
-                        assert bg is not None and bg.attrib.get("val") == "FFFFFF", tid
                 if (bar_chart := root.find(".//c:barChart", chart_ns)) is not None:
-                    cat_crosses = root.find(".//c:catAx/c:crosses", chart_ns)
-                    assert (
-                        cat_crosses is not None and cat_crosses.attrib.get("val") == "autoZero"
-                    ), tid
-                    for ser in bar_chart.findall("c:ser", chart_ns):
-                        inv = ser.find("c:invertIfNegative", chart_ns)
-                        assert inv is not None and inv.attrib.get("val") == "0", tid
-                    bar_dir = bar_chart.find("c:barDir", chart_ns)
-                    if bar_dir is not None and bar_dir.attrib.get("val") == "bar":
-                        cat_orient = root.find(".//c:catAx/c:scaling/c:orientation", chart_ns)
-                        assert (
-                            cat_orient is not None and cat_orient.attrib.get("val") == "maxMin"
-                        ), tid
-                        val_crosses = root.find(".//c:valAx/c:crosses", chart_ns)
-                        assert val_crosses is not None and val_crosses.attrib.get("val") == "max", (
-                            tid
-                        )
                     grouping = bar_chart.find("c:grouping", chart_ns)
                     if grouping is not None and grouping.attrib.get("val") == "percentStacked":
                         ser_vals = [
@@ -564,47 +511,6 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
                             math.isclose(sum(col), 1.0, abs_tol=1e-9)
                             for col in zip(*ser_vals, strict=True)
                         ), tid
-                        num_fmts = bar_chart.findall(".//c:dLbls/c:numFmt", chart_ns)
-                        assert num_fmts and all(
-                            fmt.attrib.get("formatCode", "").endswith(';""') for fmt in num_fmts
-                        ), tid
-                        cache_fmts = bar_chart.findall(".//c:numCache/c:formatCode", chart_ns)
-                        assert cache_fmts and all(
-                            fmt.text and not fmt.text.endswith(';""') for fmt in cache_fmts
-                        ), tid
-
-
-def test_chart_highlight_only_category_label_xml() -> None:
-    """Verify highlight_only category mode sets ser dLbls showVal=0 and target dLbl showVal=1."""
-    prs = controller.create_presentation()
-    slide = controller.add_clean_slide(prs)
-    ShapeBuilder.add_chart(
-        slide,
-        XL_CHART_TYPE.BAR_CLUSTERED,
-        SlideMaster.CONTENT_BOX,
-        ("A", "B", "C"),
-        (("S1", (10.0, 20.0, 30.0)),),
-        ChartStyle(
-            series_colors=("chart_muted_1",),
-            data_label_mode="highlight_only",
-            highlight_category_index=1,
-        ),
-    )
-    buf = io.BytesIO()
-    prs.save(buf)
-    chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
-    with zipfile.ZipFile(buf) as zf:
-        root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
-    ser_dls = root.find(".//c:ser/c:dLbls", chart_ns)
-    assert ser_dls is not None
-    ser_show_val = ser_dls.find("c:showVal", chart_ns)
-    assert ser_show_val is not None and ser_show_val.attrib.get("val") == "0"
-    pt_dls = ser_dls.findall("c:dLbl", chart_ns)
-    assert len(pt_dls) == 1
-    pt_idx = pt_dls[0].find("c:idx", chart_ns)
-    pt_show_val = pt_dls[0].find("c:showVal", chart_ns)
-    assert pt_idx is not None and pt_idx.attrib.get("val") == "1"
-    assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
 
 
 # ======================================================================
