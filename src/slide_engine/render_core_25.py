@@ -272,7 +272,7 @@ def _render_header_row(
             (
                 ParagraphSpec(
                     text,
-                    SlideMaster.FONT_PT_TABLE_HEADER,
+                    SlideMaster.FONT_PT_LABEL,
                     "text_light",
                     bold=True,
                     alignment=PP_ALIGN.CENTER,

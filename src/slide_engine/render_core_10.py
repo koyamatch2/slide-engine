@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.util import Inches, Length
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
+    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
@@ -31,13 +33,22 @@ type ColWidthWeight = Annotated[int, Field(ge=MIN_COL_WIDTH_WEIGHT, le=MAX_COL_W
 class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
+    unit: SafeText | None = Field(
+        default=None,
+        description="テーブル右上の単位表記 (例: 億円、%)",
+        json_schema_extra={"quota": [18, 14]},
+    )
     headers: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=5, description="テーブル列ヘッダー"
     )
     rows: ImmutableSeq[ImmutableSeq[SafeText]] = Field(
         min_length=1,
-        max_length=8,
+        max_length=5,
         description="テーブルデータセル",
+    )
+    has_row_header: bool = Field(
+        default=True,
+        description="1列目を行見出し (Row Header: 淡色背景・太字) として扱うか (2列以上の表で有効)",
     )
     highlight_row_index: NonNegativeInt | None = Field(
         default=None, description="強調表示する行インデックス (0始まり・highlight_col_indexと排他)"
@@ -84,23 +95,37 @@ class Core10Payload(BasePayload):
         return self
 
 
-def _table_sample(cols: int, rows: int) -> dict[str, Any]:
-    return {
-        "headers": [f"指標 {c}" for c in range(1, cols + 1)],
-        "rows": [[f"値{r}-{c}" for c in range(1, cols + 1)] for r in range(1, rows + 1)],
-        "highlight_row_index": 0,
-    }
-
-
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
+    supports_split=False,
     description="Data Table",
-    summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜8行)・行/列ハイライト・列揃え・列幅比率",
-    sample_payload=_table_sample(5, 8),
+    summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜5行・単体全幅専用)・単位表記・行見出し・行/列ハイライト・列揃え・列幅比率",
+    sample_payload={
+        "unit": "億円、満足度は5段階評価",
+        "headers": [
+            "評価項目",
+            "A案 (現行踏襲)",
+            "B案 (中規模改修)",
+            "C案 (フルスクラッチ)",
+            "D案 (SaaS導入)",
+        ],
+        "rows": [
+            ["初期投資", "3.2", "5.5", "12.0 ★", "4.0"],
+            ["移行期間", "なし", "約3ヶ月", "約6ヶ月", "約4ヶ月"],
+            ["業務適合度", "低 (適合率55%)", "中 (適合率75%)", "高 (適合率95%)", "中 (適合率70%)"],
+            ["運用保守費", "0.8 /年", "1.0 /年", "0.6 /年", "1.4 /年"],
+            ["総合評価", "▲ 慎重", "○ 妥協可", "◎ 推奨", "△ 制約有"],
+        ],
+        "has_row_header": True,
+        "highlight_col_index": 3,
+        "col_alignments": ["center", "center", "center", "center", "center"],
+    },
 )
 
-COMPACT_ROW_THRESHOLD: Final[int] = 6
-COMPACT_COL_THRESHOLD: Final[int] = 4
+HEADER_MAX_LINES: Final[int] = 2
+HEADER_COL_GAP: Final[Length] = Inches(0.020)
+HEADER_PAD_Y: Final[Length] = Inches(0.050)
+ROW_HEADER_ACCENT_WIDTH: Final[Length] = Inches(0.060)
 ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
     {
         "left": PP_ALIGN.LEFT,
@@ -108,47 +133,163 @@ ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
         "right": PP_ALIGN.RIGHT,
     }
 )
-HIGHLIGHT_CELL_COLORS: Final[tuple[ColorKey, ColorKey]] = ("primary", "highlight_bg")
-STRIPE_ROW_COLORS: Final[tuple[tuple[ColorKey, ColorKey], tuple[ColorKey, ColorKey]]] = (
-    ("text_dark", "bg_white"),
+COL_HIGHLIGHT_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("accent_dark", "accent_bg")
+ROW_HIGHLIGHT_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("primary", "highlight_bg")
+ROW_HEADER_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("primary", "bg_light")
+PLAIN_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("text_dark", None)
+STRIPE_ROW_COLORS: Final[
+    tuple[tuple[ColorKey, ColorKey | None], tuple[ColorKey, ColorKey | None]]
+] = (
+    ("text_dark", None),
     ("text_dark", "bg_light"),
 )
 
 
-def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
-    """Render structured data table matching bounding box dimensions."""
-    is_compact = (
-        len(payload.rows) > COMPACT_ROW_THRESHOLD
-        or len(payload.headers) > COMPACT_COL_THRESHOLD
-        or box.width < SlideMaster.CONTENT_BOX.width
+def _split_columns(
+    row_box: BoundingBox,
+    num_cols: int,
+    col_weights: Sequence[int] | None,
+    gap_x: Length,
+) -> list[BoundingBox]:
+    """Split row_box horizontally into num_cols boxes separated by gap_x."""
+    gx = int(gap_x)
+    avail_w = int(row_box.width) - gx * (num_cols - 1)
+    if col_weights is None:
+        col_ws = [avail_w // num_cols] * num_cols
+    else:
+        w_sum = sum(col_weights)
+        col_ws = [(avail_w * w) // w_sum for w in col_weights]
+    col_ws[-1] += avail_w - sum(col_ws)
+    boxes: list[BoundingBox] = []
+    x_cur = int(row_box.left)
+    for cw in col_ws:
+        boxes.append(BoundingBox(Length(x_cur), row_box.top, Length(cw), row_box.height))
+        x_cur += cw + gx
+    return boxes
+
+
+def _resolve_cell_style(
+    r_idx: int,
+    c_idx: int,
+    payload: Core10Payload,
+    *,
+    use_row_header: bool,
+) -> tuple[ColorKey, ColorKey | None, bool]:
+    """Resolve foreground color, background color, and bold flag for a data cell."""
+    if payload.highlight_col_index == c_idx:
+        fg, bg = COL_HIGHLIGHT_CELL_COLORS
+        return fg, bg, True
+    if payload.highlight_row_index == r_idx:
+        fg, bg = ROW_HIGHLIGHT_CELL_COLORS
+        return fg, bg, True
+    if use_row_header and c_idx == 0:
+        fg, bg = ROW_HEADER_CELL_COLORS
+        return fg, bg, True
+    fg, bg = PLAIN_CELL_COLORS if use_row_header else STRIPE_ROW_COLORS[r_idx % 2]
+    return fg, bg, False
+
+
+def _render_header_row(slide: Slide, header_band_box: BoundingBox, payload: Core10Payload) -> None:
+    """Render column header cards separated by narrow vertical white gaps."""
+    header_cols = _split_columns(
+        header_band_box, len(payload.headers), payload.col_widths, HEADER_COL_GAP
     )
-    cell_pt = SlideMaster.FONT_PT_TABLE_COMPACT if is_compact else SlideMaster.FONT_PT_TABLE_CELL
-    header_row: list[tuple[ParagraphSpec, ColorKey]] = [
-        (
-            ParagraphSpec(
-                h,
-                SlideMaster.FONT_PT_TABLE_HEADER,
-                "text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
-            ),
-            "accent" if c_idx == payload.highlight_col_index else "primary",
+    for c_idx, (col_box, h) in enumerate(zip(header_cols, payload.headers, strict=True)):
+        is_hl = c_idx == payload.highlight_col_index
+        style = CardStyle(
+            bg_color="accent" if is_hl else "primary",
+            border_color="accent" if is_hl else None,
+            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+            if is_hl
+            else SlideMaster.BORDER_WIDTH_THIN_PT,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=HEADER_PAD_Y,
         )
-        for c_idx, h in enumerate(payload.headers)
-    ]
+        spec = ParagraphSpec(
+            h,
+            SlideMaster.FONT_PT_TABLE_HEADER,
+            "text_light",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=HEADER_MAX_LINES,
+            is_heading=True,
+        )
+        ShapeBuilder.add_styled_card(slide, col_box, (spec,), style=style)
+
+
+def _render_data_rows(slide: Slide, rows_area_box: BoundingBox, payload: Core10Payload) -> None:
+    """Render data row cells as open booktabs cards, framing any highlighted column in accent."""
+    num_cols = len(payload.headers)
+    if (hl_col := payload.highlight_col_index) is not None:
+        hl_col_box = _split_columns(rows_area_box, num_cols, payload.col_widths, HEADER_COL_GAP)[
+            hl_col
+        ]
+        ShapeBuilder.add_rect(
+            slide,
+            hl_col_box,
+            "accent_bg",
+            "accent",
+            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+        )
     alignments = (
         tuple(ALIGNMENT_MAP[a] for a in payload.col_alignments)
         if payload.col_alignments is not None
         else None
     )
-    data_rows: list[list[tuple[ParagraphSpec, ColorKey]]] = []
-    for r_idx, row_data in enumerate(payload.rows):
-        row_cells: list[tuple[ParagraphSpec, ColorKey]] = []
-        for c_idx, val in enumerate(row_data):
-            is_hl = payload.highlight_row_index == r_idx or payload.highlight_col_index == c_idx
-            fg, bg = HIGHLIGHT_CELL_COLORS if is_hl else STRIPE_ROW_COLORS[r_idx % 2]
-            align = alignments[c_idx] if alignments is not None else None
-            row_cells.append((ParagraphSpec(val, cell_pt, fg, bold=is_hl, alignment=align), bg))
-        data_rows.append(row_cells)
-    ShapeBuilder.add_table(slide, box, [header_row, *data_rows], col_weights=payload.col_widths)
+    use_row_header = payload.has_row_header and num_cols > 1
+    row_boxes = rows_area_box.sub_grid(len(payload.rows), 1, Length(0), Length(0))
+    for r_idx, (row_box, row_data) in enumerate(zip(row_boxes, payload.rows, strict=True)):
+        col_boxes = _split_columns(row_box, num_cols, payload.col_widths, HEADER_COL_GAP)
+        for c_idx, (cell_box, val) in enumerate(zip(col_boxes, row_data, strict=True)):
+            is_hl_col = c_idx == hl_col
+            if (
+                use_row_header
+                and c_idx == 0
+                and not is_hl_col
+                and payload.highlight_row_index != r_idx
+            ):
+                accent_box, cell_box = cell_box.split_horizontal_left(
+                    ROW_HEADER_ACCENT_WIDTH, Length(0)
+                )
+                ShapeBuilder.add_rect(slide, accent_box, "primary")
+            fg, bg, is_bold = _resolve_cell_style(
+                r_idx, c_idx, payload, use_row_header=use_row_header
+            )
+            style = CardStyle(
+                bg_color=None if is_hl_col else bg,
+                border_color=None,
+                bottom_rule_color=None if is_hl_col else "border",
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+            )
+            spec = ParagraphSpec(
+                val,
+                SlideMaster.FONT_PT_TABLE_CELL,
+                fg,
+                bold=is_bold,
+                bold_lead_in=True,
+                alignment=alignments[c_idx] if alignments is not None else None,
+            )
+            ShapeBuilder.add_styled_card(slide, cell_box, (spec,), style=style)
+
+
+def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
+    """Render structured data table matching bounding box dimensions."""
+    table_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
+    num_data_rows = len(payload.rows)
+    header_h = Length(
+        min(int(table_box.height) // (num_data_rows + 1), int(SlideMaster.TABLE_HEADER_MAX_HEIGHT))
+    )
+    data_h = Length(
+        min(
+            (int(table_box.height) - int(header_h)) // num_data_rows,
+            int(SlideMaster.TABLE_ROW_MAX_HEIGHT),
+        )
+    )
+    header_band_box, rest = table_box.split_vertical_top(header_h, Length(0))
+    rows_area_box = BoundingBox(
+        rest.left, rest.top, rest.width, Length(int(data_h) * num_data_rows)
+    )
+
+    _render_header_row(slide, header_band_box, payload)
+    _render_data_rows(slide, rows_area_box, payload)

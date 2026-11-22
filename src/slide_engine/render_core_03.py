@@ -116,7 +116,7 @@ PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.700)
 PILLAR_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
         True: CardStyle(
-            bg_color="highlight_bg",
+            bg_color="accent_bg",
             border_color="accent",
             border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
             header_bg="accent",

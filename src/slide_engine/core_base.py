@@ -265,6 +265,8 @@ type ColorKey = Literal[
     "secondary",
     "secondary_light",
     "accent",
+    "accent_dark",
+    "accent_bg",
     "status_positive",
     "status_negative",
     "text_dark",
@@ -339,8 +341,8 @@ class SlideMaster:
     SPLIT_GAP: Final[Length] = Inches(0.400)
     RULE_THICKNESS: Final[Length] = Inches(0.015)
     HEADER_BAND_HEIGHT: Final[Length] = Inches(0.400)
-    TABLE_HEADER_MAX_HEIGHT: Final[Length] = Inches(0.460)
-    TABLE_ROW_MAX_HEIGHT: Final[Length] = Inches(0.650)
+    TABLE_HEADER_MAX_HEIGHT: Final[Length] = Inches(0.720)
+    TABLE_ROW_MAX_HEIGHT: Final[Length] = Inches(0.820)
     MAX_GAP_X_RATIO: Final[float] = 0.03
     MAX_GAP_Y_RATIO: Final[float] = 0.04
 
@@ -362,6 +364,8 @@ class SlideMaster:
             "secondary": RGBColor(45, 92, 143),
             "secondary_light": RGBColor(122, 158, 196),
             "accent": RGBColor(212, 88, 38),
+            "accent_dark": RGBColor(178, 66, 22),
+            "accent_bg": RGBColor(254, 233, 214),
             "status_positive": RGBColor(16, 118, 110),
             "status_negative": RGBColor(180, 40, 56),
             "text_dark": RGBColor(30, 36, 43),
@@ -388,9 +392,8 @@ class SlideMaster:
     FONT_PT_CARD_TITLE: Final[float] = 14.0
     FONT_PT_BODY: Final[float] = 12.0
     FONT_PT_LABEL: Final[float] = 11.0
-    FONT_PT_TABLE_HEADER: Final[float] = 11.0
-    FONT_PT_TABLE_CELL: Final[float] = 11.0
-    FONT_PT_TABLE_COMPACT: Final[float] = 10.0
+    FONT_PT_TABLE_HEADER: Final[float] = 14.0
+    FONT_PT_TABLE_CELL: Final[float] = 14.0
     FONT_PT_CAPTION: Final[float] = 10.0
     FONT_PT_FOOTER: Final[float] = 10.0
     FONT_PT_KPI_VALUE: Final[float] = 36.0
@@ -409,7 +412,6 @@ class SlideMaster:
             FONT_PT_LABEL,
             FONT_PT_TABLE_HEADER,
             FONT_PT_TABLE_CELL,
-            FONT_PT_TABLE_COMPACT,
             FONT_PT_CAPTION,
             FONT_PT_FOOTER,
             FONT_PT_KPI_VALUE,
