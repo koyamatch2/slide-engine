@@ -13,40 +13,45 @@
     },
     {
       "template_id": "CORE-02",
-      "title": "Agenda / Section（標準サンプル）",
-      "lead": "Agenda / Section を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "Executive Summary（標準サンプル）",
+      "lead": "Executive Summary を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-02 サンプル)",
       "payload": {
         "items": [
           {
             "number": "01",
-            "title": "戦略フェーズ 1: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": true
+            "title": "現状課題：データ分断が年間12億円の機会損失を生む",
+            "description": "事業部間のシステムサイロ化により意思決定が競合比で平均3週間遅延",
+            "impact": "▲12億円/年",
+            "impact_label": "年間機会損失額"
           },
           {
             "number": "02",
-            "title": "戦略フェーズ 2: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
+            "title": "基本戦略：全社統合データ基盤で意思決定を即時化",
+            "description": "クラウド基盤への一本化により、全社の重要KPIをリアルタイムで可視化",
+            "impact": "3週間→即日",
+            "impact_label": "意思決定リードタイム"
           },
           {
             "number": "03",
-            "title": "戦略フェーズ 3: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
+            "title": "重点施策：顧客・供給・財務の3領域を優先刷新",
+            "description": "高ROIの顧客・マーケティング領域を先行し、現場定着と業務変革を並行推進",
+            "impact": "顧客等3領域",
+            "impact_label": "最優先刷新対象"
           },
           {
             "number": "04",
-            "title": "戦略フェーズ 4: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
+            "title": "投資対効果：投資8億円に対し3年で26億円の利益改善",
+            "description": "初期投資8億円の回収期間は1.4年を想定し、3年累計で26億円の利益を創出",
+            "impact": "26億円",
+            "impact_label": "3年累計利益改善"
           },
           {
             "number": "05",
-            "title": "戦略フェーズ 5: 全社データ基盤の統合",
-            "description": "クラウドネイティブ基盤への段階的移行",
-            "is_active": false
+            "title": "実行計画：18ヶ月・3フェーズ移行と横断PMOの設置",
+            "description": "まずは3ヶ月で詳細設計と初期効果を出し、経営直下の横断体制で全社展開を加速",
+            "impact": "今期Q2着手",
+            "impact_label": "意思決定事項"
           }
         ]
       },
