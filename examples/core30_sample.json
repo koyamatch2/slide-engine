@@ -1,0 +1,148 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-30",
+      "title": "国内主要ベンダー別クラウド市場シェア比較",
+      "lead": "自社シェアは38.4%で首位を維持。2位A社との差を前年比4.2pt拡大し、エンタープライズ領域での優位性を確立。",
+      "footnote": "出典：IT市場調査レポート（2026年11月時点）",
+      "payload": {
+        "chart_type": "bar",
+        "unit": "%",
+        "categories": ["自社", "A社", "B社", "C社", "D社"],
+        "series": [
+          {
+            "name": "市場シェア",
+            "values": [38.4, 27.6, 16.5, 10.8, 6.7]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "all"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "四半期別オンライン新規獲得数の推移",
+      "lead": "Q4に実施した刷新施策により獲得数が6,420件へ急増。Q1比1.9倍となり、年間獲得目標を14%上回って着地。",
+      "footnote": "出典：マーケティング統括部 CRM集計データ（FY26）",
+      "payload": {
+        "chart_type": "column",
+        "unit": "件",
+        "categories": ["Q1", "Q2", "Q3", "Q4"],
+        "series": [
+          {
+            "name": "新規獲得数",
+            "values": [3380, 4150, 4890, 6420]
+          }
+        ],
+        "highlight_category_index": 3,
+        "data_label_mode": "all"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "地域別・四半期別の売上高実績",
+      "lead": "全4地域でQ4にかけ右肩上がりに伸長。首都圏はQ4に58.2億円へ達し、2位関西圏の約1.8倍で成長を牽引。",
+      "footnote": "出典：経営管理部 四半期業績集計（FY26）",
+      "payload": {
+        "chart_type": "column",
+        "unit": "億円",
+        "categories": ["Q1", "Q2", "Q3", "Q4"],
+        "series": [
+          {
+            "name": "首都圏",
+            "values": [42.0, 46.5, 51.0, 58.2]
+          },
+          {
+            "name": "関西圏",
+            "values": [24.0, 26.8, 29.4, 33.1]
+          },
+          {
+            "name": "中部圏",
+            "values": [14.5, 15.8, 17.2, 19.6]
+          },
+          {
+            "name": "九州・他",
+            "values": [10.2, 11.4, 12.8, 14.5]
+          }
+        ],
+        "data_label_mode": "all"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "月次営業利益率の競合比較（FY26推移）",
+      "lead": "自社は1〜2月の赤字から3月に黒字転換し12月は18.5%を達成。4月以降は競合2社を継続的に上回る水準へ拡大。",
+      "footnote": "出典：各社月次IR資料・社内管理会計データ",
+      "payload": {
+        "chart_type": "line",
+        "unit": "%",
+        "categories": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+        "series": [
+          {
+            "name": "自社",
+            "values": [-4.2, -1.5, 2.0, 5.4, 7.8, 9.5, 11.2, 12.0, 13.8, 15.6, 16.9, 18.5]
+          },
+          {
+            "name": "A社",
+            "values": [3.0, 3.5, 4.1, 4.0, 4.8, 5.2, 6.0, 6.5, 7.1, 7.4, 8.0, 8.6]
+          },
+          {
+            "name": "B社",
+            "values": [1.5, 2.0, 2.8, 2.5, 3.2, 3.9, 4.5, 5.1, 5.8, 5.4, 4.9, 5.5]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "下期製品別売上推移と重点示唆",
+      "lead": "製品Aが10月以降に急拡大し12月は48.5億円を記録。既存製品B・Cの横ばい傾向を踏まえ製品Aへ開発資源を集中する。",
+      "footnote": "出典：製品事業部 月次売上速報（FY26下期）",
+      "payload": {
+        "chart_type": "column",
+        "unit": "億円",
+        "categories": ["7月", "8月", "9月", "10月", "11月", "12月"],
+        "series": [
+          {
+            "name": "製品A",
+            "values": [24.0, 27.5, 31.2, 37.8, 43.0, 48.5]
+          },
+          {
+            "name": "製品B",
+            "values": [18.5, 19.0, 18.8, 19.2, 19.5, 20.1]
+          },
+          {
+            "name": "製品C",
+            "values": [12.0, 11.8, 12.2, 11.9, 12.1, 12.4]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only"
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "成長牽引：製品Aが下期+102%伸長",
+            "points": [
+              "大口導入の定着：10月以降の単価上昇が寄与",
+              "解約率の低下：年次契約比率が74%へ上昇"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "資源配分：製品B/Cは保守運用へ移行",
+            "points": [
+              "開発投資の集約：新規機能の8割を製品Aへ配分",
+              "アップセル促進：既存顧客の段階移行を推進"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    }
+  ]
+}

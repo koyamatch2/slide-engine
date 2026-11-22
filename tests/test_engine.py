@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import math
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -498,6 +499,53 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             std_obj = spec.payload_type.model_validate(raw_base)
             if (opt_none := _clear_optionals(raw_base, std_obj)) != raw_base:
                 _render_check(opt_none, box, "single:opt_none")
+
+    if any(shape.has_chart for slide in prs.slides for shape in slide.shapes):
+        chart_buf = io.BytesIO()
+        prs.save(chart_buf)
+        chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+        with zipfile.ZipFile(chart_buf) as zf:
+            for name in sorted(zf.namelist()):
+                if not (name.startswith("ppt/charts/chart") and name.endswith(".xml")):
+                    continue
+                root = ET.fromstring(zf.read(name))
+                auto_title = root.find(".//c:autoTitleDeleted", chart_ns)
+                assert auto_title is not None and auto_title.attrib.get("val") == "1", tid
+                if (legend := root.find(".//c:legend", chart_ns)) is not None:
+                    overlay = legend.find("c:overlay", chart_ns)
+                    assert overlay is not None and overlay.attrib.get("val") == "0", tid
+                if (bar_chart := root.find(".//c:barChart", chart_ns)) is not None:
+                    cat_crosses = root.find(".//c:catAx/c:crosses", chart_ns)
+                    assert (
+                        cat_crosses is not None and cat_crosses.attrib.get("val") == "autoZero"
+                    ), tid
+                    for ser in bar_chart.findall("c:ser", chart_ns):
+                        inv = ser.find("c:invertIfNegative", chart_ns)
+                        assert inv is not None and inv.attrib.get("val") == "0", tid
+                    bar_dir = bar_chart.find("c:barDir", chart_ns)
+                    if bar_dir is not None and bar_dir.attrib.get("val") == "bar":
+                        cat_orient = root.find(".//c:catAx/c:scaling/c:orientation", chart_ns)
+                        assert (
+                            cat_orient is not None and cat_orient.attrib.get("val") == "maxMin"
+                        ), tid
+                        val_crosses = root.find(".//c:valAx/c:crosses", chart_ns)
+                        assert val_crosses is not None and val_crosses.attrib.get("val") == "max", (
+                            tid
+                        )
+                    grouping = bar_chart.find("c:grouping", chart_ns)
+                    if grouping is not None and grouping.attrib.get("val") == "percentStacked":
+                        ser_vals = [
+                            [
+                                float(v.text)
+                                for v in ser.findall("./c:val//c:pt/c:v", chart_ns)
+                                if v.text
+                            ]
+                            for ser in bar_chart.findall("c:ser", chart_ns)
+                        ]
+                        assert ser_vals and all(
+                            math.isclose(sum(col), 1.0, abs_tol=1e-9)
+                            for col in zip(*ser_vals, strict=True)
+                        ), tid
 
 
 # ======================================================================

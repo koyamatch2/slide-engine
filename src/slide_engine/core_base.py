@@ -19,8 +19,10 @@ from typing import TYPE_CHECKING, Any, Final, Literal, final
 
 from pptx.chart.data import ChartData
 from pptx.chart.plot import BarPlot
+from pptx.chart.series import BarSeries
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import (
+    XL_AXIS_CROSSES,
     XL_CHART_TYPE,
     XL_LABEL_POSITION,
     XL_LEGEND_POSITION,
@@ -83,18 +85,16 @@ _SRGB_GAMMA_EXP: Final[float] = 2.4
 _LUMINANCE_WEIGHTS: Final[tuple[float, float, float]] = (0.2126, 0.7152, 0.0722)
 _CONTRAST_OFFSET: Final[float] = 0.05
 _STACKED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
-    {XL_CHART_TYPE.COLUMN_STACKED, XL_CHART_TYPE.BAR_STACKED}
+    {XL_CHART_TYPE.COLUMN_STACKED_100, XL_CHART_TYPE.BAR_STACKED_100}
 )
 _HORIZONTAL_BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
-    {XL_CHART_TYPE.BAR_CLUSTERED, XL_CHART_TYPE.BAR_STACKED}
+    {XL_CHART_TYPE.BAR_CLUSTERED, XL_CHART_TYPE.BAR_STACKED_100}
 )
-_BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
-    {
-        XL_CHART_TYPE.COLUMN_CLUSTERED,
-        XL_CHART_TYPE.BAR_CLUSTERED,
-        XL_CHART_TYPE.COLUMN_STACKED,
-        XL_CHART_TYPE.BAR_STACKED,
-    }
+_CLUSTERED_BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
+    {XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED}
+)
+_BAR_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = (
+    _CLUSTERED_BAR_CHART_TYPES | _STACKED_CHART_TYPES
 )
 _SUPPORTED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = _BAR_CHART_TYPES | {
     XL_CHART_TYPE.LINE_MARKERS
@@ -104,14 +104,15 @@ _CHART_DATA_LABEL_POSITIONS: Final[Mapping[XL_CHART_TYPE, XL_LABEL_POSITION]] = 
         XL_CHART_TYPE.COLUMN_CLUSTERED: XL_LABEL_POSITION.OUTSIDE_END,
         XL_CHART_TYPE.BAR_CLUSTERED: XL_LABEL_POSITION.OUTSIDE_END,
         XL_CHART_TYPE.LINE_MARKERS: XL_LABEL_POSITION.ABOVE,
-        XL_CHART_TYPE.COLUMN_STACKED: XL_LABEL_POSITION.CENTER,
-        XL_CHART_TYPE.BAR_STACKED: XL_LABEL_POSITION.CENTER,
+        XL_CHART_TYPE.COLUMN_STACKED_100: XL_LABEL_POSITION.CENTER,
+        XL_CHART_TYPE.BAR_STACKED_100: XL_LABEL_POSITION.CENTER,
     }
 )
 _CHART_GAP_WIDTH: Final[int] = 80
 _CHART_NUMBER_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
     {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
 )
+_CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType({0: "0%", 1: "0.0%"})
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
 
 
@@ -264,6 +265,7 @@ type ColorKey = Literal[
     "primary",
     "secondary",
     "secondary_light",
+    "secondary_pale",
     "accent",
     "accent_dark",
     "accent_bg",
@@ -363,6 +365,7 @@ class SlideMaster:
             "primary": RGBColor(16, 44, 87),
             "secondary": RGBColor(45, 92, 143),
             "secondary_light": RGBColor(122, 158, 196),
+            "secondary_pale": RGBColor(186, 208, 232),
             "accent": RGBColor(212, 88, 38),
             "accent_dark": RGBColor(178, 66, 22),
             "accent_bg": RGBColor(254, 233, 214),
@@ -523,18 +526,35 @@ class ChartStyle:
     series_colors: Sequence[ColorKey]
     data_label_mode: DataLabelMode = "all"
     highlight_series_index: int | None = None
+    highlight_category_index: int | None = None
+    percent_decimals: Literal[0, 1] | None = None
 
     def __post_init__(self) -> None:
         _require(bool(self.series_colors), "ChartStyle.series_colors cannot be empty.")
+        _require(
+            self.highlight_series_index is None or self.highlight_category_index is None,
+            "Cannot specify both highlight_series_index and highlight_category_index.",
+        )
         if self.highlight_series_index is not None:
             _require(
                 self.highlight_series_index >= 0,
                 f"highlight_series_index must be >= 0, got {self.highlight_series_index}.",
             )
+        if self.highlight_category_index is not None:
+            _require(
+                self.highlight_category_index >= 0,
+                f"highlight_category_index must be >= 0, got {self.highlight_category_index}.",
+            )
+        if self.percent_decimals is not None:
+            _require(
+                self.percent_decimals in _CHART_PERCENT_FORMATS,
+                f"percent_decimals must be 0 or 1, got {self.percent_decimals!r}.",
+            )
         if self.data_label_mode == "highlight_only":
             _require(
-                self.highlight_series_index is not None,
-                "data_label_mode='highlight_only' requires highlight_series_index.",
+                self.highlight_series_index is not None
+                or self.highlight_category_index is not None,
+                "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index.",
             )
 
 
@@ -728,8 +748,13 @@ def _decimal_places(value: float) -> int:
     return max(0, -exp) if isinstance(exp, int) else 0
 
 
-def _resolve_chart_number_format(series: Sequence[tuple[str, Sequence[float]]]) -> str | None:
-    """Return deterministic number format by max decimal places (0-2), or None for 3+."""
+def _resolve_chart_number_format(
+    series: Sequence[tuple[str, Sequence[float]]],
+    percent_decimals: Literal[0, 1] | None = None,
+) -> str | None:
+    """Return deterministic number format by percent decimals or max decimal places (0-2)."""
+    if percent_decimals is not None:
+        return _CHART_PERCENT_FORMATS[percent_decimals]
     max_decimals = max(_decimal_places(v) for _, values in series for v in values)
     return _CHART_NUMBER_FORMATS.get(max_decimals)
 
@@ -761,9 +786,13 @@ def _style_chart_axes(
         cat_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
 
     val_axis = chart.value_axis
-    hide_value_axis = (
+    if chart_type in _HORIZONTAL_BAR_CHART_TYPES:
+        cat_axis.reverse_order = True
+        val_axis._element._remove_crosses()
+        val_axis._element._add_crosses(val=XL_AXIS_CROSSES.MAXIMUM)
+
+    hide_value_axis = chart_type in _STACKED_CHART_TYPES or (
         style.data_label_mode == "all"
-        and chart_type not in _STACKED_CHART_TYPES
         and chart_type != XL_CHART_TYPE.LINE_MARKERS
         and not has_negative
     )
@@ -782,6 +811,14 @@ def _style_chart_axes(
     )
 
 
+def _apply_category_highlight(series: Any, highlight_idx: int) -> None:
+    """Color each category point so only highlight_idx uses accent and others are muted."""
+    for pt_idx, point in enumerate(series.points):
+        pt_color = SlideMaster.COLORS["accent" if pt_idx == highlight_idx else "chart_muted_1"]
+        point.format.fill.solid()
+        point.format.fill.fore_color.rgb = pt_color
+
+
 def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartStyle) -> None:
     """Style chart legend, series fills, line weights/markers, and stacked boundaries."""
     if chart_type in _BAR_CHART_TYPES and isinstance(plot := chart.plots[0], BarPlot):
@@ -790,7 +827,7 @@ def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartSty
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
         chart.legend.position = XL_LEGEND_POSITION.TOP
-        chart.legend.include_in_layout = True
+        chart.legend.include_in_layout = False
         _set_chart_font(chart.legend.font, "text_dark")
 
     for idx, series in enumerate(chart.series):
@@ -807,6 +844,8 @@ def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartSty
             series.marker.format.fill.fore_color.rgb = color
             _set_line(series.marker.format.line, color, SlideMaster.BORDER_WIDTH_DEFAULT_PT)
         else:
+            if isinstance(series, BarSeries):
+                series.invert_if_negative = False
             series.format.fill.solid()
             series.format.fill.fore_color.rgb = color
             if chart_type in _STACKED_CHART_TYPES:
@@ -815,6 +854,8 @@ def _style_chart_series(chart: Chart, chart_type: XL_CHART_TYPE, style: ChartSty
                     SlideMaster.COLORS["bg_white"],
                     SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
                 )
+            elif style.highlight_category_index is not None:
+                _apply_category_highlight(series, style.highlight_category_index)
 
 
 def _apply_data_labels(
@@ -865,6 +906,16 @@ def _style_chart_data_labels(
                 number_format=number_format,
             )
         return
+    if style.highlight_category_index is not None:
+        plot.has_data_labels = False
+        series = chart.series[0]
+        ser_dls = series.data_labels
+        ser_dls.show_value = False
+        _apply_number_format(ser_dls, number_format)
+        pt_dl = series.points[style.highlight_category_index].data_label
+        pt_dl.position = label_pos
+        _set_chart_font(pt_dl.font, "text_dark")
+        return
     hl_idx = style.highlight_series_index
     if hl_idx is None or not (0 <= hl_idx < len(chart.series)):
         raise ValueError(
@@ -879,6 +930,41 @@ def _style_chart_data_labels(
         position=label_pos,
         number_format=number_format,
     )
+
+
+def _validate_chart_inputs(
+    chart_type: XL_CHART_TYPE,
+    categories: Sequence[str],
+    series: Sequence[tuple[str, Sequence[float]]],
+    style: ChartStyle,
+) -> None:
+    """Validate chart dimensions, finite values, and highlight indices fail-fast."""
+    _require(chart_type in _SUPPORTED_CHART_TYPES, f"Unsupported chart_type: {chart_type}.")
+    _require(bool(categories), "Chart categories cannot be empty.")
+    _require(bool(series), "Chart series cannot be empty.")
+    _require(
+        all(len(values) == len(categories) for _, values in series),
+        "All chart series values must match categories length.",
+    )
+    _require(
+        all(math.isfinite(v) for _, values in series for v in values),
+        "All chart series values must be finite numbers.",
+    )
+    if style.highlight_series_index is not None:
+        _require(
+            style.highlight_series_index < len(series),
+            f"highlight_series_index ({style.highlight_series_index}) out of bounds for {len(series)} series.",
+        )
+    if style.highlight_category_index is not None:
+        _require(len(series) == 1, "highlight_category_index requires single-series chart.")
+        _require(
+            chart_type in _CLUSTERED_BAR_CHART_TYPES,
+            f"highlight_category_index is only supported for clustered column/bar charts, got {chart_type}.",
+        )
+        _require(
+            style.highlight_category_index < len(categories),
+            f"highlight_category_index ({style.highlight_category_index}) out of bounds for {len(categories)} categories.",
+        )
 
 
 class ShapeBuilder:
@@ -1219,18 +1305,8 @@ class ShapeBuilder:
         style: ChartStyle,
     ) -> None:
         """Add styled OpenXML chart and notify label observers."""
-        _require(chart_type in _SUPPORTED_CHART_TYPES, f"Unsupported chart_type: {chart_type}.")
-        _require(bool(categories), "Chart categories cannot be empty.")
-        _require(bool(series), "Chart series cannot be empty.")
-        _require(
-            all(len(values) == len(categories) for _, values in series),
-            "All chart series values must match categories length.",
-        )
-        _require(
-            all(math.isfinite(v) for _, values in series for v in values),
-            "All chart series values must be finite numbers.",
-        )
-        number_format = _resolve_chart_number_format(series)
+        _validate_chart_inputs(chart_type, categories, series, style)
+        number_format = _resolve_chart_number_format(series, style.percent_decimals)
         chart_data = ChartData(number_format=number_format or "General")
         chart_data.categories = list(categories)
         for name, values in series:
@@ -1239,6 +1315,7 @@ class ShapeBuilder:
             chart_type, box.left, box.top, box.width, box.height, chart_data
         )
         chart = frame.chart
+        chart.has_title = False
         has_negative = any(v < 0 for _, values in series for v in values)
         _style_chart_axes(
             chart, chart_type, style, has_negative=has_negative, number_format=number_format

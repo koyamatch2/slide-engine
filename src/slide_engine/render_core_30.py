@@ -1,4 +1,4 @@
-"""Renderer for Native Chart slide (CORE-30)."""
+"""Renderer for Native Comparison & Trend Chart slide (CORE-30)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,10 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
-MAX_CATEGORIES: Final[int] = 6
+MAX_CATEGORIES: Final[int] = 12
+MAX_BAR_CATEGORIES: Final[int] = 6
+MAX_SERIES: Final[int] = 4
+SINGLE_SERIES_COUNT: Final[int] = 1
 
 
 class ChartSeries(BasePayload):
@@ -34,14 +37,14 @@ class ChartSeries(BasePayload):
     )
 
 
-type ChartType = Literal["column", "bar", "stacked_column", "stacked_bar", "line"]
+type ChartType = Literal["column", "bar", "line"]
 
 
 class Core30Payload(BasePayload):
-    """Payload for Native OpenXML Chart slide (CORE-30)."""
+    """Payload for Native Comparison & Trend Chart slide (CORE-30)."""
 
     chart_type: ChartType = Field(
-        description="チャート種別 (column, bar, stacked_column, stacked_bar, line)"
+        description="チャート種別 (column: 縦棒, bar: 横棒, line: 折れ線)"
     )
     unit: SafeText | None = Field(
         default=None,
@@ -49,28 +52,38 @@ class Core30Payload(BasePayload):
         json_schema_extra={"quota": [8, 6]},
     )
     categories: ImmutableSeq[SafeText] = Field(
-        min_length=1, max_length=MAX_CATEGORIES, description="X軸カテゴリラベル"
+        min_length=1,
+        max_length=MAX_CATEGORIES,
+        description="X軸カテゴリラベル (column/line: 1〜12, bar: 1〜6)",
     )
     series: ImmutableSeq[ChartSeries] = Field(
-        min_length=1, max_length=4, description="データ系列リスト"
+        min_length=1, max_length=MAX_SERIES, description="データ系列リスト (1〜4系列)"
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
-        description="強調表示する系列インデックス (0始まり)",
+        description="強調表示する系列インデックス (0始まり・highlight_category_indexと排他)",
+    )
+    highlight_category_index: NonNegativeInt | None = Field(
+        default=None,
+        description="単一系列の縦棒・横棒で強調表示するカテゴリインデックス (0始まり・highlight_series_indexと排他)",
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
-        description="データラベル表示モード (all: 全系列, highlight_only: 強調系列のみ, none: 非表示)",
+        description="データラベル表示モード (all: 全表示, highlight_only: 強調対象のみ, none: 非表示。複数系列や7カテゴリ以上ではhighlight_only/none推奨)",
     )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
-        """Validate series lengths, highlight series index, and data label mode."""
-        expected_len = len(self.categories)
+        """Validate category bounds, series lengths, highlight targets, and label mode."""
+        cat_count = len(self.categories)
+        if self.chart_type == "bar" and cat_count > MAX_BAR_CATEGORIES:
+            raise ValueError(
+                f"Horizontal bar chart allows at most {MAX_BAR_CATEGORIES} categories, got {cat_count}."
+            )
         for s in self.series:
-            if len(s.values) != expected_len:
+            if len(s.values) != cat_count:
                 raise ValueError(
-                    f"Series '{s.name}' length ({len(s.values)}) != categories ({expected_len})."
+                    f"Series '{s.name}' length ({len(s.values)}) != categories ({cat_count})."
                 )
         if self.highlight_series_index is not None and self.highlight_series_index >= len(
             self.series
@@ -78,53 +91,78 @@ class Core30Payload(BasePayload):
             raise ValueError(
                 f"highlight_series_index ({self.highlight_series_index}) out of bounds."
             )
-        if self.data_label_mode == "highlight_only" and self.highlight_series_index is None:
-            raise ValueError("data_label_mode='highlight_only' requires highlight_series_index.")
+        if self.highlight_category_index is not None:
+            if self.highlight_series_index is not None:
+                raise ValueError(
+                    "Cannot specify both highlight_series_index and highlight_category_index."
+                )
+            if len(self.series) != SINGLE_SERIES_COUNT or self.chart_type == "line":
+                raise ValueError(
+                    "highlight_category_index requires a single-series 'column' or 'bar' chart."
+                )
+            if self.highlight_category_index >= cat_count:
+                raise ValueError(
+                    f"highlight_category_index ({self.highlight_category_index}) out of bounds."
+                )
+        if (
+            self.data_label_mode == "highlight_only"
+            and self.highlight_series_index is None
+            and self.highlight_category_index is None
+        ):
+            raise ValueError(
+                "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index."
+            )
         return self
 
 
-SAMPLE_SERIES_MULTIPLIER: Final[int] = 1000
+_PRIMARY_SAMPLE: dict[str, Any] = {
+    "chart_type": "bar",
+    "unit": "%",
+    "categories": ["自社", "A社", "B社", "C社", "D社"],
+    "series": [
+        {
+            "name": "市場シェア",
+            "values": [42.5, 31.0, 24.8, 18.2, 12.4],
+        }
+    ],
+    "highlight_category_index": 0,
+    "data_label_mode": "all",
+}
 
-
-def _chart_sample(num_q: int, num_s: int) -> dict[str, Any]:
-    return {
-        "chart_type": "column",
-        "unit": "億円",
-        "categories": [f"Q{q}" for q in range(1, num_q + 1)],
-        "series": [
-            {
-                "name": f"事業部 {s}",
-                "values": [float(s * SAMPLE_SERIES_MULTIPLIER + q) for q in range(1, num_q + 1)],
-            }
-            for s in range(1, num_s + 1)
-        ],
-    }
-
+_SECONDARY_SAMPLE: dict[str, Any] = {
+    "chart_type": "line",
+    "unit": "%",
+    "categories": [f"{m}月" for m in range(1, MAX_CATEGORIES + 1)],
+    "series": [
+        {
+            "name": "自社",
+            "values": [-4.2, -1.5, 2.0, 5.4, 7.8, 9.5, 11.2, 12.0, 13.8, 15.6, 16.9, 18.5],
+        },
+        {
+            "name": "A社",
+            "values": [3.0, 3.5, 4.1, 4.0, 4.8, 5.2, 6.0, 6.5, 7.1, 7.4, 8.0, 8.6],
+        },
+        {
+            "name": "B社",
+            "values": [1.5, 2.0, 2.8, 2.5, 3.2, 3.9, 4.5, 5.1, 5.8, 5.4, 4.9, 5.5],
+        },
+    ],
+    "highlight_series_index": 0,
+    "data_label_mode": "highlight_only",
+}
 
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
-    description="Native Chart",
-    summary_ja="OpenXML 縦棒・横棒・積み上げ棒・折れ線グラフ (1〜6カテゴリ・1〜4系列)・データラベル制御 (all/highlight_only/none)",
-    sample_payload=_chart_sample(6, 4),
-    secondary_sample_payload={
-        **_chart_sample(4, 3),
-        "chart_type": "line",
-        "series": [
-            {"name": "事業部 1", "values": [-12.5, 4.5, 18.2, 26.8]},
-            {"name": "事業部 2", "values": [-4.0, 8.5, 12.0, 19.5]},
-            {"name": "事業部 3", "values": [2.5, 6.0, 9.5, 14.0]},
-        ],
-        "highlight_series_index": 0,
-        "data_label_mode": "highlight_only",
-    },
+    description="Native Comparison & Trend Chart",
+    summary_ja="OpenXML 縦棒・横棒・折れ線グラフ (縦棒/折れ線1〜12カテゴリ・横棒1〜6カテゴリ・1〜4系列・系列または単一系列カテゴリ強調)",
+    sample_payload=_PRIMARY_SAMPLE,
+    secondary_sample_payload=_SECONDARY_SAMPLE,
 )
 
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
     {
         "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
         "bar": XL_CHART_TYPE.BAR_CLUSTERED,
-        "stacked_column": XL_CHART_TYPE.COLUMN_STACKED,
-        "stacked_bar": XL_CHART_TYPE.BAR_STACKED,
         "line": XL_CHART_TYPE.LINE_MARKERS,
     }
 )
@@ -132,9 +170,7 @@ SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
     "primary",
     "secondary",
     "secondary_light",
-    "text_muted",
-    "border",
-    "highlight_bg",
+    "secondary_pale",
 )
 MUTED_SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
     "chart_muted_1",
@@ -143,19 +179,22 @@ MUTED_SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
 )
 
 
-def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
-    """Render a native OpenXML chart with optional unit label and highlighted series."""
-    chart_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
-
+def _resolve_series_colors(payload: Core30Payload) -> tuple[ColorKey, ...]:
+    """Resolve color palette tokens for chart series based on highlight mode."""
     if payload.highlight_series_index is not None:
         muted_iter = iter(MUTED_SERIES_COLOR_KEYS)
-        series_colors: tuple[ColorKey, ...] = tuple(
+        return tuple(
             "accent" if idx == payload.highlight_series_index else next(muted_iter)
             for idx in range(len(payload.series))
         )
-    else:
-        series_colors = SERIES_COLOR_KEYS
+    if payload.highlight_category_index is not None:
+        return ("chart_muted_1",)
+    return SERIES_COLOR_KEYS
 
+
+def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
+    """Render a native OpenXML comparison or trend chart with optional unit header."""
+    chart_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
     ShapeBuilder.add_chart(
         slide=slide,
         chart_type=CHART_TYPE_MAP[payload.chart_type],
@@ -163,8 +202,9 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],
         style=ChartStyle(
-            series_colors=series_colors,
+            series_colors=_resolve_series_colors(payload),
             data_label_mode=payload.data_label_mode,
             highlight_series_index=payload.highlight_series_index,
+            highlight_category_index=payload.highlight_category_index,
         ),
     )

@@ -369,67 +369,81 @@
     },
     {
       "template_id": "CORE-30",
-      "title": "Native Chart（標準サンプル）",
-      "lead": "Native Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "Native Comparison & Trend Chart（標準サンプル）",
+      "lead": "Native Comparison & Trend Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "payload": {
-        "chart_type": "column",
-        "unit": "億円",
+        "chart_type": "bar",
+        "unit": "%",
         "categories": [
-          "Q1",
-          "Q2",
-          "Q3",
-          "Q4",
-          "Q5",
-          "Q6"
+          "自社",
+          "A社",
+          "B社",
+          "C社",
+          "D社"
         ],
         "series": [
           {
-            "name": "事業部 1",
+            "name": "市場シェア",
             "values": [
-              1001.0,
-              1002.0,
-              1003.0,
-              1004.0,
-              1005.0,
-              1006.0
-            ]
-          },
-          {
-            "name": "事業部 2",
-            "values": [
-              2001.0,
-              2002.0,
-              2003.0,
-              2004.0,
-              2005.0,
-              2006.0
-            ]
-          },
-          {
-            "name": "事業部 3",
-            "values": [
-              3001.0,
-              3002.0,
-              3003.0,
-              3004.0,
-              3005.0,
-              3006.0
-            ]
-          },
-          {
-            "name": "事業部 4",
-            "values": [
-              4001.0,
-              4002.0,
-              4003.0,
-              4004.0,
-              4005.0,
-              4006.0
+              42.5,
+              31.0,
+              24.8,
+              18.2,
+              12.4
             ]
           }
         ],
+        "highlight_category_index": 0,
         "data_label_mode": "all"
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "100% Stacked Composition Chart（標準サンプル）",
+      "lead": "100% Stacked Composition Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "footnote": "出典: 社内データ基盤統括部 (CORE-35 サンプル)",
+      "payload": {
+        "chart_type": "stacked_column_100",
+        "categories": [
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              18.0,
+              26.0,
+              35.0,
+              45.0
+            ]
+          },
+          {
+            "name": "ライセンス",
+            "values": [
+              52.0,
+              49.0,
+              45.0,
+              38.0
+            ]
+          },
+          {
+            "name": "保守・運用",
+            "values": [
+              30.0,
+              25.0,
+              20.0,
+              17.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
       },
       "split_ratio": "50:50"
     },
@@ -672,7 +686,7 @@
     {
       "template_id": "CORE-20",
       "title": "左右分割: CORE-20 × CORE-30",
-      "lead": "Process Flow と Native Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "lead": "Process Flow と Native Comparison & Trend Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
       "footnote": "出典: 左右分割レイアウト (CORE-20 × CORE-30)",
       "payload": {
         "steps": [
@@ -725,39 +739,71 @@
       "right_template_id": "CORE-30",
       "right_payload": {
         "chart_type": "line",
-        "unit": "億円",
+        "unit": "%",
         "categories": [
-          "Q1",
-          "Q2",
-          "Q3",
-          "Q4"
+          "1月",
+          "2月",
+          "3月",
+          "4月",
+          "5月",
+          "6月",
+          "7月",
+          "8月",
+          "9月",
+          "10月",
+          "11月",
+          "12月"
         ],
         "series": [
           {
-            "name": "事業部 1",
+            "name": "自社",
             "values": [
-              -12.5,
-              4.5,
-              18.2,
-              26.8
-            ]
-          },
-          {
-            "name": "事業部 2",
-            "values": [
-              -4.0,
-              8.5,
-              12.0,
-              19.5
-            ]
-          },
-          {
-            "name": "事業部 3",
-            "values": [
-              2.5,
-              6.0,
+              -4.2,
+              -1.5,
+              2.0,
+              5.4,
+              7.8,
               9.5,
-              14.0
+              11.2,
+              12.0,
+              13.8,
+              15.6,
+              16.9,
+              18.5
+            ]
+          },
+          {
+            "name": "A社",
+            "values": [
+              3.0,
+              3.5,
+              4.1,
+              4.0,
+              4.8,
+              5.2,
+              6.0,
+              6.5,
+              7.1,
+              7.4,
+              8.0,
+              8.6
+            ]
+          },
+          {
+            "name": "B社",
+            "values": [
+              1.5,
+              2.0,
+              2.8,
+              2.5,
+              3.2,
+              3.9,
+              4.5,
+              5.1,
+              5.8,
+              5.4,
+              4.9,
+              5.5
             ]
           }
         ],
@@ -767,16 +813,64 @@
       "split_ratio": "50:50"
     },
     {
-      "template_id": "CORE-50",
-      "title": "左右分割: CORE-50 × CORE-60",
-      "lead": "Visual Guide Frame と KPI Summary Cards を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-50 × CORE-60)",
+      "template_id": "CORE-35",
+      "title": "左右分割: CORE-35 × CORE-50",
+      "lead": "100% Stacked Composition Chart と Visual Guide Frame を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-35 × CORE-50)",
       "payload": {
+        "chart_type": "stacked_bar_100",
+        "categories": [
+          "全社計",
+          "第一事業部",
+          "第二事業部",
+          "第三事業部"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              45.0,
+              58.2,
+              39.1,
+              28.4
+            ]
+          },
+          {
+            "name": "ライセンス",
+            "values": [
+              38.0,
+              26.3,
+              39.0,
+              41.6
+            ]
+          },
+          {
+            "name": "保守・運用",
+            "values": [
+              17.0,
+              15.5,
+              21.9,
+              30.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
         "caption": "東西リージョン間アクティブ・アクティブ構成"
       },
-      "right_template_id": "CORE-60",
-      "right_payload": {
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "左右分割: CORE-60 × CORE-90",
+      "lead": "KPI Summary Cards と Structured Takeaways を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-90)",
+      "payload": {
         "metrics": [
           {
             "value": "120",
@@ -811,14 +905,8 @@
           }
         ]
       },
-      "split_ratio": "50:50"
-    },
-    {
-      "template_id": "CORE-90",
-      "title": "左右分割: CORE-90 × CORE-20",
-      "lead": "Structured Takeaways と Process Flow を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-90 × CORE-20)",
-      "payload": {
+      "right_template_id": "CORE-90",
+      "right_payload": {
         "blocks": [
           {
             "heading": "主要示唆 1: 構造課題の特定",
@@ -843,55 +931,6 @@
               "構造ボトルネック：部門間の連携遅延を特定 (根拠3-2)"
             ],
             "is_highlighted": false
-          }
-        ]
-      },
-      "right_template_id": "CORE-20",
-      "right_payload": {
-        "steps": [
-          {
-            "step_number": 1,
-            "title": "現状分析",
-            "period": "1〜2ヶ月目",
-            "sub_heading": "業務可視化書",
-            "is_highlighted": false,
-            "points": [
-              "業務棚卸：現行課題の抽出",
-              "連携整理：データ要件の定義"
-            ]
-          },
-          {
-            "step_number": 2,
-            "title": "要件定義・設計",
-            "period": "3〜4ヶ月目",
-            "sub_heading": "要件定義書",
-            "is_highlighted": false,
-            "points": [
-              "将来像策定：新フローの確定",
-              "詳細設計：移行計画の策定"
-            ]
-          },
-          {
-            "step_number": 3,
-            "title": "システム移行",
-            "period": "5〜7ヶ月目",
-            "sub_heading": "移行完了報告書",
-            "is_highlighted": true,
-            "points": [
-              "関門判定：移行会議での承認",
-              "本番切替：データ移行の実施"
-            ]
-          },
-          {
-            "step_number": 4,
-            "title": "定着・運用評価",
-            "period": "8〜10ヶ月目",
-            "sub_heading": "評価報告書",
-            "is_highlighted": false,
-            "points": [
-              "定着監視：運用指標の追跡",
-              "効果測定：ROI達成状況の総括"
-            ]
           }
         ]
       },
@@ -960,43 +999,75 @@
     {
       "template_id": "CORE-30",
       "title": "60:40分割: CORE-30 × CORE-90",
-      "lead": "Native Chart と Structured Takeaways を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
+      "lead": "Native Comparison & Trend Chart と Structured Takeaways を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
       "footnote": "出典: 60:40分割レイアウト (CORE-30 × CORE-90)",
       "payload": {
         "chart_type": "line",
-        "unit": "億円",
+        "unit": "%",
         "categories": [
-          "Q1",
-          "Q2",
-          "Q3",
-          "Q4"
+          "1月",
+          "2月",
+          "3月",
+          "4月",
+          "5月",
+          "6月",
+          "7月",
+          "8月",
+          "9月",
+          "10月",
+          "11月",
+          "12月"
         ],
         "series": [
           {
-            "name": "事業部 1",
+            "name": "自社",
             "values": [
-              -12.5,
-              4.5,
-              18.2,
-              26.8
-            ]
-          },
-          {
-            "name": "事業部 2",
-            "values": [
-              -4.0,
-              8.5,
-              12.0,
-              19.5
-            ]
-          },
-          {
-            "name": "事業部 3",
-            "values": [
-              2.5,
-              6.0,
+              -4.2,
+              -1.5,
+              2.0,
+              5.4,
+              7.8,
               9.5,
-              14.0
+              11.2,
+              12.0,
+              13.8,
+              15.6,
+              16.9,
+              18.5
+            ]
+          },
+          {
+            "name": "A社",
+            "values": [
+              3.0,
+              3.5,
+              4.1,
+              4.0,
+              4.8,
+              5.2,
+              6.0,
+              6.5,
+              7.1,
+              7.4,
+              8.0,
+              8.6
+            ]
+          },
+          {
+            "name": "B社",
+            "values": [
+              1.5,
+              2.0,
+              2.8,
+              2.5,
+              3.2,
+              3.9,
+              4.5,
+              5.1,
+              5.8,
+              5.4,
+              4.9,
+              5.5
             ]
           }
         ],

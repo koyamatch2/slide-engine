@@ -152,7 +152,7 @@ docker compose run --rm engine \
 ## 5. 標準テンプレートカタログ
 
 <!-- BEGIN_TEMPLATE_CATALOG -->
-登録テンプレート数: **13種**（`src/slide_engine/render_core_*.py` から自動同期）
+登録テンプレート数: **14種**（`src/slide_engine/render_core_*.py` から自動同期）
 
 | ID | テンプレート名 | 左右分割 | 用途・構造制約 |
 | :--- | :--- | :---: | :--- |
@@ -162,7 +162,8 @@ docker compose run --rm engine \
 | `CORE-10` | Data Table | 不可 | 可変構造化表・評価比較マトリクス (1〜5列 × 1〜5行・単体全幅専用)・単位表記・行見出し・行/列ハイライト・列揃え・列幅比率 |
 | `CORE-20` | Process Flow | 対応 | 時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列／分割時は縦積み) |
 | `CORE-25` | Timeline / Roadmap | 不可 | 横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行) |
-| `CORE-30` | Native Chart | 対応 | OpenXML 縦棒・横棒・積み上げ棒・折れ線グラフ (1〜6カテゴリ・1〜4系列)・データラベル制御 (all/highlight_only/none) |
+| `CORE-30` | Native Comparison & Trend Chart | 対応 | OpenXML 縦棒・横棒・折れ線グラフ (縦棒/折れ線1〜12カテゴリ・横棒1〜6カテゴリ・1〜4系列・系列または単一系列カテゴリ強調) |
+| `CORE-35` | 100% Stacked Composition Chart | 対応 | 100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・小数0/1桁対応) |
 | `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸ラベル付き4象限ポジショニングマップ (各象限1〜3点箇条書き) |
 | `CORE-50` | Visual Guide Frame | 対応 (40%可) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
 | `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨) |

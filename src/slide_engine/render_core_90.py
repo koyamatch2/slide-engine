@@ -95,7 +95,6 @@ BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
             card_style=CardStyle(
                 bg_color="highlight_bg",
                 border_color=None,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
             ),
         ),
         False: _BlockStyle(
@@ -105,7 +104,6 @@ BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
                 bg_color=None,
                 border_color=None,
                 bottom_rule_color="border",
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
             ),
         ),
     }
