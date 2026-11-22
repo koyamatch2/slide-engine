@@ -385,7 +385,7 @@ class SlideMaster:
     FONT_PT_COVER_SUB: Final[float] = 16.0
     FONT_PT_SLIDE_TITLE: Final[float] = 24.0
     FONT_PT_LEAD: Final[float] = 16.0
-    FONT_PT_CARD_TITLE: Final[float] = 13.0
+    FONT_PT_CARD_TITLE: Final[float] = 14.0
     FONT_PT_BODY: Final[float] = 12.0
     FONT_PT_LABEL: Final[float] = 11.0
     FONT_PT_TABLE_HEADER: Final[float] = 11.0
