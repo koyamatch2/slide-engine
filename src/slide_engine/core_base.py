@@ -402,8 +402,8 @@ class SlideMaster:
             "border": RGBColor(212, 218, 226),
             "highlight_bg": RGBColor(232, 240, 250),
             "chart_muted_1": RGBColor(100, 110, 122),
-            "chart_muted_2": RGBColor(148, 158, 170),
-            "chart_muted_3": RGBColor(206, 213, 222),
+            "chart_muted_2": RGBColor(144, 154, 166),
+            "chart_muted_3": RGBColor(186, 194, 204),
         }
     )
 
@@ -993,6 +993,11 @@ def _style_highlight_category_label(
     pt_dl = series.points[category_idx].data_label
     pt_dl.position = position
     _set_chart_font(pt_dl.font, "text_dark", font_pt=SlideMaster.FONT_PT_LABEL, bold=True)
+    d_lbl = pt_dl._get_or_add_dLbl()
+    if (show_val := d_lbl.find(qn("c:showVal"))) is not None:
+        show_val.set("val", "1")
+    else:
+        d_lbl.append(parse_xml(f'<c:showVal {nsdecls("c")} val="1"/>'))
     if white_bg:
         _apply_label_white_fill(pt_dl)
 

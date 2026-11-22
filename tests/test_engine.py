@@ -561,6 +561,39 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
                         ), tid
 
 
+def test_chart_highlight_only_category_label_xml() -> None:
+    """Verify highlight_only category mode sets ser dLbls showVal=0 and target dLbl showVal=1."""
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
+    ShapeBuilder.add_chart(
+        slide,
+        XL_CHART_TYPE.BAR_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        ("A", "B", "C"),
+        (("S1", (10.0, 20.0, 30.0)),),
+        ChartStyle(
+            series_colors=("chart_muted_1",),
+            data_label_mode="highlight_only",
+            highlight_category_index=1,
+        ),
+    )
+    buf = io.BytesIO()
+    prs.save(buf)
+    chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(buf) as zf:
+        root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
+    ser_dls = root.find(".//c:ser/c:dLbls", chart_ns)
+    assert ser_dls is not None
+    ser_show_val = ser_dls.find("c:showVal", chart_ns)
+    assert ser_show_val is not None and ser_show_val.attrib.get("val") == "0"
+    pt_dls = ser_dls.findall("c:dLbl", chart_ns)
+    assert len(pt_dls) == 1
+    pt_idx = pt_dls[0].find("c:idx", chart_ns)
+    pt_show_val = pt_dls[0].find("c:showVal", chart_ns)
+    assert pt_idx is not None and pt_idx.attrib.get("val") == "1"
+    assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
+
+
 # ======================================================================
 # 5. Reverse Calculation Invariants
 # ======================================================================
