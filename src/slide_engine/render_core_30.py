@@ -26,6 +26,7 @@ MAX_CATEGORIES: Final[int] = 12
 MAX_BAR_CATEGORIES: Final[int] = 6
 MAX_SERIES: Final[int] = 4
 SINGLE_SERIES_COUNT: Final[int] = 1
+MAX_ALL_LABELS_POINTS: Final[int] = 12
 
 
 class ChartSeries(BasePayload):
@@ -69,12 +70,12 @@ class Core30Payload(BasePayload):
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
-        description="データラベル表示モード (all: 全表示, highlight_only: 強調対象のみ, none: 非表示。複数系列や7カテゴリ以上ではhighlight_only/none推奨)",
+        description="データラベル表示モード (all: 全表示 (複数系列時は総データ点数12以下のみ可), highlight_only: 強調対象のみ, none: 非表示。複数系列や7カテゴリ以上ではhighlight_only/none推奨)",
     )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
-        """Validate category bounds, series lengths, highlight targets, and label mode."""
+        """Validate category bounds, series lengths, and highlight targets."""
         cat_count = len(self.categories)
         if self.chart_type == "bar" and cat_count > MAX_BAR_CATEGORIES:
             raise ValueError(
@@ -104,6 +105,11 @@ class Core30Payload(BasePayload):
                 raise ValueError(
                     f"highlight_category_index ({self.highlight_category_index}) out of bounds."
                 )
+        return self
+
+    @model_validator(mode="after")
+    def validate_data_label_mode(self) -> Self:
+        """Validate data label mode against highlight selection and multi-series density."""
         if (
             self.data_label_mode == "highlight_only"
             and self.highlight_series_index is None
@@ -111,6 +117,15 @@ class Core30Payload(BasePayload):
         ):
             raise ValueError(
                 "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index."
+            )
+        total_points = len(self.categories) * len(self.series)
+        if (
+            self.data_label_mode == "all"
+            and len(self.series) > SINGLE_SERIES_COUNT
+            and total_points > MAX_ALL_LABELS_POINTS
+        ):
+            raise ValueError(
+                f"data_label_mode='all' on multi-series charts allows at most {MAX_ALL_LABELS_POINTS} total points, got {total_points}."
             )
         return self
 
@@ -194,11 +209,10 @@ def _resolve_series_colors(payload: Core30Payload) -> tuple[ColorKey, ...]:
 
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
     """Render a native OpenXML comparison or trend chart with optional unit header."""
-    chart_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
     ShapeBuilder.add_chart(
         slide=slide,
         chart_type=CHART_TYPE_MAP[payload.chart_type],
-        box=chart_box,
+        box=box,
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],
         style=ChartStyle(
@@ -206,5 +220,6 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
             data_label_mode=payload.data_label_mode,
             highlight_series_index=payload.highlight_series_index,
             highlight_category_index=payload.highlight_category_index,
+            unit=payload.unit,
         ),
     )

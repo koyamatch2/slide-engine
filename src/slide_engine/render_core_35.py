@@ -58,16 +58,16 @@ class Core35Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等)",
+        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等。母数は原則footnoteへ記載、単体全幅・短名時のみ 'FY22 (80億)' 形式で1行併記可)",
     )
     series: ImmutableSeq[CompositionSeries] = Field(
         min_length=MIN_SERIES,
         max_length=MAX_SERIES,
-        description="構成要素系列リスト (2〜4系列)",
+        description="構成要素系列リスト (2〜4系列。5%未満の極小セグメントは「その他」へ統合するか data_label_mode='highlight_only' を選択)",
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
-        description="強調表示する注力構成要素の系列インデックス (0始まり)",
+        description="強調表示する注力構成要素の系列インデックス (単一系列論点時のみ指定、原則0=最下段/最左端、両端のみ可・中段不可、2系列以上の論点時はNone)",
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
@@ -93,12 +93,16 @@ class Core35Payload(BasePayload):
                 raise ValueError(
                     f"Category '{self.categories[cat_idx]}' total ({col_total:g}) must be > 0."
                 )
-        if self.highlight_series_index is not None and self.highlight_series_index >= len(
-            self.series
-        ):
-            raise ValueError(
-                f"highlight_series_index ({self.highlight_series_index}) out of bounds."
-            )
+        if self.highlight_series_index is not None:
+            if self.highlight_series_index >= len(self.series):
+                raise ValueError(
+                    f"highlight_series_index ({self.highlight_series_index}) out of bounds."
+                )
+            if self.highlight_series_index not in (0, len(self.series) - 1):
+                raise ValueError(
+                    f"highlight_series_index ({self.highlight_series_index}) must be 0 or "
+                    f"{len(self.series) - 1} (baseline-aligned edge series only)."
+                )
         if self.data_label_mode == "highlight_only" and self.highlight_series_index is None:
             raise ValueError("data_label_mode='highlight_only' requires highlight_series_index.")
         return self
@@ -133,7 +137,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
 SPEC = TemplateSpec(
     payload_type=Core35Payload,
     description="100% Stacked Composition Chart",
-    summary_ja="100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・小数0/1桁対応)",
+    summary_ja="100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記必須)",
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
 )

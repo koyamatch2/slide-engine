@@ -511,6 +511,11 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
                 root = ET.fromstring(zf.read(name))
                 auto_title = root.find(".//c:autoTitleDeleted", chart_ns)
                 assert auto_title is not None and auto_title.attrib.get("val") == "1", tid
+                for ax_tag in ("c:catAx", "c:valAx"):
+                    for ax_el in root.findall(f".//{ax_tag}", chart_ns):
+                        for tick_tag in ("c:majorTickMark", "c:minorTickMark"):
+                            tick_el = ax_el.find(tick_tag, chart_ns)
+                            assert tick_el is not None and tick_el.attrib.get("val") == "none", tid
                 if (legend := root.find(".//c:legend", chart_ns)) is not None:
                     overlay = legend.find("c:overlay", chart_ns)
                     assert overlay is not None and overlay.attrib.get("val") == "0", tid
@@ -545,6 +550,14 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
                         assert ser_vals and all(
                             math.isclose(sum(col), 1.0, abs_tol=1e-9)
                             for col in zip(*ser_vals, strict=True)
+                        ), tid
+                        num_fmts = bar_chart.findall(".//c:dLbls/c:numFmt", chart_ns)
+                        assert num_fmts and all(
+                            fmt.attrib.get("formatCode", "").endswith(';""') for fmt in num_fmts
+                        ), tid
+                        cache_fmts = bar_chart.findall(".//c:numCache/c:formatCode", chart_ns)
+                        assert cache_fmts and all(
+                            fmt.text and not fmt.text.endswith(';""') for fmt in cache_fmts
                         ), tid
 
 
