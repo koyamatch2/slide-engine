@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
 
 from pptx import Presentation
 from pptx.slide import Slide
-from pptx.util import Inches, Length
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -59,18 +58,11 @@ class DeckGenerationSummary(TypedDict):
 
 _DEFAULT_BLANK_LAYOUT_INDEX: Final[int] = 6
 _MS_PER_SECOND: Final[float] = 1000.0
-_HEADER_RULE_OFFSET: Final[Length] = Inches(0.020)
 _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.MARGIN_LEFT,
     SlideMaster.MARGIN_TOP,
     SlideMaster.CONTENT_BOX.width,
     SlideMaster.HEADER_HEIGHT,
-)
-_HEADER_RULE_BOX: Final[BoundingBox] = BoundingBox(
-    SlideMaster.MARGIN_LEFT,
-    Length(SlideMaster.MARGIN_TOP + SlideMaster.HEADER_HEIGHT + _HEADER_RULE_OFFSET),
-    SlideMaster.CONTENT_BOX.width,
-    SlideMaster.RULE_THICKNESS,
 )
 
 
@@ -97,7 +89,7 @@ def render_standard_frame(
     lead: str | None,
     footnote: str | None,
 ) -> BoundingBox:
-    """Render header, divider rule, page number, and optional footer; return body box."""
+    """Render header, page number, and optional footer; return body box."""
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
         _HEADER_BOX,
@@ -121,7 +113,6 @@ def render_standard_frame(
             ),
         ),
     )
-    ShapeBuilder.add_rect(slide, _HEADER_RULE_BOX, "border")
     if footnote:
         ShapeBuilder.add_styled_textbox(
             slide,

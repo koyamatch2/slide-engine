@@ -119,7 +119,7 @@ CENTER_CARD_STYLE: Final[CardStyle] = CardStyle(
 )
 
 IMPACT_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="bg_light",
+    bg_color="border",
     border_color=None,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
     pad_x=SlideMaster.CARD_PADDING_X,
@@ -180,7 +180,7 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
         ParagraphSpec(
             item.impact_label,
             SlideMaster.FONT_PT_CAPTION,
-            "text_muted",
+            "text_dark",
             alignment=PP_ALIGN.CENTER,
             max_lines=1,
         ),

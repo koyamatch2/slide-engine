@@ -555,6 +555,7 @@ def _add_solid_shape(
     border_width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT,
 ) -> Any:
     shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
+    shape.shadow.inherit = False
     shape.fill.solid()
     shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
     shape.line.fill.background()
