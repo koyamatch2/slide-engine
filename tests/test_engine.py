@@ -503,7 +503,10 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
     if any(shape.has_chart for slide in prs.slides for shape in slide.shapes):
         chart_buf = io.BytesIO()
         prs.save(chart_buf)
-        chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+        chart_ns = {
+            "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+            "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+        }
         with zipfile.ZipFile(chart_buf) as zf:
             for name in sorted(zf.namelist()):
                 if not (name.startswith("ppt/charts/chart") and name.endswith(".xml")):
@@ -519,6 +522,16 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
                 if (legend := root.find(".//c:legend", chart_ns)) is not None:
                     overlay = legend.find("c:overlay", chart_ns)
                     assert overlay is not None and overlay.attrib.get("val") == "0", tid
+                val_del = root.find(".//c:valAx/c:delete", chart_ns)
+                if val_del is None or val_del.attrib.get("val") == "0":
+                    for d_lbls in root.findall(".//c:dLbls", chart_ns):
+                        sv = d_lbls.find("c:showVal", chart_ns)
+                        if sv is not None and sv.attrib.get("val") == "1":
+                            bg = d_lbls.find("c:spPr/a:solidFill/a:srgbClr", chart_ns)
+                            assert bg is not None and bg.attrib.get("val") == "FFFFFF", tid
+                    for d_lbl in root.findall(".//c:dLbl", chart_ns):
+                        bg = d_lbl.find("c:spPr/a:solidFill/a:srgbClr", chart_ns)
+                        assert bg is not None and bg.attrib.get("val") == "FFFFFF", tid
                 if (bar_chart := root.find(".//c:barChart", chart_ns)) is not None:
                     cat_crosses = root.find(".//c:catAx/c:crosses", chart_ns)
                     assert (

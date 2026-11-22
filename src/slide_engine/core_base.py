@@ -970,7 +970,7 @@ def _apply_data_labels(
 
 
 def _place_negative_line_labels_below(
-    series: Any, chart_type: XL_CHART_TYPE, *, bold: bool = False
+    series: Any, chart_type: XL_CHART_TYPE, *, bold: bool = False, white_bg: bool = False
 ) -> None:
     """Position data labels below markers for negative values on line charts."""
     if chart_type != XL_CHART_TYPE.LINE_MARKERS:
@@ -980,6 +980,8 @@ def _place_negative_line_labels_below(
             pt_dl = series.points[pt_idx].data_label
             pt_dl.position = XL_LABEL_POSITION.BELOW
             _set_chart_font(pt_dl.font, "text_dark", font_pt=SlideMaster.FONT_PT_LABEL, bold=bold)
+            if white_bg:
+                _apply_label_white_fill(pt_dl)
 
 
 def _style_highlight_category_label(
@@ -1030,7 +1032,9 @@ def _style_chart_data_labels(
                 white_bg=white_bg and not is_stacked,
                 bold=is_hl_series,
             )
-            _place_negative_line_labels_below(series, chart_type, bold=is_hl_series)
+            _place_negative_line_labels_below(
+                series, chart_type, bold=is_hl_series, white_bg=white_bg and not is_stacked
+            )
         if style.highlight_category_index is not None:
             _style_highlight_category_label(
                 chart.series[0],
@@ -1066,7 +1070,9 @@ def _style_chart_data_labels(
         white_bg=white_bg and not is_stacked,
         bold=True,
     )
-    _place_negative_line_labels_below(chart.series[hl_idx], chart_type, bold=True)
+    _place_negative_line_labels_below(
+        chart.series[hl_idx], chart_type, bold=True, white_bg=white_bg and not is_stacked
+    )
 
 
 def _validate_chart_inputs(
@@ -1484,7 +1490,7 @@ class ShapeBuilder:
             axis_number_format=axis_number_format,
         )
         _style_chart_series(chart, chart_type, style, category_count=len(categories))
-        white_bg = chart_type in _CLUSTERED_BAR_CHART_TYPES and not hides_val_axis
+        white_bg = not hides_val_axis
         _style_chart_data_labels(
             chart, chart_type, style, number_format=label_number_format, white_bg=white_bg
         )
