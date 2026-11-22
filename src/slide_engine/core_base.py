@@ -381,8 +381,8 @@ class SlideMaster:
     FONT_FAMILY_SECONDARY: Final[FontFamily] = "Arial"
     FONT_WIDTH_RATIO_SECONDARY: Final[float] = 0.60
 
-    FONT_PT_COVER_TITLE: Final[float] = 32.0
-    FONT_PT_COVER_SUB: Final[float] = 16.0
+    FONT_PT_COVER_TITLE: Final[float] = 40.0
+    FONT_PT_COVER_SUB: Final[float] = 22.0
     FONT_PT_SLIDE_TITLE: Final[float] = 24.0
     FONT_PT_LEAD: Final[float] = 16.0
     FONT_PT_CARD_TITLE: Final[float] = 14.0

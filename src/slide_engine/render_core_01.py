@@ -13,7 +13,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
@@ -24,16 +23,27 @@ if TYPE_CHECKING:
 class Core01Payload(BasePayload):
     """Payload for Cover slide (CORE-01)."""
 
-    title: SafeText = Field(description="表紙メインタイトル")
-    subtitle: SafeText | None = Field(default=None, description="表紙サブタイトル (1行厳守)")
-    presenter: SafeText | None = Field(default=None, description="発表者・所属部署名")
+    title: SafeText = Field(
+        description="表紙メインタイトル (1行厳守)",
+    )
+    subtitle: SafeText | None = Field(
+        default=None,
+        description="表紙サブタイトル・対象スコープ (1行厳守)",
+    )
+    presenter: SafeText | None = Field(
+        default=None,
+        description="発表者・所属部署名 (1行厳守)",
+        json_schema_extra={"quota": [36, 28]},
+    )
     date_str: SafeText | None = Field(
-        default=None, description="発表日付・版数表記", json_schema_extra={"quota": [20, 14]}
+        default=None,
+        description="発表日付・版数表記 (1行厳守)",
+        json_schema_extra={"quota": [30, 24]},
     )
     confidentiality: SafeText | None = Field(
         default=None,
         description="機密区分・配布制限表記 (社外秘等・1行厳守)",
-        json_schema_extra={"quota": [24, 18]},
+        json_schema_extra={"quota": [25, 20]},
     )
 
 
@@ -41,7 +51,7 @@ _SAMPLE_CORE01: dict[str, Any] = {
     "title": "次世代統合データ基盤刷新計画",
     "subtitle": "中期経営計画における基幹系データベース統合設計書",
     "presenter": "デジタル変革推進本部",
-    "date_str": "2026年11月1日",
+    "date_str": "2026年11月1日  Ver.1.2",
     "confidentiality": "社外秘 / CONFIDENTIAL",
 }
 
@@ -55,21 +65,24 @@ SPEC = TemplateSpec(
     layout_type="cover",
 )
 
-CONFIDENTIALITY_HEIGHT: Final[Length] = Inches(0.280)
-COVER_BLOCK_HEIGHT: Final[Length] = Inches(3.200)
-COVER_ACCENT_WIDTH: Final[Length] = Inches(0.100)
+COVER_INSET_X: Final[Length] = Inches(1.300)
+COVER_ACCENT_WIDTH: Final[Length] = Inches(0.200)
 COVER_ACCENT_GAP: Final[Length] = Inches(0.350)
-TITLE_HEIGHT: Final[Length] = Inches(2.050)
-DIVIDER_GAP_TOP: Final[Length] = Inches(0.200)
-DIVIDER_WIDTH: Final[Length] = Inches(1.600)
-DIVIDER_HEIGHT: Final[Length] = Inches(0.035)
-DIVIDER_GAP_BOTTOM: Final[Length] = Inches(0.220)
+TITLE_HEIGHT: Final[Length] = Inches(1.300)
+META_HEIGHT: Final[Length] = Inches(0.600)
+COVER_BLOCK_HEIGHT: Final[Length] = Length(
+    TITLE_HEIGHT
+    + SlideMaster.GRID_GAP
+    + SlideMaster.RULE_THICKNESS
+    + SlideMaster.GRID_GAP
+    + META_HEIGHT
+)
 
 
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
     """Render presentation cover slide elements within the target bounding box."""
     if payload.confidentiality:
-        conf_box = BoundingBox(box.left, box.top, box.width, CONFIDENTIALITY_HEIGHT)
+        conf_box = BoundingBox(box.left, box.top, box.width, SlideMaster.FOOTNOTE_HEIGHT)
         ShapeBuilder.add_styled_textbox(
             slide,
             conf_box,
@@ -77,25 +90,15 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 payload.confidentiality,
                 SlideMaster.FONT_PT_CAPTION,
                 "text_muted",
-                bold=True,
                 alignment=PP_ALIGN.RIGHT,
                 max_lines=1,
             ),
         )
-    block_box = box.center_vertical(COVER_BLOCK_HEIGHT)
+    block_box = box.inset(COVER_INSET_X, Length(0)).center_vertical(COVER_BLOCK_HEIGHT)
     accent_bar, content_col = block_box.split_horizontal_left(COVER_ACCENT_WIDTH, COVER_ACCENT_GAP)
     ShapeBuilder.add_rect(slide, accent_bar, "primary")
 
-    title_box, lower_area = content_col.split_vertical_top(TITLE_HEIGHT, DIVIDER_GAP_TOP)
-    div_row, meta_area = lower_area.split_vertical_top(DIVIDER_HEIGHT, DIVIDER_GAP_BOTTOM)
-    divider_box = BoundingBox(
-        div_row.left,
-        div_row.top,
-        clamp_length(DIVIDER_WIDTH, max_val=div_row.width),
-        DIVIDER_HEIGHT,
-    )
-    ShapeBuilder.add_rect(slide, divider_box, "accent")
-
+    title_box, lower_area = content_col.split_vertical_top(TITLE_HEIGHT, SlideMaster.GRID_GAP)
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
         title_box,
@@ -105,30 +108,43 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 SlideMaster.FONT_PT_COVER_TITLE,
                 "primary",
                 bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_COVER_PT,
-                max_lines=2,
+                space_after_pt=SlideMaster.SPACE_AFTER_COVER_PT if payload.subtitle else None,
+                max_lines=1,
                 is_heading=True,
             ),
             ParagraphSpec(
                 payload.subtitle,
                 SlideMaster.FONT_PT_COVER_SUB,
-                "secondary",
+                "text_dark",
+                bold=True,
                 max_lines=1,
             ),
         ],
         vertical_anchor=MSO_ANCHOR.BOTTOM,
     )
-    if meta_parts := [p for p in (payload.presenter, payload.date_str) if p]:
+    if payload.presenter or payload.date_str:
+        div_row, meta_area = lower_area.split_vertical_top(
+            SlideMaster.RULE_THICKNESS, SlideMaster.GRID_GAP
+        )
+        ShapeBuilder.add_rect(slide, div_row, "border")
         ShapeBuilder.add_styled_paragraph_stack(
             slide,
             meta_area,
             [
                 ParagraphSpec(
-                    "  |  ".join(meta_parts),
-                    SlideMaster.FONT_PT_LABEL,
-                    "text_muted",
+                    payload.presenter,
+                    SlideMaster.FONT_PT_LEAD,
+                    "text_dark",
                     bold=True,
+                    space_after_pt=(SlideMaster.SPACE_AFTER_TITLE_PT if payload.date_str else None),
                     max_lines=1,
-                )
+                ),
+                ParagraphSpec(
+                    payload.date_str,
+                    SlideMaster.FONT_PT_CARD_TITLE,
+                    "text_muted",
+                    max_lines=1,
+                ),
             ],
+            vertical_anchor=MSO_ANCHOR.TOP,
         )
