@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Self
@@ -14,6 +15,7 @@ from pydantic import Field, PositiveInt, model_validator
 from slide_engine.core_base import (
     BoundingBox,
     CardStyle,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -39,9 +41,7 @@ class RoadmapItem(BasePayload):
     end_period: PositiveInt = Field(
         le=MAX_PERIODS, description="終了期間インデックス (1始まり・start_period以上)"
     )
-    is_highlighted: bool = Field(
-        default=False, description="重要マイルストーン・クリティカルパス強調フラグ"
-    )
+    is_highlighted: bool = Field(default=False, description="重要施策・クリティカルパス強調フラグ")
 
     @model_validator(mode="after")
     def validate_period_order(self) -> Self:
@@ -222,7 +222,21 @@ HEADER_TEXT_PAD_Y: Final[Length] = Inches(0.040)
 TRACK_NAME_MAX_LINES: Final[int] = 2
 BAR_MAX_LINES: Final[int] = 2
 
-TRACK_CARD_STYLE: Final[CardStyle] = CardStyle(vertical_anchor=MSO_ANCHOR.MIDDLE)
+
+@dataclass(frozen=True, slots=True)
+class _BarStyle:
+    """Visual style tokens for standard vs. highlighted roadmap schedule bars."""
+
+    card_style: CardStyle
+    text_color: ColorKey
+    bold: bool
+
+
+TRACK_CARD_STYLE: Final[CardStyle] = CardStyle(
+    bg_color=None,
+    border_color=None,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
 HEADER_CELL_STYLE: Final[CardStyle] = CardStyle(
     bg_color="primary",
     border_color=None,
@@ -230,21 +244,31 @@ HEADER_CELL_STYLE: Final[CardStyle] = CardStyle(
     pad_x=BAR_TEXT_PAD_X,
     pad_y=HEADER_TEXT_PAD_Y,
 )
-BAR_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
+BAR_STYLES: Final[Mapping[bool, _BarStyle]] = MappingProxyType(
     {
-        True: CardStyle(
-            bg_color="accent",
-            border_color=None,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-            pad_x=BAR_TEXT_PAD_X,
-            pad_y=BAR_TEXT_PAD_Y,
+        True: _BarStyle(
+            card_style=CardStyle(
+                bg_color="accent",
+                border_color="accent",
+                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=BAR_TEXT_PAD_X,
+                pad_y=BAR_TEXT_PAD_Y,
+            ),
+            text_color="text_light",
+            bold=True,
         ),
-        False: CardStyle(
-            bg_color="secondary",
-            border_color=None,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-            pad_x=BAR_TEXT_PAD_X,
-            pad_y=BAR_TEXT_PAD_Y,
+        False: _BarStyle(
+            card_style=CardStyle(
+                bg_color="highlight_bg",
+                border_color="secondary_light",
+                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=BAR_TEXT_PAD_X,
+                pad_y=BAR_TEXT_PAD_Y,
+            ),
+            text_color="primary",
+            bold=False,
         ),
     }
 )
@@ -257,14 +281,13 @@ def _render_header_row(
     periods: Sequence[str],
     slot_cols: Sequence[BoundingBox],
 ) -> None:
-    """Render top-left corner header and horizontal period header slots."""
-    header_cells: list[tuple[BoundingBox, str | None]] = [
-        (corner_box, track_header),
-        *(
-            (BoundingBox(col.left, corner_box.top, col.width, corner_box.height), label)
-            for label, col in zip(periods, slot_cols, strict=True)
-        ),
+    """Render optional top-left corner header and horizontal period header slots."""
+    header_cells: list[tuple[BoundingBox, str]] = [
+        (BoundingBox(col.left, corner_box.top, col.width, corner_box.height), label)
+        for label, col in zip(periods, slot_cols, strict=True)
     ]
+    if track_header is not None:
+        header_cells.insert(0, (corner_box, track_header))
     for cell_box, text in header_cells:
         ShapeBuilder.add_styled_card(
             slide,
@@ -289,7 +312,7 @@ def _render_track_row(
     track: RoadmapTrack,
     slot_cols: Sequence[BoundingBox],
 ) -> None:
-    """Render one workstream label card, empty period slots, and non-overlapping schedule bars."""
+    """Render one workstream label card and non-overlapping schedule bars."""
     label_area, _ = row_box.split_horizontal_left(TRACK_LABEL_WIDTH, TRACK_COL_GAP)
     accent_box, card_box = label_area.split_horizontal_left(TRACK_ACCENT_WIDTH, Length(0))
     ShapeBuilder.add_rect(slide, accent_box, "primary")
@@ -309,16 +332,6 @@ def _render_track_row(
         style=TRACK_CARD_STYLE,
     )
 
-    occupied = {
-        slot_idx
-        for item in track.items
-        for slot_idx in range(item.start_period - 1, item.end_period)
-    }
-    for slot_idx, col in enumerate(slot_cols):
-        if slot_idx not in occupied:
-            empty_box = BoundingBox(col.left, row_box.top, col.width, row_box.height)
-            ShapeBuilder.add_rect(slide, empty_box, "bg_light")
-
     bar_h = Length(int(row_box.height - BAR_INSET_Y * 2))
     bar_top = Length(int(row_box.top + (row_box.height - bar_h) / 2))
     for item in track.items:
@@ -330,20 +343,21 @@ def _render_track_row(
             Length(int(end_col.right - start_col.left)),
             bar_h,
         )
+        bar_style = BAR_STYLES[item.is_highlighted]
         ShapeBuilder.add_styled_card(
             slide,
             bar_box,
             (
                 ParagraphSpec(
                     item.label,
-                    SlideMaster.FONT_PT_CAPTION,
-                    "text_light",
-                    bold=True,
+                    SlideMaster.FONT_PT_LABEL,
+                    bar_style.text_color,
+                    bold=bar_style.bold,
                     alignment=PP_ALIGN.CENTER,
                     max_lines=BAR_MAX_LINES,
                 ),
             ),
-            style=BAR_CARD_STYLES[item.is_highlighted],
+            style=bar_style.card_style,
         )
 
 
@@ -355,7 +369,22 @@ def render_core_25(slide: Slide, payload: Core25Payload, box: BoundingBox) -> No
 
     _render_header_row(slide, corner_box, payload.track_header, payload.periods, slot_cols)
 
+    num_tracks = len(payload.tracks)
     row_gap = clamp_length(TRACK_ROW_GAP, max_val=tracks_area.height * SlideMaster.MAX_GAP_Y_RATIO)
-    track_rows = tracks_area.sub_grid(len(payload.tracks), 1, Inches(0), row_gap)
-    for track, row_box in zip(payload.tracks, track_rows, strict=True):
+    used_h = clamp_length(
+        int(SlideMaster.TABLE_ROW_MAX_HEIGHT) * num_tracks + int(row_gap) * (num_tracks - 1),
+        max_val=tracks_area.height,
+    )
+    active_tracks_area = BoundingBox(tracks_area.left, tracks_area.top, tracks_area.width, used_h)
+    track_rows = active_tracks_area.sub_grid(num_tracks, 1, Length(0), row_gap)
+    rule_offset_y = Length((int(row_gap) - int(SlideMaster.RULE_THICKNESS)) // 2)
+    for idx, (track, row_box) in enumerate(zip(payload.tracks, track_rows, strict=True)):
         _render_track_row(slide, row_box, track, slot_cols)
+        if idx < num_tracks - 1:
+            rule_box = BoundingBox(
+                row_box.left,
+                Length(row_box.bottom + rule_offset_y),
+                row_box.width,
+                SlideMaster.RULE_THICKNESS,
+            )
+            ShapeBuilder.add_rect(slide, rule_box, "border")
