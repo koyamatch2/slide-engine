@@ -454,7 +454,11 @@
       "footnote": "出典: 社内データ基盤統括部 (CORE-40 サンプル)",
       "payload": {
         "x_axis_label": "実現容易性",
+        "x_axis_low": "低",
+        "x_axis_high": "高",
         "y_axis_label": "戦略貢献度",
+        "y_axis_low": "低",
+        "y_axis_high": "高",
         "top_left": {
           "title": "重点投資",
           "points": [
@@ -470,7 +474,7 @@
           "points": [
             "全社展開：直ちに実行するコア施策の推進",
             "リアルタイム化：主要業務KPIの即時可視化",
-            "リードタイム半減：意思決定の50%短縮達成"
+            "業務標準化：意思決定プロセスの統一"
           ],
           "badge": "P0",
           "is_highlighted": true

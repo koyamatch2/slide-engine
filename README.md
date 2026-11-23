@@ -164,7 +164,7 @@ docker compose run --rm engine \
 | `CORE-25` | Timeline / Roadmap | 不可 | 横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行) |
 | `CORE-30` | Native Comparison & Trend Chart | 対応 | OpenXML 縦棒・横棒・折れ線グラフ (縦棒/折れ線1〜12カテゴリ・横棒1〜6カテゴリ・1〜4系列・系列または単一系列カテゴリ強調) |
 | `CORE-35` | 100% Stacked Composition Chart | 対応 | 100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記必須) |
-| `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸ラベル付き4象限ポジショニングマップ (各象限1〜3点箇条書き) |
+| `CORE-40` | 2x2 Matrix | 不可 | 縦軸・横軸（両極ラベル可変）付き4象限マトリクス (各象限1〜3点箇条書き・強調は最大1象限) |
 | `CORE-50` | Visual Guide Frame | 対応 (40%可) | 手動図解・スクショ貼付用ガイド枠＋下部キャプション |
 | `CORE-60` | KPI Summary Cards | 対応 | 重要指標ビッグナンバー並列カード (2〜4枚、定例ダッシュボードは50:50左右分割を標準推奨) |
 | `CORE-70` | Comparison Box | 不可 | 観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点) |
