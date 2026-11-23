@@ -4,19 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
     CardStyle,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 type HighlightSide = Literal["none", "left", "right"]
+type HeaderRole = Literal["accent", "muted", "neutral"]
 
 
 class ComparisonRow(BasePayload):
@@ -44,56 +45,22 @@ class Core70Payload(BasePayload):
         min_length=2, max_length=5, description="観点別の対比行リスト (2〜5観点)"
     )
     highlight_side: HighlightSide = Field(
-        default="right", description="強調表示する比較列 (right, left, none)"
+        default="right",
+        description="強調表示する比較列 (right, left, none・left指定時はshow_transition_arrow=False必須)",
     )
     show_transition_arrow: bool = Field(
-        default=True, description="行ごとの中央遷移矢印を表示するか (Falseで中立比較)"
+        default=True,
+        description="行ごとの中央遷移矢印を表示するか (Falseで中立比較・highlight_side='left'との併用不可)",
     )
 
-
-_BASE_ROWS: list[dict[str, str]] = [
-    {
-        "axis": "データ連携方式",
-        "left_text": "手動バッチ：部門ごとの夜間処理により集計が翌朝以降に遅延",
-        "right_text": "リアルタイム：イベント駆動APIによる全社自動連携の確立",
-    },
-    {
-        "axis": "基盤保守コスト",
-        "left_text": "個別最適：オンプレミス環境維持に年間保守工数の7割を消費",
-        "right_text": "クラウド統合：マネージド化により運用・保守コストを40%削減",
-    },
-    {
-        "axis": "ガバナンス統制",
-        "left_text": "権限分散：部署別に定義が分断され全社横断の監査追跡が困難",
-        "right_text": "一元管理：統合カタログと共通権限によるリアルタイム監査対応",
-    },
-    {
-        "axis": "スケーラビリティ",
-        "left_text": "帯域逼迫：繁忙期ピーク時に処理が遅延し新規施策の展開を阻害",
-        "right_text": "弾力確保：オートスケール構成により需要変動へ即応する基盤",
-    },
-    {
-        "axis": "AI活用基盤",
-        "left_text": "データ分断：非構造データと業務マスタが乖離し前処理が停滞",
-        "right_text": "レイク直結：整備済み統合基盤から新規AIユースケースを即時展開",
-    },
-]
-
-
-def _comparison_sample(
-    num_rows: int,
-    *,
-    highlight_side: HighlightSide = "right",
-    show_transition_arrow: bool = True,
-) -> dict[str, Any]:
-    return {
-        "axis_header": "比較観点",
-        "left_header": "現状課題 (As-Is)",
-        "right_header": "理想姿 (To-Be)",
-        "rows": _BASE_ROWS[:num_rows],
-        "highlight_side": highlight_side,
-        "show_transition_arrow": show_transition_arrow,
-    }
+    @model_validator(mode="after")
+    def validate_transition_consistency(self) -> Self:
+        """Reject contradictory left-side highlight combined with a rightward transition arrow."""
+        if self.show_transition_arrow and self.highlight_side == "left":
+            raise ValueError(
+                "show_transition_arrow=True cannot be combined with highlight_side='left'."
+            )
+        return self
 
 
 SPEC = TemplateSpec(
@@ -101,16 +68,47 @@ SPEC = TemplateSpec(
     supports_split=False,
     description="Comparison Box",
     summary_ja="観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点)",
-    sample_payload=_comparison_sample(5),
+    sample_payload={
+        "axis_header": "比較観点",
+        "left_header": "現状課題 (As-Is)",
+        "right_header": "理想姿 (To-Be)",
+        "rows": [
+            {
+                "axis": "データ連携方式",
+                "left_text": "手動バッチ：部門ごとの夜間処理により集計が翌朝以降に遅延",
+                "right_text": "リアルタイム：イベント駆動APIによる全社自動連携の確立",
+            },
+            {
+                "axis": "基盤保守コスト",
+                "left_text": "個別最適：オンプレミス環境維持に年間保守工数の7割を消費",
+                "right_text": "クラウド統合：マネージド化により運用・保守コストを40%削減",
+            },
+            {
+                "axis": "ガバナンス統制",
+                "left_text": "権限分散：部署別の定義分断により全社監査追跡が困難",
+                "right_text": "一元管理：統合カタログと共通権限によるリアルタイム監査対応",
+            },
+            {
+                "axis": "スケーラビリティ",
+                "left_text": "帯域逼迫：ピーク時に処理が遅延し新規施策展開を阻害",
+                "right_text": "弾力確保：オートスケール構成により需要変動へ即応する基盤",
+            },
+            {
+                "axis": "AI活用基盤",
+                "left_text": "データ分断：非構造データと業務マスタが乖離し前処理が停滞",
+                "right_text": "レイク直結：整備済み統合基盤から新規AIユースケースを即時展開",
+            },
+        ],
+        "highlight_side": "right",
+        "show_transition_arrow": True,
+    },
 )
 
 HEADER_HEIGHT: Final[Length] = Inches(0.420)
-HEADER_GAP: Final[Length] = Inches(0.120)
 HEADER_PAD_Y: Final[Length] = Inches(0.050)
 AXIS_COL_WIDTH: Final[Length] = Inches(2.000)
 AXIS_COL_GAP: Final[Length] = Inches(0.140)
 ARROW_GAP: Final[Length] = Inches(0.360)
-ROW_GAP: Final[Length] = Inches(0.120)
 MAX_ROW_HEIGHT: Final[Length] = Inches(1.250)
 ARROW_W: Final[Length] = Inches(0.180)
 ARROW_H: Final[Length] = Inches(0.280)
@@ -118,27 +116,45 @@ AXIS_MAX_LINES: Final[int] = 2
 CELL_MAX_LINES: Final[int] = 2
 
 CORNER_HEADER_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="primary",
+    bg_color=None,
     border_color=None,
+    bottom_rule_color="border",
     vertical_anchor=MSO_ANCHOR.MIDDLE,
     pad_x=SlideMaster.CARD_PADDING_X,
     pad_y=HEADER_PAD_Y,
 )
-HEADER_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
+HEADER_STYLES: Final[Mapping[HeaderRole, tuple[CardStyle, ColorKey]]] = MappingProxyType(
     {
-        True: CardStyle(
-            bg_color="accent",
-            border_color=None,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-            pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=HEADER_PAD_Y,
+        "accent": (
+            CardStyle(
+                bg_color="accent",
+                border_color=None,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=SlideMaster.CARD_PADDING_X,
+                pad_y=HEADER_PAD_Y,
+            ),
+            "text_light",
         ),
-        False: CardStyle(
-            bg_color="secondary",
-            border_color=None,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-            pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=HEADER_PAD_Y,
+        "muted": (
+            CardStyle(
+                bg_color="bg_light",
+                border_color=None,
+                bottom_rule_color="primary",
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=SlideMaster.CARD_PADDING_X,
+                pad_y=HEADER_PAD_Y,
+            ),
+            "text_dark",
+        ),
+        "neutral": (
+            CardStyle(
+                bg_color="primary",
+                border_color=None,
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+                pad_x=SlideMaster.CARD_PADDING_X,
+                pad_y=HEADER_PAD_Y,
+            ),
+            "text_light",
         ),
     }
 )
@@ -151,7 +167,7 @@ AXIS_CARD_STYLE: Final[CardStyle] = CardStyle(
 SIDE_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
         True: CardStyle(
-            bg_color="highlight_bg",
+            bg_color="accent_bg",
             border_color=None,
             bottom_rule_color="border",
             vertical_anchor=MSO_ANCHOR.MIDDLE,
@@ -166,29 +182,37 @@ SIDE_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
 )
 
 
-def _render_header_row(slide: Slide, header_box: BoundingBox, payload: Core70Payload) -> None:
+def _render_header_row(
+    slide: Slide, header_box: BoundingBox, payload: Core70Payload, col_gap: Length
+) -> None:
     """Render top axis corner header and left/right comparison column headers."""
     corner_box, hdr_pair = header_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
-    hdr_left, hdr_right = hdr_pair.sub_grid(1, 2, ARROW_GAP)
-    ShapeBuilder.add_styled_card(
-        slide,
-        corner_box,
-        (
-            ParagraphSpec(
-                payload.axis_header,
-                SlideMaster.FONT_PT_LABEL,
-                "text_light",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
+    hdr_left, hdr_right = hdr_pair.sub_grid(1, 2, col_gap)
+    if payload.axis_header is not None:
+        ShapeBuilder.add_styled_card(
+            slide,
+            corner_box,
+            (
+                ParagraphSpec(
+                    payload.axis_header,
+                    SlideMaster.FONT_PT_BODY,
+                    "text_muted",
+                    bold=True,
+                    is_heading=True,
+                ),
             ),
-        ),
-        style=CORNER_HEADER_STYLE,
-    )
+            style=CORNER_HEADER_STYLE,
+        )
     for hdr_box, text, side in (
         (hdr_left, payload.left_header, "left"),
         (hdr_right, payload.right_header, "right"),
     ):
+        role: HeaderRole = (
+            "neutral"
+            if payload.highlight_side == "none"
+            else ("accent" if payload.highlight_side == side else "muted")
+        )
+        card_style, text_color = HEADER_STYLES[role]
         ShapeBuilder.add_styled_card(
             slide,
             hdr_box,
@@ -196,31 +220,27 @@ def _render_header_row(slide: Slide, header_box: BoundingBox, payload: Core70Pay
                 ParagraphSpec(
                     text,
                     SlideMaster.FONT_PT_CARD_TITLE,
-                    "text_light",
+                    text_color,
                     bold=True,
                     alignment=PP_ALIGN.CENTER,
                     is_heading=True,
                 ),
             ),
-            style=HEADER_CARD_STYLES[payload.highlight_side == side],
+            style=card_style,
         )
 
 
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
     """Render horizontally aligned comparison rows paired by evaluation axis."""
-    header_box, rows_area = box.split_vertical_top(HEADER_HEIGHT, HEADER_GAP)
-    _render_header_row(slide, header_box, payload)
-
-    gap_y = clamp_length(ROW_GAP, max_val=rows_area.height * SlideMaster.MAX_GAP_Y_RATIO)
     num_rows = len(payload.rows)
-    used_h = clamp_length(
-        int(MAX_ROW_HEIGHT) * num_rows + int(gap_y) * (num_rows - 1),
-        max_val=rows_area.height,
-    )
-    active_area = BoundingBox(rows_area.left, rows_area.top, rows_area.width, used_h)
+    total_h = Length(int(HEADER_HEIGHT) + int(MAX_ROW_HEIGHT) * num_rows)
+    table_box = box.center_vertical(total_h)
+    header_box, rows_area = table_box.split_vertical_top(HEADER_HEIGHT, Length(0))
+    col_gap = ARROW_GAP if payload.show_transition_arrow else AXIS_COL_GAP
+    _render_header_row(slide, header_box, payload, col_gap)
 
     for row, row_box in zip(
-        payload.rows, active_area.sub_grid(num_rows, 1, Inches(0), gap_y), strict=True
+        payload.rows, rows_area.sub_grid(num_rows, 1, Length(0), Length(0)), strict=True
     ):
         axis_area, pair_area = row_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
         ShapeBuilder.add_styled_card(
@@ -229,7 +249,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
             [
                 ParagraphSpec(
                     row.axis,
-                    SlideMaster.FONT_PT_LABEL,
+                    SlideMaster.FONT_PT_BODY,
                     "primary",
                     bold=True,
                     max_lines=AXIS_MAX_LINES,
@@ -238,7 +258,7 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
             ],
             style=AXIS_CARD_STYLE,
         )
-        left_card, right_card = pair_area.sub_grid(1, 2, ARROW_GAP)
+        left_card, right_card = pair_area.sub_grid(1, 2, col_gap)
         for card_box, text, side in (
             (left_card, row.left_text, "left"),
             (right_card, row.right_text, "right"),
@@ -264,4 +284,4 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                 ARROW_W,
                 ARROW_H,
             )
-            ShapeBuilder.add_arrow(slide, arrow_box, "secondary", direction="right")
+            ShapeBuilder.add_arrow(slide, arrow_box, "text_muted", direction="right")
