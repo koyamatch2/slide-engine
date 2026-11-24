@@ -367,6 +367,8 @@ class SlideMaster:
     COVER_MARGIN_Y: Final[Length] = Inches(0.500)
     HEADER_HEIGHT: Final[Length] = Inches(1.240)
     HEADER_BODY_GAP: Final[Length] = Inches(0.160)
+    TAKEAWAY_HEIGHT: Final[Length] = Inches(0.620)
+    TAKEAWAY_GAP: Final[Length] = Inches(0.140)
     FOOTNOTE_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
     PAGE_NUMBER_WIDTH: Final[Length] = Inches(0.600)
@@ -456,15 +458,15 @@ class SlideMaster:
     FONT_FAMILY_SECONDARY: Final[FontFamily] = "Arial"
     FONT_WIDTH_RATIO_SECONDARY: Final[float] = 0.60
 
-    FONT_PT_COVER_TITLE: Final[float] = 40.0
+    FONT_PT_COVER_TITLE: Final[float] = 36.0
     FONT_PT_COVER_SUB: Final[float] = 22.0
     FONT_PT_SLIDE_TITLE: Final[float] = 24.0
     FONT_PT_LEAD: Final[float] = 16.0
     FONT_PT_CARD_TITLE: Final[float] = 14.0
     FONT_PT_BODY: Final[float] = 12.0
     FONT_PT_LABEL: Final[float] = 11.0
-    FONT_PT_TABLE_HEADER: Final[float] = 14.0
-    FONT_PT_TABLE_CELL: Final[float] = 14.0
+    FONT_PT_TABLE_HEADER: Final[float] = 12.0
+    FONT_PT_TABLE_CELL: Final[float] = 11.0
     FONT_PT_CAPTION: Final[float] = 10.0
     FONT_PT_FOOTER: Final[float] = 10.0
     FONT_PT_KPI_VALUE: Final[float] = 36.0

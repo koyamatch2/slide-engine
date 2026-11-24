@@ -175,6 +175,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
 
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
+    supports_takeaway=True,
     description="Native Comparison & Trend Chart",
     summary_ja="OpenXML 縦棒・横棒・折れ線グラフ (縦棒/折れ線1〜12カテゴリ・横棒1〜6カテゴリ・1〜4系列・系列または単一系列カテゴリ強調)",
     sample_payload=_PRIMARY_SAMPLE,

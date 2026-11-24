@@ -368,9 +368,17 @@ def _sample_for_mode(spec: TemplateSpec, mode: LayoutMode) -> Mapping[str, Any]:
     return spec.sample_payload if mode == "single" else spec.effective_secondary_payload
 
 
-def layout_box(spec: TemplateSpec, layout_mode: LayoutMode) -> BoundingBox:
+def layout_box(
+    spec: TemplateSpec, layout_mode: LayoutMode, *, with_takeaway: bool = False
+) -> BoundingBox:
     """Return the canonical bounding box for a template and layout mode."""
+    if with_takeaway and not spec.supports_takeaway:
+        raise ValueError("Template spec does not support takeaway band.")
     base_box = SlideMaster.CONTENT_BOX if spec.renders_header else SlideMaster.FULL_CONTENT_BOX
+    if with_takeaway:
+        base_box = base_box.split_vertical_bottom(
+            SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
+        )[0]
     if (split_cfg := _MODE_SPLITS[layout_mode]) is not None:
         weights, pane_idx = split_cfg
         return base_box.split_horizontal(*weights)[pane_idx]
@@ -381,12 +389,14 @@ def _calculate_field_limits(
     template_id: str,
     raw_payload: Mapping[str, Any],
     layout_mode: LayoutMode = "single",
+    *,
+    with_takeaway: bool = False,
 ) -> tuple[FieldLimit, ...]:
     """Reverse-calculate field limits by observing a template render for the given layout mode."""
     spec = get_template_registry()[template_id]
     if layout_mode not in modes_for_spec(spec):
         raise ValueError(f"Template '{template_id}' does not support layout mode '{layout_mode}'.")
-    box = layout_box(spec, layout_mode)
+    box = layout_box(spec, layout_mode, with_takeaway=with_takeaway)
     base_obj = spec.payload_type.model_validate(raw_payload)
     metas = extract_field_metadata(spec.payload_type)
     expected_paths = {path for path, meta in metas.items() if meta.is_text}
@@ -419,6 +429,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
             _encode_marker("title"),
             _encode_marker("lead"),
             _encode_marker("footnote"),
+            takeaway=_encode_marker("takeaway"),
         ),
         "CORE-COMMON",
         "single",
@@ -427,7 +438,18 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
         for mode in modes_for_spec(spec):
-            all_limits.extend(_calculate_field_limits(tid, _sample_for_mode(spec, mode), mode))
+            sample = _sample_for_mode(spec, mode)
+            base_limits = _calculate_field_limits(tid, sample, mode)
+            if spec.supports_takeaway:
+                tk_limits = _calculate_field_limits(tid, sample, mode, with_takeaway=True)
+                base_sigs = [(lim.field_path, lim.max_chars, lim.rec_chars) for lim in base_limits]
+                tk_sigs = [(lim.field_path, lim.max_chars, lim.rec_chars) for lim in tk_limits]
+                if tk_sigs != base_sigs:
+                    raise ValueError(
+                        f"Template '{tid}' ({mode}) limits changed under takeaway band: "
+                        f"{base_sigs} != {tk_sigs}."
+                    )
+            all_limits.extend(base_limits)
     return tuple(all_limits)
 
 
@@ -435,6 +457,7 @@ def _catalog_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
     return [
         f"| `{tid}` | {registry[tid].description} | "
         f"{'対応 (40%可)' if registry[tid].supports_narrow_pane else ('対応' if registry[tid].supports_split else '不可')} | "
+        f"{'対応' if registry[tid].supports_takeaway else '不可'} | "
         f"{registry[tid].summary_ja} |"
         for tid in sorted(registry, key=natural_sort_key)
     ]
@@ -451,8 +474,8 @@ def _sync_markdown_catalog(markdown_text: str, registry: Mapping[str, TemplateSp
         [
             _CATALOG_START,
             f"登録テンプレート数: **{len(registry)}種**（`src/slide_engine/render_core_*.py` から自動同期）\n",
-            "| ID | テンプレート名 | 左右分割 | 用途・構造制約 |",
-            "| :--- | :--- | :---: | :--- |",
+            "| ID | テンプレート名 | 左右分割 | 下段帯 | 用途・構造制約 |",
+            "| :--- | :--- | :---: | :---: | :--- |",
             *_catalog_rows(registry),
             _CATALOG_END,
         ]
@@ -466,10 +489,13 @@ def _generate_rules_markdown(
     registry: Mapping[str, TemplateSpec], all_limits: Sequence[FieldLimit]
 ) -> str:
     hdr = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
-    t_lim, l_lim, f_lim = hdr["title"], hdr["lead"], hdr["footnote"]
+    t_lim, l_lim, f_lim, tk_lim = hdr["title"], hdr["lead"], hdr["footnote"], hdr["takeaway"]
     body_box = SlideMaster.CONTENT_BOX
     body_w_in = body_box.width.inches
     body_h_in = body_box.height.inches
+    tk_body_h_in = body_box.split_vertical_bottom(
+        SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
+    )[0].height.inches
     no_hdr = [
         f"`{t}`" for t in sorted(registry, key=natural_sort_key) if not registry[t].renders_header
     ]
@@ -480,6 +506,12 @@ def _generate_rules_markdown(
         f"`{t}`" for t in sorted(registry, key=natural_sort_key) if registry[t].supports_narrow_pane
     ]
     narrow_note = f"（{', '.join(narrow_tids)} 等）" if narrow_tids else ""
+    takeaway_tids = [
+        f"`{t}`" for t in sorted(registry, key=natural_sort_key) if registry[t].supports_takeaway
+    ]
+    takeaway_note = (
+        f"{', '.join(takeaway_tids)} に対応" if takeaway_tids else "対応テンプレートなし"
+    )
     layout_labels: dict[LayoutMode, str] = {
         "single": "単体全幅 (100%)",
         "split_wide": "左右分割・広 (60%)",
@@ -492,16 +524,17 @@ def _generate_rules_markdown(
         "開発ツール（`src/slide_engine/devtools.py`）により、テンプレートの幾何寸法および固定フォントサイズから数学的に自動逆算された単一情報源（SSOT）である。",
         "\n---\n",
         "## 1. 執筆基本原則（LLM Prompting Guidelines）\n",
-        f"1. **スライド共通フレーム（title, lead, footnote）の厳格遵守{no_hdr_note}:**",
+        f"1. **スライド共通フレーム（title, lead, footnote, takeaway）の厳格遵守{no_hdr_note}:**",
         f"   - **`title`（スライド主題タイトル / {t_lim.font_pt:g}pt・必須）:** 上限 **{t_lim.rec_chars}** 字（**1行厳守**）。スライドの主題・論点を端的な体言止めまたは短い名詞句で1行以内に提示せよ（`lead` との主語・表現重複禁止）。",
         f"   - **`lead`（スライド結論・リード文 / {l_lim.font_pt:g}pt・必須）:** 上限 **{l_lim.rec_chars}** 字（**2行以内**）。So What（結論）＋定量根拠を2行以内で明確に提示せよ。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
+        f"   - **`takeaway`（下段示唆・次アクション帯 / {tk_lim.font_pt:g}pt・任意 / {takeaway_note}）:** 上限 **{tk_lim.rec_chars}** 字（**2行以内**）。上部 `lead` の単なる言い換えは禁止とし、図表から導かれる次アクション・示唆・意思決定事項を「要点見出し：具体的行動」形式で記載せよ（左右分割時は両ペインとも対応時のみ使用可）。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (
             f"   各フィールドには見出し安全率{_HEADING_SAFETY:.0%}、"
             f"本文/セル安全率{_BODY_SAFETY:.0%}を適用した枠溢れ防止の厳守上限文字数が定義されている。"
             "テキストは必ずこの上限文字数以内に収め、可読性と余白（ホワイトスペース）確保のため原則として上限の 7〜8 割程度を目安に簡潔に要約・執筆せよ。"
-            f"標準フレーム（ヘッダー・フッター）配置時の実効ボディ領域（幅 {body_w_in:.3f} in × 高 {body_h_in:.3f} in）に基づき安全に逆算されている。"
+            f"標準フレーム（ヘッダー・フッター）配置時の実効ボディ領域（幅 {body_w_in:.3f} in × 高 {body_h_in:.3f} in、`takeaway` 併用時は高 {tk_body_h_in:.3f} in）に基づき安全に逆算されている。"
         ),
         "3. **体言止めと箇条書き・リードイン強調の徹底:**",
         (
@@ -526,8 +559,8 @@ def _generate_rules_markdown(
         ),
         "\n---\n",
         f"## 2. テンプレート一覧カタログ（厳選{len(registry)}種）\n",
-        "| ID | テンプレート名 | 左右分割 | 概要・用途 |",
-        "| :--- | :--- | :---: | :--- |",
+        "| ID | テンプレート名 | 左右分割 | 下段帯 | 概要・用途 |",
+        "| :--- | :--- | :---: | :---: | :--- |",
         *_catalog_rows(registry),
         "\n---\n",
         "## 3. フィールド別上限文字数一覧（逆算マスターテーブル）\n",
@@ -566,6 +599,11 @@ def _build_deck(
                 footnote=f"出典: 社内データ基盤統括部 ({tid} サンプル)"
                 if spec.renders_header
                 else None,
+                takeaway=(
+                    "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。"
+                    if spec.supports_takeaway
+                    else None
+                ),
                 payload=payload_fn(tid, spec, "single"),
             )
         )
@@ -605,6 +643,11 @@ def _build_deck(
                 title=f"{tag}: {left_tid} × {right_tid}",
                 lead=f"{left_spec.description} と {right_spec.description} を並列配置し、{ratio} 比率で比較・示唆の伝達効率を高める。",
                 footnote=f"出典: {tag}レイアウト ({left_tid} × {right_tid})",
+                takeaway=(
+                    "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。"
+                    if left_spec.supports_takeaway and right_spec.supports_takeaway
+                    else None
+                ),
                 payload=payload_fn(left_tid, left_spec, l_mode),
                 right_template_id=right_tid,
                 right_payload=payload_fn(right_tid, right_spec, r_mode),
@@ -636,8 +679,14 @@ def _build_visual_audit_deck() -> PresentationDeck:
         key: _fill_to_limit(limits_map[("CORE-COMMON", "single", key)])
         for key in ("title", "lead", "footnote")
     }
+    tk_lim = limits_map[("CORE-COMMON", "single", "takeaway")]
+    tk_audit = f"次アクション：{_fill_to_limit(tk_lim)}"[: tk_lim.rec_chars]
     audit_slides = [
-        s.model_copy(update=hdr_updates) if registry[s.template_id].renders_header else s
+        s.model_copy(
+            update={**hdr_updates, **({"takeaway": tk_audit} if s.takeaway is not None else {})}
+        )
+        if registry[s.template_id].renders_header
+        else s
         for s in deck.slides
     ]
     return PresentationDeck(slides=audit_slides)

@@ -143,6 +143,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
 
 SPEC = TemplateSpec(
     payload_type=Core35Payload,
+    supports_takeaway=True,
     description="100% Stacked Composition Chart",
     summary_ja="100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記必須)",
     sample_payload=_PRIMARY_SAMPLE,

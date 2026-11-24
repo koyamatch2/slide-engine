@@ -105,6 +105,7 @@ class Core80Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core80Payload,
+    supports_takeaway=True,
     description="Waterfall Chart",
     summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続・コスト削減向け極性反転・左右分割対応)",
     sample_payload={

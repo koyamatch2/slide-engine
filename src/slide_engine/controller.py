@@ -14,10 +14,13 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
 
 from pptx import Presentation
+from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
+from pptx.util import Length
 
 from slide_engine.core_base import (
     BoundingBox,
+    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -64,6 +67,13 @@ _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.CONTENT_BOX.width,
     SlideMaster.HEADER_HEIGHT,
 )
+_TAKEAWAY_CARD_STYLE: Final[CardStyle] = CardStyle(
+    bg_color="highlight_bg",
+    border_color=None,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+)
 
 
 def create_presentation() -> PresentationType:
@@ -88,8 +98,10 @@ def render_standard_frame(
     title: str | None,
     lead: str | None,
     footnote: str | None,
+    *,
+    takeaway: str | None = None,
 ) -> BoundingBox:
-    """Render header, page number, and optional footer; return body box."""
+    """Render header, page number, optional footer, and optional takeaway band; return body box."""
     ShapeBuilder.add_styled_paragraph_stack(
         slide,
         _HEADER_BOX,
@@ -125,7 +137,30 @@ def render_standard_frame(
             ),
         )
     ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
-    return SlideMaster.CONTENT_BOX
+    if not takeaway or not takeaway.strip():
+        return SlideMaster.CONTENT_BOX
+    body_box, takeaway_box = SlideMaster.CONTENT_BOX.split_vertical_bottom(
+        SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
+    )
+    accent_box, card_box = takeaway_box.split_horizontal_left(
+        SlideMaster.ACCENT_BAR_WIDTH, Length(0)
+    )
+    ShapeBuilder.add_rect(slide, accent_box, "primary")
+    ShapeBuilder.add_styled_card(
+        slide,
+        card_box,
+        (
+            ParagraphSpec(
+                takeaway,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                bold_lead_in=True,
+                max_lines=2,
+            ),
+        ),
+        style=_TAKEAWAY_CARD_STYLE,
+    )
+    return body_box
 
 
 @cache
@@ -153,7 +188,13 @@ def _render_slide(
     spec = registry[slide_def.template_id]
     slide = add_clean_slide(prs)
     body_box = (
-        render_standard_frame(slide, slide_def.title, slide_def.lead, slide_def.footnote)
+        render_standard_frame(
+            slide,
+            slide_def.title,
+            slide_def.lead,
+            slide_def.footnote,
+            takeaway=slide_def.takeaway,
+        )
         if spec.renders_header
         else SlideMaster.FULL_CONTENT_BOX
     )

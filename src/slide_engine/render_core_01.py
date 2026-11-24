@@ -25,7 +25,7 @@ class Core01Payload(BasePayload):
     """Payload for Cover slide (CORE-01)."""
 
     title: SafeText = Field(
-        description="表紙メインタイトル (1行厳守)",
+        description="表紙メインタイトル (2行以内)",
     )
     subtitle: SafeText | None = Field(
         default=None,
@@ -69,7 +69,7 @@ SPEC = TemplateSpec(
 COVER_INSET_X: Final[Length] = Inches(1.300)
 COVER_ACCENT_WIDTH: Final[Length] = Inches(0.200)
 COVER_ACCENT_GAP: Final[Length] = Inches(0.350)
-TITLE_HEIGHT: Final[Length] = Inches(1.300)
+TITLE_HEIGHT: Final[Length] = Inches(1.900)
 META_HEIGHT: Final[Length] = Inches(0.600)
 DIVIDER_WIDTH: Final[Length] = Inches(5.500)
 COVER_BLOCK_HEIGHT: Final[Length] = Length(
@@ -114,7 +114,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 "primary",
                 bold=True,
                 space_after_pt=SlideMaster.SPACE_AFTER_COVER_PT if payload.subtitle else None,
-                max_lines=1,
+                max_lines=2,
                 is_heading=True,
             ),
             ParagraphSpec(

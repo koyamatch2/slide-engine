@@ -319,6 +319,15 @@ def test_slide_definition_and_deck_rejections() -> None:
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_narrow_pane
     )
     wide_only_payload = TEMPLATE_REGISTRY[wide_only_tid].effective_secondary_payload
+    no_tk_tid = next(
+        t for t, s in TEMPLATE_REGISTRY.items() if s.renders_header and not s.supports_takeaway
+    )
+    tk_split_tid = next(
+        t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and s.supports_takeaway
+    )
+    no_tk_split_tid = next(
+        t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_takeaway
+    )
     base_split = {
         "template_id": split_tids[0],
         "title": "分割テストタイトル",
@@ -349,8 +358,31 @@ def test_slide_definition_and_deck_rejections() -> None:
                 "payload": TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
                 hdr: "H",
             }
-            for hdr in ("title", "lead", "footnote")
+            for hdr in ("title", "lead", "footnote", "takeaway")
         ),
+        {
+            "template_id": no_tk_tid,
+            "title": "T",
+            "lead": "L",
+            "takeaway": "示唆テキスト",
+            "payload": TEMPLATE_REGISTRY[no_tk_tid].sample_payload,
+        },
+        {
+            **base_split,
+            "template_id": tk_split_tid,
+            "payload": TEMPLATE_REGISTRY[tk_split_tid].effective_secondary_payload,
+            "right_template_id": no_tk_split_tid,
+            "right_payload": TEMPLATE_REGISTRY[no_tk_split_tid].effective_secondary_payload,
+            "takeaway": "示唆テキスト",
+        },
+        {
+            **base_split,
+            "template_id": no_tk_split_tid,
+            "payload": TEMPLATE_REGISTRY[no_tk_split_tid].effective_secondary_payload,
+            "right_template_id": tk_split_tid,
+            "right_payload": TEMPLATE_REGISTRY[tk_split_tid].effective_secondary_payload,
+            "takeaway": "示唆テキスト",
+        },
         {**base_split, "template_id": no_split_tid, "payload": no_split_payload},
         {**base_split, "right_template_id": no_split_tid, "right_payload": no_split_payload},
         {
@@ -376,6 +408,16 @@ def test_slide_definition_and_deck_rejections() -> None:
     for bad_slide in bad_slides:
         with pytest.raises(ValidationError):
             SlideDefinition.model_validate(bad_slide)
+
+    with pytest.raises(ValidationError):
+        TemplateSpec(
+            payload_type=TEMPLATE_REGISTRY[no_hdr_tid].payload_type,
+            description="Bad",
+            summary_ja="不正スペック",
+            sample_payload=TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
+            renders_header=False,
+            supports_takeaway=True,
+        )
 
     with pytest.raises(ValidationError):
         PresentationDeck.model_validate({"slides": []})
@@ -444,6 +486,31 @@ def test_standard_frame_geometry_and_typography() -> None:
     fld_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}fld"
     assert any(el.attrib.get("type") == "slidenum" for el in slide_xml.iter(fld_tag))
 
+    tk_slide = controller.add_clean_slide(prs)
+    tk_body = controller.render_standard_frame(
+        tk_slide,
+        "現状分析と最適化方針",
+        "クラウド統合により運用コストを40%削減し、意思決定リードタイムを半減する",
+        "出典: 社内試算 (2026年11月)",
+        takeaway="次アクション：クラウド基盤へ開発投資の60%を集中配分する",
+    )
+    tk_shapes: list[Any] = list(tk_slide.shapes)
+    assert _assert_shapes_and_typography(tk_shapes, canvas, "CORE-COMMON", "frame_takeaway")
+    assert _contains(canvas, tk_body)
+    assert tk_body.height < body_box.height
+    assert all(not _overlaps(shape, tk_body) for shape in tk_shapes)
+
+    ws_slide = controller.add_clean_slide(prs)
+    ws_body = controller.render_standard_frame(
+        ws_slide,
+        "現状分析と最適化方針",
+        "クラウド統合により運用コストを40%削減し、意思決定リードタイムを半減する",
+        "出典: 社内試算 (2026年11月)",
+        takeaway="   ",
+    )
+    assert ws_body == SlideMaster.CONTENT_BOX
+    assert len(ws_slide.shapes) == len(shapes)
+
 
 def test_first_slide_number_for_cover_and_body_decks() -> None:
     """Verify firstSlideNum='0' is set iff the deck opens with a cover layout."""
@@ -493,6 +560,15 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
         )
         for m in devtools.modes_for_spec(spec)
     ]
+    if spec.supports_takeaway:
+        configs.extend(
+            (
+                f"{m}:takeaway",
+                devtools.layout_box(spec, m, with_takeaway=True),
+                spec.sample_payload if m == "single" else spec.effective_secondary_payload,
+            )
+            for m in devtools.modes_for_spec(spec)
+        )
 
     for mode_name, box, raw_base in configs:
         _render_check(raw_base, box, f"{mode_name}:raw_base")
@@ -503,10 +579,10 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             )
             sizes_300 = _render_font_sizes(char_300, box)
             assert sizes_1 == sizes_300, f"Font drift in {tid}"
-        if mode_name == "single":
+        if mode_name in ("single", "single:takeaway"):
             std_obj = spec.payload_type.model_validate(raw_base)
             if (opt_none := _clear_optionals(raw_base, std_obj)) != raw_base:
-                _render_check(opt_none, box, "single:opt_none")
+                _render_check(opt_none, box, f"{mode_name}:opt_none")
 
     if any(shape.has_chart for slide in prs.slides for shape in slide.shapes):
         chart_buf = io.BytesIO()
@@ -557,6 +633,10 @@ def test_reverse_calculation_invariants() -> None:
                 nlim = rules_by_key[(tid, narrower, fp)]
                 assert nlim.rec_chars <= wlim.rec_chars, (tid, wider, narrower, fp)
                 assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
+
+    no_tk_spec = next(s for s in TEMPLATE_REGISTRY.values() if not s.supports_takeaway)
+    with pytest.raises(ValueError):
+        devtools.layout_box(no_tk_spec, "single", with_takeaway=True)
 
 
 # ======================================================================

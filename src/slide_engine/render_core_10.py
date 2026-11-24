@@ -98,6 +98,7 @@ class Core10Payload(BasePayload):
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
     supports_split=False,
+    supports_takeaway=True,
     description="Data Table",
     summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜5行・単体全幅専用)・単位表記・行見出し・行/列ハイライト・列揃え・列幅比率",
     sample_payload={

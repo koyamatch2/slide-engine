@@ -109,6 +109,7 @@
       "title": "Data Table（標準サンプル）",
       "lead": "Data Table を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-10 サンプル)",
+      "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
         "unit": "億円、満足度は5段階評価",
         "headers": [
@@ -392,6 +393,7 @@
       "title": "Native Comparison & Trend Chart（標準サンプル）",
       "lead": "Native Comparison & Trend Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
+      "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
         "chart_type": "bar",
         "unit": "%",
@@ -424,6 +426,7 @@
       "title": "100% Stacked Composition Chart（標準サンプル）",
       "lead": "100% Stacked Composition Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-35 サンプル)",
+      "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
         "chart_type": "stacked_column_100",
         "categories": [
@@ -527,6 +530,7 @@
       "title": "Visual Guide Frame（標準サンプル）",
       "lead": "Visual Guide Frame を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-50 サンプル)",
+      "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
         "brief": "東西リージョン間の同期矢印と障害時の自動切替経路、主要コンポーネントの配置を明示",
@@ -613,6 +617,7 @@
       "title": "Waterfall Chart（標準サンプル）",
       "lead": "Waterfall Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-80 サンプル)",
+      "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
         "unit": "百万円",
         "steps": [
@@ -830,6 +835,7 @@
       "title": "左右分割: CORE-35 × CORE-50",
       "lead": "100% Stacked Composition Chart と Visual Guide Frame を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
       "footnote": "出典: 左右分割レイアウト (CORE-35 × CORE-50)",
+      "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
         "chart_type": "stacked_bar_100",
         "categories": [

@@ -38,6 +38,7 @@ class Core50Payload(BasePayload):
 SPEC = TemplateSpec(
     payload_type=Core50Payload,
     supports_narrow_pane=True,
+    supports_takeaway=True,
     description="Visual Guide Frame",
     summary_ja="手動図解・スクショ貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション",
     sample_payload={
@@ -50,9 +51,9 @@ SPEC = TemplateSpec(
 CAPTION_HEIGHT: Final[Length] = Inches(0.300)
 BRIEF_MAX_LINES: Final[int] = 3
 WIP_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="accent_bg",
-    border_color="accent",
-    border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+    bg_color="bg_light",
+    border_color="text_muted",
+    border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
     border_dashed=True,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )

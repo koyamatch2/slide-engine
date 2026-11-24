@@ -103,6 +103,7 @@ class TemplateSpec(StrictModel):
     sample_payload: Mapping[str, Any]
     supports_split: bool = True
     supports_narrow_pane: bool = False
+    supports_takeaway: bool = False
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
@@ -127,6 +128,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("secondary_sample_payload requires supports_split=True.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
+        if self.supports_takeaway and not self.renders_header:
+            raise ValueError("supports_takeaway requires renders_header=True.")
         return self
 
 
@@ -145,6 +148,11 @@ class SlideDefinition(StrictModel):
         json_schema_extra={"quota": [100, 80]},
     )
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
+    takeaway: SafeText | None = Field(
+        default=None,
+        description="下段示唆・次アクション帯 (2行以内・leadの言い換え禁止)",
+        json_schema_extra={"quota": [95, 75]},
+    )
     payload: SerializeAsAny[BasePayload]
     right_template_id: TemplateId | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None
@@ -173,9 +181,9 @@ class SlideDefinition(StrictModel):
         registry = get_template_registry()
         renders_header = registry[self.template_id].renders_header
         if not renders_header and any(
-            v is not None for v in (self.title, self.lead, self.footnote)
+            v is not None for v in (self.title, self.lead, self.footnote, self.takeaway)
         ):
-            raise ValueError(f"Template '{self.template_id}' forbids title/lead/footnote.")
+            raise ValueError(f"Template '{self.template_id}' forbids title/lead/footnote/takeaway.")
         if renders_header and (self.title is None or self.lead is None):
             raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'lead'.")
         if (self.right_template_id is None) != (self.right_payload is None):
@@ -187,17 +195,24 @@ class SlideDefinition(StrictModel):
         for tid in (self.template_id, self.right_template_id):
             if not registry[tid].supports_split:
                 raise ValueError(f"Template '{tid}' does not support horizontal split.")
-        narrow_tid = (
-            self.right_template_id
-            if self.split_ratio == "60:40"
-            else self.template_id
-            if self.split_ratio == "40:60"
-            else None
+        narrow_tid = {"60:40": self.right_template_id, "40:60": self.template_id}.get(
+            self.split_ratio
         )
         if narrow_tid is not None and not registry[narrow_tid].supports_narrow_pane:
             raise ValueError(
                 f"Template '{narrow_tid}' does not support narrow 40% pane ({self.split_ratio})."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_takeaway_support(self) -> Self:
+        """Ensure optional takeaway band is only used with takeaway-capable templates."""
+        if self.takeaway is None:
+            return self
+        registry = get_template_registry()
+        for tid in (self.template_id, self.right_template_id):
+            if tid is not None and not registry[tid].supports_takeaway:
+                raise ValueError(f"Template '{tid}' does not support 'takeaway' band.")
         return self
 
 
