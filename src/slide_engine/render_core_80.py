@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
 _TOTAL_TOL: Final[float] = 1e-6
 _MAX_DECIMALS: Final[int] = 2
+MAX_STEPS: Final[int] = 8
+MAX_SPLIT_STEPS: Final[int] = 6
 
 
 class WaterfallStep(StrictModel):
@@ -79,13 +81,21 @@ class Core80Payload(BasePayload):
     )
     steps: ImmutableSeq[WaterfallStep] = Field(
         min_length=2,
-        max_length=8,
-        description="ウォーターフォールステップリスト (2〜8ステップ・分割時は5〜6ステップ推奨)",
+        max_length=MAX_STEPS,
+        description="ウォーターフォールステップリスト (単体2〜8ステップ・分割時2〜6ステップ)",
     )
     invert_polarity: bool = Field(
         default=False,
         description="増減の極性色を反転する (True: コスト削減ブリッジ向けに増加=赤/減少=青緑)",
     )
+
+    def validate_split_payload(self) -> None:
+        """Restrict waterfall step count in split panes to preserve bar and value readability."""
+        if len(self.steps) > MAX_SPLIT_STEPS:
+            raise ValueError(
+                f"Split-pane waterfall allows at most {MAX_SPLIT_STEPS} steps, "
+                f"got {len(self.steps)}."
+            )
 
     @model_validator(mode="after")
     def validate_waterfall_totals(self) -> Self:
@@ -107,7 +117,7 @@ SPEC = TemplateSpec(
     payload_type=Core80Payload,
     supports_takeaway=True,
     description="Waterfall Chart",
-    summary_ja="累積・増減ステップチャート (2〜8段階、幾何トポロジー完全接続・コスト削減向け極性反転・左右分割対応)",
+    summary_ja="累積・増減ステップチャート (単体2〜8段階・分割時2〜6段階、幾何トポロジー完全接続・コスト削減向け極性反転・左右分割対応)",
     sample_payload={
         "unit": "百万円",
         "steps": [

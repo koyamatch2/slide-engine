@@ -62,7 +62,7 @@ class Core30Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=1,
         max_length=MAX_CATEGORIES,
-        description="X軸カテゴリラベル (column/line: 1〜12, bar: 1〜6)",
+        description="X軸カテゴリラベル (column/line: 1〜12, bar: 1〜6。分割時12カテゴリは '1'〜'12' 等の2字軸ラベル向け)",
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1, max_length=MAX_SERIES, description="データ系列リスト (1〜4系列)"
@@ -138,23 +138,35 @@ class Core30Payload(BasePayload):
 
 
 _PRIMARY_SAMPLE: dict[str, Any] = {
-    "chart_type": "bar",
-    "unit": "%",
-    "categories": ["自社", "A社", "B社", "C社", "D社"],
+    "chart_type": "column",
+    "unit": "億円",
+    "categories": [f"{m}月" for m in range(1, MAX_CATEGORIES + 1)],
     "series": [
         {
-            "name": "市場シェア",
-            "values": [42.5, 31.0, 24.8, 18.2, 12.4],
-        }
+            "name": "主力製品",
+            "values": [12.4, 13.1, 14.5, 13.8, 15.2, 16.0, 16.8, 15.9, 17.4, 18.2, 19.1, 20.5],
+        },
+        {
+            "name": "クラウド",
+            "values": [5.2, 5.8, 6.4, 7.1, 7.9, 8.6, 9.4, 10.2, 11.1, 12.0, 13.2, 14.5],
+        },
+        {
+            "name": "保守運用",
+            "values": [8.1, 8.0, 8.2, 7.9, 8.1, 8.3, 8.0, 7.8, 8.2, 8.1, 8.4, 8.5],
+        },
+        {
+            "name": "新規事業",
+            "values": [1.2, 1.5, 1.8, 2.1, 2.4, 2.9, 3.3, 3.8, 4.2, 4.8, 5.5, 6.2],
+        },
     ],
-    "highlight_category_index": 0,
-    "data_label_mode": "all",
+    "highlight_series_index": 0,
+    "data_label_mode": "none",
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
     "chart_type": "line",
     "unit": "%",
-    "categories": [f"{m}月" for m in range(1, MAX_CATEGORIES + 1)],
+    "categories": [str(m) for m in range(1, MAX_CATEGORIES + 1)],
     "series": [
         {
             "name": "自社",
@@ -167,6 +179,10 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
         {
             "name": "B社",
             "values": [1.5, 2.0, 2.8, 2.5, 3.2, 3.9, 4.5, 5.1, 5.8, 5.4, 4.9, 5.5],
+        },
+        {
+            "name": "C社",
+            "values": [-2.0, -0.8, 0.5, 1.2, 1.8, 2.1, 2.4, 2.9, 3.1, 3.5, 3.8, 4.0],
         },
     ],
     "highlight_series_index": 0,

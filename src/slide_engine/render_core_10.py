@@ -7,16 +7,18 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Inches, Length
+from pptx.util import Length
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
 
@@ -124,7 +126,7 @@ SPEC = TemplateSpec(
 )
 
 HEADER_MAX_LINES: Final[int] = 2
-HEADER_COL_GAP: Final[Length] = Inches(0.020)
+DATA_MAX_LINES: Final[int] = 2
 ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
     {
         "left": PP_ALIGN.LEFT,
@@ -141,6 +143,16 @@ STRIPE_ROW_COLORS: Final[
 ] = (
     ("text_dark", None),
     ("text_dark", "bg_light"),
+)
+HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "bg_white", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+)
+HL_BORDER: Final[TableBorderSpec] = TableBorderSpec("accent", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT)
+BOOKTABS_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "border", SlideMaster.BORDER_WIDTH_THIN_PT
+)
+ROW_HEADER_LEFT_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "primary", SlideMaster.ACCENT_BAR_WIDTH.pt
 )
 
 
@@ -165,24 +177,23 @@ def _resolve_cell_style(
     return fg, bg, False
 
 
-def _render_header_row(slide: Slide, header_band_box: BoundingBox, payload: Core10Payload) -> None:
-    """Render column header cards separated by narrow vertical white gaps."""
-    weights = payload.col_widths or (1,) * len(payload.headers)
-    header_cols = header_band_box.split_horizontal_weights(weights, HEADER_COL_GAP)
-    for c_idx, (col_box, h) in enumerate(zip(header_cols, payload.headers, strict=True)):
-        is_hl = c_idx == payload.highlight_col_index
-        style = CardStyle(
+def _build_header_cells(payload: Core10Payload) -> list[TableCell]:
+    """Build native TableCell definitions for the column header row."""
+    num_cols = len(payload.headers)
+    hl_col = payload.highlight_col_index
+    cells: list[TableCell] = []
+    for c_idx, heading in enumerate(payload.headers):
+        is_hl = c_idx == hl_col
+        style = TableCellStyle(
             bg_color="accent" if is_hl else "primary",
-            border_color="accent" if is_hl else None,
-            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
-            if is_hl
-            else SlideMaster.BORDER_WIDTH_THIN_PT,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            border_left=None if c_idx == 0 else HEADER_SEP_BORDER,
+            border_right=None if c_idx == num_cols - 1 else HEADER_SEP_BORDER,
             pad_x=SlideMaster.CARD_PADDING_X,
             pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
         )
         spec = ParagraphSpec(
-            h,
+            heading,
             SlideMaster.FONT_PT_TABLE_HEADER,
             "text_light",
             bold=True,
@@ -190,67 +201,67 @@ def _render_header_row(slide: Slide, header_band_box: BoundingBox, payload: Core
             max_lines=HEADER_MAX_LINES,
             is_heading=True,
         )
-        ShapeBuilder.add_styled_card(slide, col_box, (spec,), style=style)
+        cells.append(TableCell((spec,), style))
+    return cells
 
 
-def _render_data_rows(slide: Slide, rows_area_box: BoundingBox, payload: Core10Payload) -> None:
-    """Render data row cells as open booktabs cards, framing any highlighted column in accent."""
+def _build_data_cell(
+    r_idx: int,
+    c_idx: int,
+    val: SafeText,
+    payload: Core10Payload,
+    alignment: PP_ALIGN | None,
+) -> TableCell:
+    """Build a single styled data TableCell including booktabs and highlight borders."""
     num_cols = len(payload.headers)
-    weights = payload.col_widths or (1,) * num_cols
-    if (hl_col := payload.highlight_col_index) is not None:
-        hl_col_box = rows_area_box.split_horizontal_weights(weights, HEADER_COL_GAP)[hl_col]
-        ShapeBuilder.add_rect(
-            slide,
-            hl_col_box,
-            "accent_bg",
-            "accent",
-            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
-        )
-    alignments = (
-        tuple(ALIGNMENT_MAP[a] for a in payload.col_alignments)
-        if payload.col_alignments is not None
-        else None
-    )
+    num_data_rows = len(payload.rows)
     use_row_header = payload.has_row_header and num_cols > 1
-    row_boxes = rows_area_box.sub_grid(len(payload.rows), 1, Length(0), Length(0))
-    for r_idx, (row_box, row_data) in enumerate(zip(row_boxes, payload.rows, strict=True)):
-        col_boxes = row_box.split_horizontal_weights(weights, HEADER_COL_GAP)
-        for c_idx, (cell_box, val) in enumerate(zip(col_boxes, row_data, strict=True)):
-            is_hl_col = c_idx == hl_col
-            if (
-                use_row_header
-                and c_idx == 0
-                and not is_hl_col
-                and payload.highlight_row_index != r_idx
-            ):
-                accent_box, cell_box = cell_box.split_horizontal_left(
-                    SlideMaster.ACCENT_BAR_WIDTH, Length(0)
-                )
-                ShapeBuilder.add_rect(slide, accent_box, "primary")
-            fg, bg, is_bold = _resolve_cell_style(
-                r_idx, c_idx, payload, use_row_header=use_row_header
-            )
-            style = CardStyle(
-                bg_color=None if is_hl_col else bg,
-                border_color=None,
-                bottom_rule_color=None if is_hl_col else "border",
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-            )
-            spec = ParagraphSpec(
-                val,
-                SlideMaster.FONT_PT_TABLE_CELL,
-                fg,
-                bold=is_bold,
-                bold_lead_in=True,
-                alignment=alignments[c_idx] if alignments is not None else None,
-            )
-            ShapeBuilder.add_styled_card(slide, cell_box, (spec,), style=style)
+    hl_col = payload.highlight_col_index
+    is_hl_col = c_idx == hl_col
+    is_hl_row = payload.highlight_row_index == r_idx
+    is_row_hdr = use_row_header and c_idx == 0 and not is_hl_col and not is_hl_row
+
+    fg, bg, is_bold = _resolve_cell_style(r_idx, c_idx, payload, use_row_header=use_row_header)
+    if is_hl_col:
+        border_left: TableBorderSpec | None = HL_BORDER
+        border_right: TableBorderSpec | None = HL_BORDER
+        border_top: TableBorderSpec | None = HL_BORDER if r_idx == 0 else None
+        border_bottom: TableBorderSpec | None = HL_BORDER if r_idx == num_data_rows - 1 else None
+    else:
+        border_left = ROW_HEADER_LEFT_BORDER if is_row_hdr else None
+        border_right = None
+        border_top = None
+        border_bottom = BOOKTABS_BORDER
+
+    style = TableCellStyle(
+        bg_color=bg,
+        border_top=border_top,
+        border_bottom=border_bottom,
+        border_left=border_left,
+        border_right=border_right,
+        pad_x=SlideMaster.CARD_PADDING_X,
+        pad_y=SlideMaster.CARD_PADDING_Y,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    spec = ParagraphSpec(
+        val,
+        SlideMaster.FONT_PT_TABLE_CELL,
+        fg,
+        bold=is_bold,
+        bold_lead_in=True,
+        alignment=alignment,
+        max_lines=DATA_MAX_LINES,
+    )
+    return TableCell((spec,), style)
 
 
 def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
-    """Render structured data table matching bounding box dimensions."""
+    """Render structured data table as a native OpenXML table within bounding box."""
     table_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
+    num_cols = len(payload.headers)
     num_data_rows = len(payload.rows)
+    weights = payload.col_widths or (1,) * num_cols
+    col_widths = tuple(b.width for b in table_box.split_horizontal_weights(weights, Length(0)))
     header_h = Length(
         min(int(table_box.height) // (num_data_rows + 1), int(SlideMaster.TABLE_HEADER_MAX_HEIGHT))
     )
@@ -260,10 +271,34 @@ def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> No
             int(SlideMaster.TABLE_ROW_MAX_HEIGHT),
         )
     )
-    header_band_box, rest = table_box.split_vertical_top(header_h, Length(0))
-    rows_area_box = BoundingBox(
-        rest.left, rest.top, rest.width, Length(int(data_h) * num_data_rows)
+    row_heights = (header_h, *(data_h for _ in range(num_data_rows)))
+    actual_box = BoundingBox(
+        table_box.left,
+        table_box.top,
+        table_box.width,
+        Length(int(header_h) + int(data_h) * num_data_rows),
     )
-
-    _render_header_row(slide, header_band_box, payload)
-    _render_data_rows(slide, rows_area_box, payload)
+    alignments = (
+        tuple(ALIGNMENT_MAP[a] for a in payload.col_alignments)
+        if payload.col_alignments is not None
+        else None
+    )
+    table_rows = [
+        _build_header_cells(payload),
+        *[
+            [
+                _build_data_cell(
+                    r_idx,
+                    c_idx,
+                    val,
+                    payload,
+                    alignments[c_idx] if alignments is not None else None,
+                )
+                for c_idx, val in enumerate(row_data)
+            ]
+            for r_idx, row_data in enumerate(payload.rows)
+        ],
+    ]
+    ShapeBuilder.add_table(
+        slide, actual_box, table_rows, col_widths=col_widths, row_heights=row_heights
+    )

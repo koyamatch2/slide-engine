@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -11,7 +10,6 @@ from pydantic import Field, PositiveInt, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
@@ -56,7 +54,7 @@ class ProcessStep(StrictModel):
     points: ImmutableSeq[SafeText] = Field(
         min_length=1,
         max_length=MAX_POINTS_PER_STEP,
-        description="プロセスステップ詳細ポイント (1〜3点・分割時は1〜2点推奨)",
+        description="プロセスステップ詳細ポイント (1〜3点)",
     )
 
 
@@ -66,7 +64,7 @@ class Core20Payload(BasePayload):
     steps: ImmutableSeq[ProcessStep] = Field(
         min_length=MIN_STEPS,
         max_length=MAX_STEPS,
-        description="プロセスステップリスト (2〜5ステップ・分割時は2〜4ステップ推奨)",
+        description="プロセスステップリスト (2〜5ステップ)",
     )
 
     @model_validator(mode="after")
@@ -140,57 +138,12 @@ _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
     },
 )
 
-_SPLIT_SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
-    {
-        "step_number": 1,
-        "title": "現状分析",
-        "period": "1〜2ヶ月目",
-        "sub_heading": "業務可視化書",
-        "points": [
-            "業務棚卸：現行課題の抽出",
-            "連携整理：データ要件の定義",
-        ],
-    },
-    {
-        "step_number": 2,
-        "title": "要件定義・設計",
-        "period": "3〜4ヶ月目",
-        "sub_heading": "要件定義書",
-        "points": [
-            "将来像策定：新フローの確定",
-            "詳細設計：移行計画の策定",
-        ],
-    },
-    {
-        "step_number": 3,
-        "title": "システム移行",
-        "period": "5〜7ヶ月目",
-        "sub_heading": "移行完了報告書",
-        "is_highlighted": True,
-        "points": [
-            "関門判定：移行会議での承認",
-            "本番切替：データ移行の実施",
-        ],
-    },
-    {
-        "step_number": 4,
-        "title": "定着・運用評価",
-        "period": "8〜10ヶ月目",
-        "sub_heading": "評価報告書",
-        "points": [
-            "定着監視：運用指標の追跡",
-            "効果測定：ROI達成状況の総括",
-        ],
-    },
-)
-
-
 SPEC = TemplateSpec(
     payload_type=Core20Payload,
+    supports_split=False,
     description="Process Flow",
-    summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列／分割時は縦積み)",
+    summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列)",
     sample_payload={"steps": list(_SAMPLE_STEPS)},
-    secondary_sample_payload={"steps": list(_SPLIT_SAMPLE_STEPS)},
 )
 
 STEP_GAP_X: Final[Length] = Inches(0.140)
@@ -202,15 +155,6 @@ STEP_TITLE_MAX_LINES: Final[int] = 2
 SUB_HEADING_HEIGHT: Final[Length] = Inches(0.320)
 SUB_HEADING_RULE_GAP: Final[Length] = Inches(0.040)
 RULE_BULLET_GAP: Final[Length] = Inches(0.100)
-
-STACKED_ARROW_GAP: Final[Length] = Inches(0.160)
-STACKED_ARROW_W: Final[Length] = Inches(0.320)
-STACKED_ARROW_H: Final[Length] = Inches(0.120)
-STACKED_HEADER_HEIGHT: Final[Length] = Inches(0.360)
-STACKED_HEADER_PAD_Y: Final[Length] = Inches(0.040)
-STACKED_BODY_PAD_Y: Final[Length] = Inches(0.060)
-
-_MIDPOINT_DIVISOR: Final[int] = 2
 
 
 def _render_step_chevron(
@@ -286,7 +230,7 @@ def _render_step_details(
     )
 
 
-def _render_horizontal_flow(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
+def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
     """Render full-width horizontal pentagon/chevron flow with open detail columns."""
     arrow_lane, content_box = box.split_vertical_top(CHEVRON_HEIGHT, CHEVRON_CONTENT_GAP)
     num_steps = len(payload.steps)
@@ -299,75 +243,3 @@ def _render_horizontal_flow(slide: Slide, payload: Core20Payload, box: BoundingB
     ):
         _render_step_chevron(slide, idx, step, a_box)
         _render_step_details(slide, step, c_box, reserve_heading_lane=has_sub_heading)
-
-
-def _render_stacked_flow(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
-    """Render split-pane stacked vertical process steps with downward arrows."""
-    steps = payload.steps
-    grid = box.sub_grid(len(steps), 1, Length(0), STACKED_ARROW_GAP)
-    for idx, (step, step_box) in enumerate(zip(steps, grid, strict=True)):
-        accent_color: ColorKey = "accent" if step.is_highlighted else "primary"
-        header_box, body_box = step_box.split_vertical_top(STACKED_HEADER_HEIGHT, Length(0))
-
-        hdr_style = CardStyle(
-            bg_color=accent_color,
-            border_color=None,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-            pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=STACKED_HEADER_PAD_Y,
-        )
-        title_specs: Sequence[ParagraphSpec] = (
-            ParagraphSpec(
-                step.title,
-                SlideMaster.FONT_PT_CARD_TITLE,
-                "text_light",
-                bold=True,
-                is_heading=True,
-            ),
-        )
-        ShapeBuilder.add_styled_card(slide, header_box, title_specs, style=hdr_style)
-
-        body_specs: list[ParagraphSpec] = []
-        meta_text = (
-            f"{step.sub_heading}  ({step.period})"
-            if step.sub_heading and step.period
-            else (step.sub_heading if step.sub_heading is not None else step.period)
-        )
-        if meta_text:
-            body_specs.append(
-                ParagraphSpec(
-                    meta_text,
-                    SlideMaster.FONT_PT_LABEL,
-                    accent_color,
-                    bold=True,
-                    space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
-                    is_heading=True,
-                )
-            )
-        body_specs.extend(build_bullet_specs(step.points, space_after_pt=None))
-
-        body_style = CardStyle(
-            bg_color=None,
-            border_color=None,
-            bottom_rule_color="accent" if step.is_highlighted else "border",
-            pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=STACKED_BODY_PAD_Y,
-        )
-        ShapeBuilder.add_styled_card(slide, body_box, body_specs, style=body_style)
-
-        if idx + 1 < len(grid):
-            gap_h = int(grid[idx + 1].top - step_box.bottom)
-            arrow_left = Length(
-                int(step_box.left + (step_box.width - STACKED_ARROW_W) / _MIDPOINT_DIVISOR)
-            )
-            arrow_top = Length(int(step_box.bottom + (gap_h - STACKED_ARROW_H) / _MIDPOINT_DIVISOR))
-            arrow_box = BoundingBox(arrow_left, arrow_top, STACKED_ARROW_W, STACKED_ARROW_H)
-            ShapeBuilder.add_arrow(slide, arrow_box, "secondary", direction="down")
-
-
-def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
-    """Render sequential steps as horizontal flow pentagons/chevrons or stacked split flow."""
-    if box.width < SlideMaster.CONTENT_BOX.width:
-        _render_stacked_flow(slide, payload, box)
-        return
-    _render_horizontal_flow(slide, payload, box)

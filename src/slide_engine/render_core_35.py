@@ -117,28 +117,16 @@ class Core35Payload(BasePayload):
 
 _PRIMARY_SAMPLE: dict[str, Any] = {
     "chart_type": "stacked_column_100",
-    "categories": ["FY23", "FY24", "FY25", "FY26"],
+    "categories": ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26"],
     "series": [
-        {"name": "クラウド", "values": [18.0, 26.0, 35.0, 45.0]},
-        {"name": "ライセンス", "values": [52.0, 49.0, 45.0, 38.0]},
-        {"name": "保守・運用", "values": [30.0, 25.0, 20.0, 17.0]},
+        {"name": "クラウド", "values": [12.0, 18.0, 26.0, 35.0, 44.0, 52.0]},
+        {"name": "ライセンス", "values": [50.0, 46.0, 42.0, 36.0, 31.0, 26.0]},
+        {"name": "保守・運用", "values": [28.0, 26.0, 23.0, 21.0, 18.0, 15.0]},
+        {"name": "その他", "values": [10.0, 10.0, 9.0, 8.0, 7.0, 7.0]},
     ],
     "highlight_series_index": 0,
     "data_label_mode": "all",
     "decimal_places": 0,
-}
-
-_SECONDARY_SAMPLE: dict[str, Any] = {
-    "chart_type": "stacked_bar_100",
-    "categories": ["全社計", "第一事業部", "第二事業部", "第三事業部"],
-    "series": [
-        {"name": "クラウド", "values": [45.0, 58.2, 39.1, 28.4]},
-        {"name": "ライセンス", "values": [38.0, 26.3, 39.0, 41.6]},
-        {"name": "保守・運用", "values": [17.0, 15.5, 21.9, 30.0]},
-    ],
-    "highlight_series_index": 0,
-    "data_label_mode": "all",
-    "decimal_places": 1,
 }
 
 SPEC = TemplateSpec(
@@ -147,7 +135,6 @@ SPEC = TemplateSpec(
     description="100% Stacked Composition Chart",
     summary_ja="100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記必須)",
     sample_payload=_PRIMARY_SAMPLE,
-    secondary_sample_payload=_SECONDARY_SAMPLE,
 )
 
 CHART_TYPE_MAP: Final[Mapping[CompositionChartType, XL_CHART_TYPE]] = MappingProxyType(

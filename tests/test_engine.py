@@ -30,6 +30,9 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
     decimal_places,
     natural_sort_key,
     resolve_chart_series_colors,
@@ -120,6 +123,9 @@ def _overlaps(a: Any, b: Any) -> bool:
 
 def _collect_font_sizes(shapes: Sequence[Any], tid: str) -> list[Length]:
     tfs = [s.text_frame for s in shapes if s.has_text_frame]
+    for s in shapes:
+        if getattr(s, "has_table", False):
+            tfs.extend(cell.text_frame for row in s.table.rows for cell in row.cells)
     sizes: list[Length] = []
     for tf in tfs:
         for p in tf.paragraphs:
@@ -145,7 +151,7 @@ def _assert_shapes_and_typography(
         assert _contains(container, shape), f"Overhang in {tid} ({ctx}):{idx}"
         if getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip():
             text_shapes.append(shape)
-        elif getattr(shape, "has_chart", False):
+        elif getattr(shape, "has_chart", False) or getattr(shape, "has_table", False):
             data_shapes.append(shape)
         else:
             bg_shapes.append(shape)
@@ -296,6 +302,70 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: ChartStyle(series_colors=()),
         lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
         lambda: ChartStyle(series_colors=("primary",), highlight_series_index=-1),
+        lambda: TableBorderSpec("border", width_pt=0.0),
+        lambda: TableCellStyle(pad_x=Length(-1)),
+        lambda: ShapeBuilder.add_table(
+            slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide, cbox, ((TableCell(),),), col_widths=(), row_heights=(cbox.height,)
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell(), TableCell()), (TableCell(),)),
+            col_widths=(
+                Length(int(cbox.width) // 2),
+                Length(int(cbox.width) - int(cbox.width) // 2),
+            ),
+            row_heights=(
+                Length(int(cbox.height) // 2),
+                Length(int(cbox.height) - int(cbox.height) // 2),
+            ),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell(),),),
+            col_widths=(cbox.width,),
+            row_heights=(cbox.height, Inches(1)),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell(),),),
+            col_widths=(Length(0),),
+            row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell(),),),
+            col_widths=(Length(int(cbox.width) - 10),),
+            row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell((), TableCellStyle(pad_x=Inches(0.3))), TableCell()),),
+            col_widths=(Inches(0.5), Length(int(cbox.width) - int(Inches(0.5)))),
+            row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            (
+                (
+                    TableCell(style=TableCellStyle(border_right=TableBorderSpec("primary"))),
+                    TableCell(style=TableCellStyle(border_left=TableBorderSpec("accent"))),
+                ),
+            ),
+            col_widths=(
+                Length(int(cbox.width) // 2),
+                Length(int(cbox.width) - int(cbox.width) // 2),
+            ),
+            row_heights=(cbox.height,),
+        ),
     ):
         with pytest.raises(ValueError):
             call()
@@ -328,6 +398,14 @@ def test_slide_definition_and_deck_rejections() -> None:
     no_tk_split_tid = next(
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_takeaway
     )
+    split_restricted_tids: list[str] = []
+    for tid in split_tids:
+        spec = TEMPLATE_REGISTRY[tid]
+        try:
+            spec.payload_type.model_validate(spec.sample_payload).validate_split_payload()
+        except ValueError:
+            split_restricted_tids.append(tid)
+    assert split_restricted_tids
     base_split = {
         "template_id": split_tids[0],
         "title": "分割テストタイトル",
@@ -404,6 +482,22 @@ def test_slide_definition_and_deck_rejections() -> None:
             "payload": wide_only_payload,
             "split_ratio": "40:60",
         },
+        *(
+            {
+                **base_split,
+                "template_id": restricted_tid,
+                "payload": TEMPLATE_REGISTRY[restricted_tid].sample_payload,
+            }
+            for restricted_tid in split_restricted_tids
+        ),
+        *(
+            {
+                **base_split,
+                "right_template_id": restricted_tid,
+                "right_payload": TEMPLATE_REGISTRY[restricted_tid].sample_payload,
+            }
+            for restricted_tid in split_restricted_tids
+        ),
     ]
     for bad_slide in bad_slides:
         with pytest.raises(ValidationError):
@@ -584,30 +678,110 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             if (opt_none := _clear_optionals(raw_base, std_obj)) != raw_base:
                 _render_check(opt_none, box, f"{mode_name}:opt_none")
 
-    if any(shape.has_chart for slide in prs.slides for shape in slide.shapes):
-        chart_buf = io.BytesIO()
-        prs.save(chart_buf)
-        chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
-        with zipfile.ZipFile(chart_buf) as zf:
-            for name in sorted(zf.namelist()):
-                if not (name.startswith("ppt/charts/chart") and name.endswith(".xml")):
-                    continue
+    pptx_buf = io.BytesIO()
+    prs.save(pptx_buf)
+    a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    xml_ns = {
+        "a": a_ns,
+        "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+        "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    }
+    allowed_fonts = {SlideMaster.FONT_FAMILY_PRIMARY, SlideMaster.FONT_FAMILY_SECONDARY}
+
+    def _border_sig(tc_pr: ET.Element, tag: str) -> tuple[dict[str, str], list[str]]:
+        el = tc_pr.find(f"a:{tag}", xml_ns)
+        assert el is not None, tid
+        return dict(el.attrib), [ET.tostring(ch, encoding="unicode") for ch in el]
+
+    with zipfile.ZipFile(pptx_buf) as zf:
+        for name in sorted(zf.namelist()):
+            if name.startswith("ppt/charts/chart") and name.endswith(".xml"):
                 root = ET.fromstring(zf.read(name))
-                if (bar_chart := root.find(".//c:barChart", chart_ns)) is not None:
-                    grouping = bar_chart.find("c:grouping", chart_ns)
+                if (bar_chart := root.find(".//c:barChart", xml_ns)) is not None:
+                    grouping = bar_chart.find("c:grouping", xml_ns)
                     if grouping is not None and grouping.attrib.get("val") == "percentStacked":
                         ser_vals = [
                             [
                                 float(v.text)
-                                for v in ser.findall("./c:val//c:pt/c:v", chart_ns)
+                                for v in ser.findall("./c:val//c:pt/c:v", xml_ns)
                                 if v.text
                             ]
-                            for ser in bar_chart.findall("c:ser", chart_ns)
+                            for ser in bar_chart.findall("c:ser", xml_ns)
                         ]
                         assert ser_vals and all(
                             math.isclose(sum(col), 1.0, abs_tol=1e-9)
                             for col in zip(*ser_vals, strict=True)
                         ), tid
+            elif name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+                root = ET.fromstring(zf.read(name))
+                for r_el in root.findall(".//a:r", xml_ns):
+                    t_el = r_el.find("a:t", xml_ns)
+                    if t_el is not None and t_el.text and t_el.text.strip():
+                        r_pr = r_el.find("a:rPr", xml_ns)
+                        assert r_pr is not None, tid
+                        ea_el = r_pr.find("a:ea", xml_ns)
+                        assert (
+                            ea_el is not None and ea_el.attrib.get("typeface") in allowed_fonts
+                        ), tid
+                for gf in root.findall(".//p:graphicFrame", xml_ns):
+                    if (tbl := gf.find(".//a:tbl", xml_ns)) is None:
+                        continue
+                    ext = gf.find("p:xfrm/a:ext", xml_ns)
+                    assert ext is not None, tid
+                    assert (
+                        abs(
+                            sum(
+                                int(gc.attrib["w"])
+                                for gc in tbl.findall("a:tblGrid/a:gridCol", xml_ns)
+                            )
+                            - int(ext.attrib["cx"])
+                        )
+                        <= EMU_TOL
+                    ), tid
+                    assert (
+                        abs(
+                            sum(int(tr.attrib["h"]) for tr in tbl.findall("a:tr", xml_ns))
+                            - int(ext.attrib["cy"])
+                        )
+                        <= EMU_TOL
+                    ), tid
+                    tbl_pr = tbl.find("a:tblPr", xml_ns)
+                    assert tbl_pr is not None and tbl_pr.find("a:tableStyleId", xml_ns) is None, tid
+                    for attr in (
+                        "firstRow",
+                        "lastRow",
+                        "firstCol",
+                        "lastCol",
+                        "bandRow",
+                        "bandCol",
+                    ):
+                        assert tbl_pr.attrib.get(attr) in (None, "0"), tid
+                    tc_prs: list[list[ET.Element]] = []
+                    for tr in tbl.findall("a:tr", xml_ns):
+                        row_prs: list[ET.Element] = []
+                        for tc in tr.findall("a:tc", xml_ns):
+                            tc_pr = tc.find("a:tcPr", xml_ns)
+                            assert tc_pr is not None, tid
+                            for attr in ("marL", "marR", "marT", "marB", "anchor"):
+                                assert attr in tc_pr.attrib, tid
+                            tags = [el.tag.removeprefix(f"{{{a_ns}}}") for el in tc_pr]
+                            assert (
+                                tags[:4] == ["lnL", "lnR", "lnT", "lnB"]
+                                and len(tags) == 5
+                                and tags[4] in {"noFill", "solidFill"}
+                            ), tid
+                            row_prs.append(tc_pr)
+                        tc_prs.append(row_prs)
+                    for r in range(len(tc_prs)):
+                        for c in range(len(tc_prs[r]) - 1):
+                            assert _border_sig(tc_prs[r][c], "lnR") == _border_sig(
+                                tc_prs[r][c + 1], "lnL"
+                            ), tid
+                    for r in range(len(tc_prs) - 1):
+                        for c in range(len(tc_prs[r])):
+                            assert _border_sig(tc_prs[r][c], "lnB") == _border_sig(
+                                tc_prs[r + 1][c], "lnT"
+                            ), tid
 
 
 # ======================================================================

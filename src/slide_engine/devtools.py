@@ -398,6 +398,8 @@ def _calculate_field_limits(
         raise ValueError(f"Template '{template_id}' does not support layout mode '{layout_mode}'.")
     box = layout_box(spec, layout_mode, with_takeaway=with_takeaway)
     base_obj = spec.payload_type.model_validate(raw_payload)
+    if layout_mode != "single":
+        base_obj.validate_split_payload()
     metas = extract_field_metadata(spec.payload_type)
     expected_paths = {path for path, meta in metas.items() if meta.is_text}
     payload_obj = transform_payload_strings(base_obj, metas, lambda p, _v: _encode_marker(p))

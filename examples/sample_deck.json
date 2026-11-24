@@ -395,29 +395,94 @@
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
-        "chart_type": "bar",
-        "unit": "%",
+        "chart_type": "column",
+        "unit": "億円",
         "categories": [
-          "自社",
-          "A社",
-          "B社",
-          "C社",
-          "D社"
+          "1月",
+          "2月",
+          "3月",
+          "4月",
+          "5月",
+          "6月",
+          "7月",
+          "8月",
+          "9月",
+          "10月",
+          "11月",
+          "12月"
         ],
         "series": [
           {
-            "name": "市場シェア",
+            "name": "主力製品",
             "values": [
-              42.5,
-              31.0,
-              24.8,
+              12.4,
+              13.1,
+              14.5,
+              13.8,
+              15.2,
+              16.0,
+              16.8,
+              15.9,
+              17.4,
               18.2,
-              12.4
+              19.1,
+              20.5
+            ]
+          },
+          {
+            "name": "クラウド",
+            "values": [
+              5.2,
+              5.8,
+              6.4,
+              7.1,
+              7.9,
+              8.6,
+              9.4,
+              10.2,
+              11.1,
+              12.0,
+              13.2,
+              14.5
+            ]
+          },
+          {
+            "name": "保守運用",
+            "values": [
+              8.1,
+              8.0,
+              8.2,
+              7.9,
+              8.1,
+              8.3,
+              8.0,
+              7.8,
+              8.2,
+              8.1,
+              8.4,
+              8.5
+            ]
+          },
+          {
+            "name": "新規事業",
+            "values": [
+              1.2,
+              1.5,
+              1.8,
+              2.1,
+              2.4,
+              2.9,
+              3.3,
+              3.8,
+              4.2,
+              4.8,
+              5.5,
+              6.2
             ]
           }
         ],
-        "highlight_category_index": 0,
-        "data_label_mode": "all"
+        "highlight_series_index": 0,
+        "data_label_mode": "none"
       },
       "split_ratio": "50:50"
     },
@@ -430,6 +495,8 @@
       "payload": {
         "chart_type": "stacked_column_100",
         "categories": [
+          "FY21",
+          "FY22",
           "FY23",
           "FY24",
           "FY25",
@@ -439,28 +506,45 @@
           {
             "name": "クラウド",
             "values": [
+              12.0,
               18.0,
               26.0,
               35.0,
-              45.0
+              44.0,
+              52.0
             ]
           },
           {
             "name": "ライセンス",
             "values": [
-              52.0,
-              49.0,
-              45.0,
-              38.0
+              50.0,
+              46.0,
+              42.0,
+              36.0,
+              31.0,
+              26.0
             ]
           },
           {
             "name": "保守・運用",
             "values": [
-              30.0,
-              25.0,
-              20.0,
-              17.0
+              28.0,
+              26.0,
+              23.0,
+              21.0,
+              18.0,
+              15.0
+            ]
+          },
+          {
+            "name": "その他",
+            "values": [
+              10.0,
+              10.0,
+              9.0,
+              8.0,
+              7.0,
+              7.0
             ]
           }
         ],
@@ -702,75 +786,27 @@
       "split_ratio": "50:50"
     },
     {
-      "template_id": "CORE-20",
-      "title": "左右分割: CORE-20 × CORE-30",
-      "lead": "Process Flow と Native Comparison & Trend Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-20 × CORE-30)",
+      "template_id": "CORE-30",
+      "title": "左右分割: CORE-30 × CORE-35",
+      "lead": "Native Comparison & Trend Chart と 100% Stacked Composition Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-30 × CORE-35)",
+      "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
-        "steps": [
-          {
-            "step_number": 1,
-            "title": "現状分析",
-            "period": "1〜2ヶ月目",
-            "sub_heading": "業務可視化書",
-            "is_highlighted": false,
-            "points": [
-              "業務棚卸：現行課題の抽出",
-              "連携整理：データ要件の定義"
-            ]
-          },
-          {
-            "step_number": 2,
-            "title": "要件定義・設計",
-            "period": "3〜4ヶ月目",
-            "sub_heading": "要件定義書",
-            "is_highlighted": false,
-            "points": [
-              "将来像策定：新フローの確定",
-              "詳細設計：移行計画の策定"
-            ]
-          },
-          {
-            "step_number": 3,
-            "title": "システム移行",
-            "period": "5〜7ヶ月目",
-            "sub_heading": "移行完了報告書",
-            "is_highlighted": true,
-            "points": [
-              "関門判定：移行会議での承認",
-              "本番切替：データ移行の実施"
-            ]
-          },
-          {
-            "step_number": 4,
-            "title": "定着・運用評価",
-            "period": "8〜10ヶ月目",
-            "sub_heading": "評価報告書",
-            "is_highlighted": false,
-            "points": [
-              "定着監視：運用指標の追跡",
-              "効果測定：ROI達成状況の総括"
-            ]
-          }
-        ]
-      },
-      "right_template_id": "CORE-30",
-      "right_payload": {
         "chart_type": "line",
         "unit": "%",
         "categories": [
-          "1月",
-          "2月",
-          "3月",
-          "4月",
-          "5月",
-          "6月",
-          "7月",
-          "8月",
-          "9月",
-          "10月",
-          "11月",
-          "12月"
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12"
         ],
         "series": [
           {
@@ -823,74 +859,103 @@
               4.9,
               5.5
             ]
+          },
+          {
+            "name": "C社",
+            "values": [
+              -2.0,
+              -0.8,
+              0.5,
+              1.2,
+              1.8,
+              2.1,
+              2.4,
+              2.9,
+              3.1,
+              3.5,
+              3.8,
+              4.0
+            ]
           }
         ],
         "highlight_series_index": 0,
         "data_label_mode": "highlight_only"
       },
-      "split_ratio": "50:50"
-    },
-    {
-      "template_id": "CORE-35",
-      "title": "左右分割: CORE-35 × CORE-50",
-      "lead": "100% Stacked Composition Chart と Visual Guide Frame を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-35 × CORE-50)",
-      "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
-      "payload": {
-        "chart_type": "stacked_bar_100",
+      "right_template_id": "CORE-35",
+      "right_payload": {
+        "chart_type": "stacked_column_100",
         "categories": [
-          "全社計",
-          "第一事業部",
-          "第二事業部",
-          "第三事業部"
+          "FY21",
+          "FY22",
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26"
         ],
         "series": [
           {
             "name": "クラウド",
             "values": [
-              45.0,
-              58.2,
-              39.1,
-              28.4
+              12.0,
+              18.0,
+              26.0,
+              35.0,
+              44.0,
+              52.0
             ]
           },
           {
             "name": "ライセンス",
             "values": [
-              38.0,
-              26.3,
-              39.0,
-              41.6
+              50.0,
+              46.0,
+              42.0,
+              36.0,
+              31.0,
+              26.0
             ]
           },
           {
             "name": "保守・運用",
             "values": [
-              17.0,
-              15.5,
-              21.9,
-              30.0
+              28.0,
+              26.0,
+              23.0,
+              21.0,
+              18.0,
+              15.0
+            ]
+          },
+          {
+            "name": "その他",
+            "values": [
+              10.0,
+              10.0,
+              9.0,
+              8.0,
+              7.0,
+              7.0
             ]
           }
         ],
         "highlight_series_index": 0,
         "data_label_mode": "all",
-        "decimal_places": 1
-      },
-      "right_template_id": "CORE-50",
-      "right_payload": {
-        "placeholder_label": "ハイブリッドクラウド冗長化構成図",
-        "brief": "東西リージョン間の同期矢印と障害時の自動切替経路、主要コンポーネントの配置を明示",
-        "caption": "図1：東西リージョン間アクティブ・アクティブ構成"
+        "decimal_places": 0
       },
       "split_ratio": "50:50"
     },
     {
-      "template_id": "CORE-60",
-      "title": "左右分割: CORE-60 × CORE-80",
-      "lead": "KPI Summary Cards と Waterfall Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-80)",
+      "template_id": "CORE-50",
+      "title": "左右分割: CORE-50 × CORE-60",
+      "lead": "Visual Guide Frame と KPI Summary Cards を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-50 × CORE-60)",
       "payload": {
+        "placeholder_label": "ハイブリッドクラウド冗長化構成図",
+        "brief": "東西リージョン間の同期矢印と障害時の自動切替経路、主要コンポーネントの配置を明示",
+        "caption": "図1：東西リージョン間アクティブ・アクティブ構成"
+      },
+      "right_template_id": "CORE-60",
+      "right_payload": {
         "metrics": [
           {
             "value": "482.5",
@@ -907,11 +972,24 @@
             "trend": "計画比 -4.2pt",
             "is_positive": false,
             "note": "一時移行費用：データ基盤刷新に伴う計上により短期的に利益率が低下"
+          },
+          {
+            "value": "1.8",
+            "unit": "%",
+            "label": "年間解約率",
+            "trend": "前期比 横ばい",
+            "note": "専任支援定着：大企業向けサポート体制の強化で低解約率を安定維持"
           }
         ]
       },
-      "right_template_id": "CORE-80",
-      "right_payload": {
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-80",
+      "title": "左右分割: CORE-80 × CORE-90",
+      "lead": "Waterfall Chart と Structured Takeaways を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-80 × CORE-90)",
+      "payload": {
         "unit": "百万円",
         "steps": [
           {
@@ -947,14 +1025,8 @@
         ],
         "invert_polarity": true
       },
-      "split_ratio": "50:50"
-    },
-    {
-      "template_id": "CORE-90",
-      "title": "左右分割: CORE-90 × CORE-20",
-      "lead": "Structured Takeaways と Process Flow を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-90 × CORE-20)",
-      "payload": {
+      "right_template_id": "CORE-90",
+      "right_payload": {
         "blocks": [
           {
             "heading": "構造課題の特定",
@@ -982,139 +1054,30 @@
           }
         ]
       },
-      "right_template_id": "CORE-20",
-      "right_payload": {
-        "steps": [
-          {
-            "step_number": 1,
-            "title": "現状分析",
-            "period": "1〜2ヶ月目",
-            "sub_heading": "業務可視化書",
-            "is_highlighted": false,
-            "points": [
-              "業務棚卸：現行課題の抽出",
-              "連携整理：データ要件の定義"
-            ]
-          },
-          {
-            "step_number": 2,
-            "title": "要件定義・設計",
-            "period": "3〜4ヶ月目",
-            "sub_heading": "要件定義書",
-            "is_highlighted": false,
-            "points": [
-              "将来像策定：新フローの確定",
-              "詳細設計：移行計画の策定"
-            ]
-          },
-          {
-            "step_number": 3,
-            "title": "システム移行",
-            "period": "5〜7ヶ月目",
-            "sub_heading": "移行完了報告書",
-            "is_highlighted": true,
-            "points": [
-              "関門判定：移行会議での承認",
-              "本番切替：データ移行の実施"
-            ]
-          },
-          {
-            "step_number": 4,
-            "title": "定着・運用評価",
-            "period": "8〜10ヶ月目",
-            "sub_heading": "評価報告書",
-            "is_highlighted": false,
-            "points": [
-              "定着監視：運用指標の追跡",
-              "効果測定：ROI達成状況の総括"
-            ]
-          }
-        ]
-      },
       "split_ratio": "50:50"
     },
     {
-      "template_id": "CORE-20",
-      "title": "60:40分割: CORE-20 × CORE-50",
-      "lead": "Process Flow と Visual Guide Frame を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 60:40分割レイアウト (CORE-20 × CORE-50)",
-      "payload": {
-        "steps": [
-          {
-            "step_number": 1,
-            "title": "現状分析",
-            "period": "1〜2ヶ月目",
-            "sub_heading": "業務可視化書",
-            "is_highlighted": false,
-            "points": [
-              "業務棚卸：現行課題の抽出",
-              "連携整理：データ要件の定義"
-            ]
-          },
-          {
-            "step_number": 2,
-            "title": "要件定義・設計",
-            "period": "3〜4ヶ月目",
-            "sub_heading": "要件定義書",
-            "is_highlighted": false,
-            "points": [
-              "将来像策定：新フローの確定",
-              "詳細設計：移行計画の策定"
-            ]
-          },
-          {
-            "step_number": 3,
-            "title": "システム移行",
-            "period": "5〜7ヶ月目",
-            "sub_heading": "移行完了報告書",
-            "is_highlighted": true,
-            "points": [
-              "関門判定：移行会議での承認",
-              "本番切替：データ移行の実施"
-            ]
-          },
-          {
-            "step_number": 4,
-            "title": "定着・運用評価",
-            "period": "8〜10ヶ月目",
-            "sub_heading": "評価報告書",
-            "is_highlighted": false,
-            "points": [
-              "定着監視：運用指標の追跡",
-              "効果測定：ROI達成状況の総括"
-            ]
-          }
-        ]
-      },
-      "right_template_id": "CORE-50",
-      "right_payload": {
-        "placeholder_label": "ハイブリッドクラウド冗長化構成図",
-        "brief": "東西リージョン間の同期矢印と障害時の自動切替経路、主要コンポーネントの配置を明示",
-        "caption": "図1：東西リージョン間アクティブ・アクティブ構成"
-      },
-      "split_ratio": "60:40"
-    },
-    {
       "template_id": "CORE-30",
-      "title": "60:40分割: CORE-30 × CORE-90",
-      "lead": "Native Comparison & Trend Chart と Structured Takeaways を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 60:40分割レイアウト (CORE-30 × CORE-90)",
+      "title": "60:40分割: CORE-30 × CORE-50",
+      "lead": "Native Comparison & Trend Chart と Visual Guide Frame を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 60:40分割レイアウト (CORE-30 × CORE-50)",
+      "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
         "chart_type": "line",
         "unit": "%",
         "categories": [
-          "1月",
-          "2月",
-          "3月",
-          "4月",
-          "5月",
-          "6月",
-          "7月",
-          "8月",
-          "9月",
-          "10月",
-          "11月",
-          "12月"
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12"
         ],
         "series": [
           {
@@ -1167,10 +1130,100 @@
               4.9,
               5.5
             ]
+          },
+          {
+            "name": "C社",
+            "values": [
+              -2.0,
+              -0.8,
+              0.5,
+              1.2,
+              1.8,
+              2.1,
+              2.4,
+              2.9,
+              3.1,
+              3.5,
+              3.8,
+              4.0
+            ]
           }
         ],
         "highlight_series_index": 0,
         "data_label_mode": "highlight_only"
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "ハイブリッドクラウド冗長化構成図",
+        "brief": "東西リージョン間の同期矢印と障害時の自動切替経路、主要コンポーネントの配置を明示",
+        "caption": "図1：東西リージョン間アクティブ・アクティブ構成"
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "60:40分割: CORE-35 × CORE-90",
+      "lead": "100% Stacked Composition Chart と Structured Takeaways を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 60:40分割レイアウト (CORE-35 × CORE-90)",
+      "payload": {
+        "chart_type": "stacked_column_100",
+        "categories": [
+          "FY21",
+          "FY22",
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              12.0,
+              18.0,
+              26.0,
+              35.0,
+              44.0,
+              52.0
+            ]
+          },
+          {
+            "name": "ライセンス",
+            "values": [
+              50.0,
+              46.0,
+              42.0,
+              36.0,
+              31.0,
+              26.0
+            ]
+          },
+          {
+            "name": "保守・運用",
+            "values": [
+              28.0,
+              26.0,
+              23.0,
+              21.0,
+              18.0,
+              15.0
+            ]
+          },
+          {
+            "name": "その他",
+            "values": [
+              10.0,
+              10.0,
+              9.0,
+              8.0,
+              7.0,
+              7.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
       },
       "right_template_id": "CORE-90",
       "right_payload": {

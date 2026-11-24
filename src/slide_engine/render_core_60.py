@@ -53,7 +53,6 @@ class KpiMetric(StrictModel):
     )
     note: SafeText = Field(
         description="要因・補足コメント (必須・3行以内・左揃え・要点：根拠形式で冒頭太字可)",
-        json_schema_extra={"quota": [48, 38]},
     )
 
     @model_validator(mode="after")
@@ -104,9 +103,8 @@ _KPI_METRICS: list[dict[str, Any]] = [
 SPEC = TemplateSpec(
     payload_type=Core60Payload,
     description="KPI Summary Cards",
-    summary_ja="重要指標ビッグナンバー縦積み横長カード (2〜3枚、2枚は左右分割・3枚は全幅推奨／左バー異常値強調・単位統合・要因解説必須)",
+    summary_ja="重要指標ビッグナンバー縦積み横長カード (2〜3枚／左バー異常値強調・単位統合・要因解説必須)",
     sample_payload={"metrics": _KPI_METRICS},
-    secondary_sample_payload={"metrics": _KPI_METRICS[:2]},
 )
 
 WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 3)

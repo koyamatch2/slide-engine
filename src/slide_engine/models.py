@@ -93,6 +93,9 @@ class StrictModel(BaseModel):
 class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
 
+    def validate_split_payload(self) -> None:
+        """Enforce optional split-pane constraints when rendered in a horizontal split."""
+
 
 class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
@@ -188,7 +191,7 @@ class SlideDefinition(StrictModel):
             raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'lead'.")
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
-        if self.right_template_id is None:
+        if self.right_template_id is None or self.right_payload is None:
             if self.split_ratio != "50:50":
                 raise ValueError("Single-pane slide requires default split_ratio='50:50'.")
             return self
@@ -202,6 +205,8 @@ class SlideDefinition(StrictModel):
             raise ValueError(
                 f"Template '{narrow_tid}' does not support narrow 40% pane ({self.split_ratio})."
             )
+        self.payload.validate_split_payload()
+        self.right_payload.validate_split_payload()
         return self
 
     @model_validator(mode="after")

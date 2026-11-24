@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from decimal import Decimal
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, final
@@ -53,6 +53,9 @@ __all__ = [
     "ParagraphSpec",
     "ShapeBuilder",
     "SlideMaster",
+    "TableBorderSpec",
+    "TableCell",
+    "TableCellStyle",
     "build_bullet_specs",
     "clamp_length",
     "decimal_places",
@@ -109,6 +112,35 @@ _D_LBL_POST_SP_PR_TAGS: Final[frozenset[str]] = frozenset(
         qn("c:leaderLines"),
         qn("c:extLst"),
     }
+)
+_EMU_TOL: Final[int] = 1
+_TC_PR_POST_BORDER_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        qn("a:lnTlToBr"),
+        qn("a:lnBlToTr"),
+        qn("a:cell3D"),
+        qn("a:noFill"),
+        qn("a:solidFill"),
+        qn("a:gradFill"),
+        qn("a:blipFill"),
+        qn("a:pattFill"),
+        qn("a:grpFill"),
+        qn("a:headers"),
+        qn("a:extLst"),
+    }
+)
+_TC_PR_POST_FILL_TAGS: Final[frozenset[str]] = frozenset({qn("a:headers"), qn("a:extLst")})
+_TC_PR_BORDER_AND_FILL_TAGS: Final[tuple[str, ...]] = (
+    "a:lnL",
+    "a:lnR",
+    "a:lnT",
+    "a:lnB",
+    "a:noFill",
+    "a:solidFill",
+    "a:gradFill",
+    "a:blipFill",
+    "a:pattFill",
+    "a:grpFill",
 )
 _SRGB_MAX: Final[float] = 255.0
 _SRGB_LINEAR_THRESHOLD: Final[float] = 0.03928
@@ -633,6 +665,49 @@ class ChartStyle:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class TableBorderSpec:
+    """Visual styling token for an individual OpenXML table cell border."""
+
+    color: ColorKey
+    width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
+
+    def __post_init__(self) -> None:
+        _require(
+            math.isfinite(self.width_pt) and self.width_pt > 0.0,
+            f"TableBorderSpec.width_pt must be finite and > 0, got {self.width_pt!r}.",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TableCellStyle:
+    """Visual styling tokens for an individual native PowerPoint table cell."""
+
+    bg_color: ColorKey | None = None
+    border_top: TableBorderSpec | None = None
+    border_bottom: TableBorderSpec | None = None
+    border_left: TableBorderSpec | None = None
+    border_right: TableBorderSpec | None = None
+    pad_x: Length = SlideMaster.CARD_PADDING_X
+    pad_y: Length = SlideMaster.CARD_PADDING_Y
+    vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE
+
+    def __post_init__(self) -> None:
+        _emu(self.pad_x, min_val=0)
+        _emu(self.pad_y, min_val=0)
+
+
+_DEFAULT_TABLE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle()
+
+
+@dataclass(frozen=True, slots=True)
+class TableCell:
+    """Immutable content and style definition for a single native table cell."""
+
+    specs: Sequence[ParagraphSpec] = ()
+    style: TableCellStyle = _DEFAULT_TABLE_CELL_STYLE
+
+
 # ======================================================================
 # Shapes
 # ======================================================================
@@ -1137,6 +1212,144 @@ def _validate_chart_inputs(
         )
 
 
+# ======================================================================
+# Tables
+# ======================================================================
+
+
+def _clear_table_style(table: Any) -> None:
+    """Disable PowerPoint default table styling flags and strip tableStyleId."""
+    table.first_row = False
+    table.last_row = False
+    table.first_col = False
+    table.last_col = False
+    table.horz_banding = False
+    table.vert_banding = False
+    table._tbl.tblPr.remove_all("a:tableStyleId")
+
+
+def _border_xml(tag: str, spec: TableBorderSpec | None) -> str:
+    """Build ECMA-376 cell border XML element with explicit noFill or solid stroke."""
+    if spec is None:
+        return f"<a:{tag} {nsdecls('a')}><a:noFill/></a:{tag}>"
+    w_emu = int(_pt(spec.width_pt))
+    rgb = SlideMaster.COLORS[spec.color]
+    return (
+        f'<a:{tag} {nsdecls("a")} w="{w_emu}" cap="flat" cmpd="sng" algn="ctr">'
+        f'<a:solidFill><a:srgbClr val="{rgb}"/></a:solidFill>'
+        f'<a:prstDash val="solid"/>'
+        f"</a:{tag}>"
+    )
+
+
+def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
+    """Apply padding, vertical anchor, ECMA-376 borders, and fill to a table cell."""
+    cell.margin_left = style.pad_x
+    cell.margin_right = style.pad_x
+    cell.margin_top = style.pad_y
+    cell.margin_bottom = style.pad_y
+    cell.vertical_anchor = style.vertical_anchor
+    tc_pr = cell._tc.get_or_add_tcPr()
+    tc_pr.remove_all(*_TC_PR_BORDER_AND_FILL_TAGS)
+    _insert_xml_before(
+        tc_pr,
+        _TC_PR_POST_BORDER_TAGS,
+        _border_xml("lnL", style.border_left),
+        _border_xml("lnR", style.border_right),
+        _border_xml("lnT", style.border_top),
+        _border_xml("lnB", style.border_bottom),
+    )
+    fill_xml = (
+        f'<a:solidFill {nsdecls("a")}><a:srgbClr val="{SlideMaster.COLORS[style.bg_color]}"/></a:solidFill>'
+        if style.bg_color is not None
+        else f"<a:noFill {nsdecls('a')}/>"
+    )
+    _insert_xml_before(tc_pr, _TC_PR_POST_FILL_TAGS, fill_xml)
+
+
+def _resolve_shared_border(
+    first: TableBorderSpec | None,
+    second: TableBorderSpec | None,
+    edge: str,
+) -> TableBorderSpec | None:
+    """Resolve a shared interior cell border symmetrically and reject conflicting specs."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    _require(
+        first == second, f"Conflicting shared table border on {edge}: {first!r} != {second!r}."
+    )
+    return first
+
+
+def _normalize_table_styles(rows: Sequence[Sequence[TableCell]]) -> list[list[TableCellStyle]]:
+    """Mirror shared interior cell borders symmetrically across adjacent table cells."""
+    num_rows = len(rows)
+    num_cols = len(rows[0])
+    grid = [[cell.style for cell in row] for row in rows]
+    for r in range(num_rows):
+        for c in range(num_cols - 1):
+            border = _resolve_shared_border(
+                grid[r][c].border_right,
+                grid[r][c + 1].border_left,
+                f"row {r} col {c}|{c + 1}",
+            )
+            grid[r][c] = replace(grid[r][c], border_right=border)
+            grid[r][c + 1] = replace(grid[r][c + 1], border_left=border)
+    for r in range(num_rows - 1):
+        for c in range(num_cols):
+            border = _resolve_shared_border(
+                grid[r][c].border_bottom,
+                grid[r + 1][c].border_top,
+                f"row {r}|{r + 1} col {c}",
+            )
+            grid[r][c] = replace(grid[r][c], border_bottom=border)
+            grid[r + 1][c] = replace(grid[r + 1][c], border_top=border)
+    return grid
+
+
+def _validate_table_inputs(
+    box: BoundingBox,
+    rows: Sequence[Sequence[TableCell]],
+    col_widths: Sequence[Length],
+    row_heights: Sequence[Length],
+) -> tuple[int, int]:
+    """Validate table dimensions, cell grid consistency, padding bounds, and box total bounds."""
+    _require(bool(rows), "Table rows cannot be empty.")
+    _require(bool(col_widths), "Table col_widths cannot be empty.")
+    num_rows = len(rows)
+    num_cols = len(col_widths)
+    _require(
+        len(row_heights) == num_rows,
+        f"row_heights length ({len(row_heights)}) != rows ({num_rows}).",
+    )
+    for r_idx, row in enumerate(rows):
+        _require(
+            len(row) == num_cols,
+            f"Table row {r_idx} column count ({len(row)}) != col_widths ({num_cols}).",
+        )
+    col_emus = [_emu(w, min_val=1) for w in col_widths]
+    row_emus = [_emu(h, min_val=1) for h in row_heights]
+    _require(
+        abs(sum(col_emus) - int(box.width)) <= _EMU_TOL,
+        f"sum(col_widths) ({sum(col_emus)}) must match box.width ({int(box.width)}) within {_EMU_TOL} EMU.",
+    )
+    _require(
+        abs(sum(row_emus) - int(box.height)) <= _EMU_TOL,
+        f"sum(row_heights) ({sum(row_emus)}) must match box.height ({int(box.height)}) within {_EMU_TOL} EMU.",
+    )
+    for row_cells, rh in zip(rows, row_emus, strict=True):
+        for cell_spec, cw in zip(row_cells, col_emus, strict=True):
+            inner_w = cw - int(cell_spec.style.pad_x) * _EDGE_PAIR
+            inner_h = rh - int(cell_spec.style.pad_y) * _EDGE_PAIR
+            _require(
+                inner_w >= 1 and inner_h >= 1,
+                "Table cell box is too small for padding.",
+            )
+    return num_rows, num_cols
+
+
 class ShapeBuilder:
     """Type-safe, self-validating primitives for OpenXML shapes, tables, and charts."""
 
@@ -1229,6 +1442,13 @@ class ShapeBuilder:
             _apply_native_bullet(p, spec)
 
     @classmethod
+    def _write_paragraphs(cls, tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
+        """Enable word wrap and write all styled paragraphs into a TextFrame."""
+        tf.word_wrap = True
+        for idx, spec in enumerate(specs):
+            cls._write_paragraph(tf, spec, reuse_first=(idx == 0))
+
+    @classmethod
     def _populate_text_frame(
         cls,
         tf: TextFrame,
@@ -1239,14 +1459,12 @@ class ShapeBuilder:
         margin_y: Length,
     ) -> None:
         """Configure text frame margins/alignment and write all paragraphs."""
-        tf.word_wrap = True
         tf.margin_left, tf.margin_right = (
             margin_x if isinstance(margin_x, tuple) else (margin_x, margin_x)
         )
         tf.margin_top = tf.margin_bottom = margin_y
         tf.vertical_anchor = MSO_ANCHOR.TOP if vertical_anchor is None else vertical_anchor
-        for idx, spec in enumerate(specs):
-            cls._write_paragraph(tf, spec, reuse_first=(idx == 0))
+        cls._write_paragraphs(tf, specs)
 
     @staticmethod
     def add_rect(
@@ -1263,22 +1481,6 @@ class ShapeBuilder:
             slide, MSO_SHAPE.RECTANGLE, box, bg_color, border_color, border_width_pt
         )
         _apply_border_dash(shape, border_color, dashed=dashed)
-
-    @staticmethod
-    def add_arrow(
-        slide: Slide,
-        box: BoundingBox,
-        bg_color: ColorKey,
-        *,
-        direction: Literal["right", "down"] = "right",
-    ) -> None:
-        """Add a directional chevron or down-arrow shape without outline."""
-        _add_solid_shape(
-            slide,
-            MSO_SHAPE.CHEVRON if direction == "right" else MSO_SHAPE.DOWN_ARROW,
-            box,
-            bg_color,
-        )
 
     @classmethod
     def add_chevron_card(
@@ -1536,3 +1738,48 @@ class ShapeBuilder:
                 cls._notify_paragraph_stack(
                     lbl_box, (ParagraphSpec(text, SlideMaster.FONT_PT_CAPTION, is_heading=True),)
                 )
+
+    @classmethod
+    def add_table(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        rows: Sequence[Sequence[TableCell]],
+        *,
+        col_widths: Sequence[Length],
+        row_heights: Sequence[Length],
+    ) -> None:
+        """Add a styled native OpenXML table without default theme banding and notify layout observers."""
+        num_rows, num_cols = _validate_table_inputs(box, rows, col_widths, row_heights)
+        styles = _normalize_table_styles(rows)
+        table = slide.shapes.add_table(
+            num_rows, num_cols, box.left, box.top, box.width, box.height
+        ).table
+        _clear_table_style(table)
+        for c_idx, cw in enumerate(col_widths):
+            table.columns[c_idx].width = cw
+        for r_idx, rh in enumerate(row_heights):
+            table.rows[r_idx].height = rh
+
+        y_cur = int(box.top)
+        for r_idx, (row_cells, row_styles, rh) in enumerate(
+            zip(rows, styles, row_heights, strict=True)
+        ):
+            x_cur = int(box.left)
+            for c_idx, (cell_spec, style, cw) in enumerate(
+                zip(row_cells, row_styles, col_widths, strict=True)
+            ):
+                cell = table.cell(r_idx, c_idx)
+                _apply_table_cell_style(cell, style)
+                if cell_spec.specs:
+                    inner_box = BoundingBox(
+                        Length(x_cur + int(style.pad_x)),
+                        Length(y_cur + int(style.pad_y)),
+                        Length(int(cw) - int(style.pad_x) * _EDGE_PAIR),
+                        Length(int(rh) - int(style.pad_y) * _EDGE_PAIR),
+                    )
+                    active_specs = cls._resolve_active_specs(inner_box, cell_spec.specs)
+                    if active_specs:
+                        cls._write_paragraphs(cell.text_frame, active_specs)
+                x_cur += int(cw)
+            y_cur += int(rh)

@@ -12,11 +12,13 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -92,11 +94,8 @@ SPEC = TemplateSpec(
 )
 
 AXIS_COL_WIDTH: Final[Length] = Inches(2.000)
-AXIS_COL_GAP: Final[Length] = Inches(0.140)
 ARROW_GAP: Final[Length] = Inches(0.360)
 MAX_ROW_HEIGHT: Final[Length] = Inches(1.250)
-ARROW_W: Final[Length] = Inches(0.180)
-ARROW_H: Final[Length] = Inches(0.280)
 AXIS_MAX_LINES: Final[int] = 2
 CELL_MAX_LINES: Final[int] = 2
 
@@ -109,84 +108,84 @@ _MODE_CONFIG: Final[Mapping[ComparisonMode, tuple[HighlightSide, bool]]] = Mappi
     }
 )
 
-CORNER_HEADER_STYLE: Final[CardStyle] = CardStyle(
+BOOKTABS_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "border", SlideMaster.BORDER_WIDTH_THIN_PT
+)
+MUTED_HDR_BOTTOM: Final[TableBorderSpec] = TableBorderSpec("primary", SlideMaster.RULE_THICKNESS.pt)
+HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "bg_white", SlideMaster.BORDER_WIDTH_LINE_EMPHASIS_PT
+)
+HEADER_ROLE_TOKENS: Final[
+    Mapping[HeaderRole, tuple[ColorKey, ColorKey, TableBorderSpec | None]]
+] = MappingProxyType(
+    {
+        "accent": ("accent", "text_light", None),
+        "muted": ("bg_light", "text_dark", MUTED_HDR_BOTTOM),
+        "neutral": ("primary", "text_light", None),
+    }
+)
+CORNER_HEADER_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color=None,
-    border_color=None,
-    bottom_rule_color="border",
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    border_bottom=BOOKTABS_BORDER,
+    border_right=HEADER_SEP_BORDER,
     pad_x=SlideMaster.CARD_PADDING_X,
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-)
-HEADER_STYLES: Final[Mapping[HeaderRole, tuple[CardStyle, ColorKey]]] = MappingProxyType(
-    {
-        "accent": (
-            CardStyle(
-                bg_color="accent",
-                border_color=None,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-                pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-            ),
-            "text_light",
-        ),
-        "muted": (
-            CardStyle(
-                bg_color="bg_light",
-                border_color=None,
-                bottom_rule_color="primary",
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-                pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-            ),
-            "text_dark",
-        ),
-        "neutral": (
-            CardStyle(
-                bg_color="primary",
-                border_color=None,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-                pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-            ),
-            "text_light",
-        ),
-    }
-)
-AXIS_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color=None,
-    border_color=None,
-    bottom_rule_color="border",
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
-SIDE_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
-    {
-        True: CardStyle(
-            bg_color="accent_bg",
-            border_color=None,
-            bottom_rule_color="border",
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-        ),
-        False: CardStyle(
-            bg_color=None,
-            border_color=None,
-            bottom_rule_color="border",
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-        ),
-    }
+CORNER_EMPTY_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    border_right=HEADER_SEP_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+ARROW_HEADER_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+ARROW_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.CARD_PADDING_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+AXIS_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    border_bottom=BOOKTABS_BORDER,
+    border_right=HEADER_SEP_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.CARD_PADDING_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
 
-def _render_header_row(
-    slide: Slide, header_box: BoundingBox, payload: Core70Payload, col_gap: Length
-) -> None:
-    """Render top axis corner header and left/right comparison column headers."""
-    highlight_side, _ = _MODE_CONFIG[payload.comparison_mode]
-    corner_box, hdr_pair = header_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
-    hdr_left, hdr_right = hdr_pair.sub_grid(1, 2, col_gap)
-    if payload.axis_header is not None:
-        ShapeBuilder.add_styled_card(
-            slide,
-            corner_box,
+def _side_cell_style(is_hl: bool, *, is_left: bool, show_arrow: bool) -> TableCellStyle:
+    """Build comparison body cell style aligned with header column separators."""
+    return TableCellStyle(
+        bg_color="accent_bg" if is_hl else None,
+        border_bottom=BOOKTABS_BORDER,
+        border_left=HEADER_SEP_BORDER if (is_left or not show_arrow) else None,
+        border_right=HEADER_SEP_BORDER if (is_left and not show_arrow) else None,
+        pad_x=SlideMaster.CARD_PADDING_X,
+        pad_y=SlideMaster.CARD_PADDING_Y,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+
+
+def _header_role(highlight_side: HighlightSide, side: Literal["left", "right"]) -> HeaderRole:
+    if highlight_side == "none":
+        return "neutral"
+    return "accent" if highlight_side == side else "muted"
+
+
+def _build_header_cells(
+    payload: Core70Payload, highlight_side: HighlightSide, *, show_arrow: bool
+) -> list[TableCell]:
+    """Build native TableCell definitions for the comparison header row."""
+    corner_cell = (
+        TableCell(
             (
                 ParagraphSpec(
                     payload.axis_header,
@@ -196,88 +195,122 @@ def _render_header_row(
                     is_heading=True,
                 ),
             ),
-            style=CORNER_HEADER_STYLE,
+            CORNER_HEADER_STYLE,
         )
-    for hdr_box, text, side in (
-        (hdr_left, payload.left_header, "left"),
-        (hdr_right, payload.right_header, "right"),
-    ):
-        role: HeaderRole = (
-            "neutral"
-            if highlight_side == "none"
-            else ("accent" if highlight_side == side else "muted")
+        if payload.axis_header is not None
+        else TableCell((), CORNER_EMPTY_STYLE)
+    )
+    cells: list[TableCell] = [corner_cell]
+    for side, text in (("left", payload.left_header), ("right", payload.right_header)):
+        role = _header_role(highlight_side, "left" if side == "left" else "right")
+        bg_color, text_color, border_bottom = HEADER_ROLE_TOKENS[role]
+        border_left = HEADER_SEP_BORDER if (side == "left" or not show_arrow) else None
+        border_right = HEADER_SEP_BORDER if (side == "left" and not show_arrow) else None
+        style = TableCellStyle(
+            bg_color=bg_color,
+            border_bottom=border_bottom,
+            border_left=border_left,
+            border_right=border_right,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
         )
-        card_style, text_color = HEADER_STYLES[role]
-        ShapeBuilder.add_styled_card(
-            slide,
-            hdr_box,
+        spec = ParagraphSpec(
+            text,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            text_color,
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            is_heading=True,
+        )
+        cells.append(TableCell((spec,), style))
+        if side == "left" and show_arrow:
+            cells.append(TableCell((), ARROW_HEADER_STYLE))
+    return cells
+
+
+def _build_data_row(
+    row: ComparisonRow, highlight_side: HighlightSide, *, show_arrow: bool
+) -> list[TableCell]:
+    """Build a single comparison row of native TableCells with optional arrow column."""
+    axis_cell = TableCell(
+        (
+            ParagraphSpec(
+                row.axis,
+                SlideMaster.FONT_PT_BODY,
+                "primary",
+                bold=True,
+                max_lines=AXIS_MAX_LINES,
+                is_heading=True,
+            ),
+        ),
+        AXIS_CELL_STYLE,
+    )
+    left_cell = TableCell(
+        (
+            ParagraphSpec(
+                row.left_text,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                bold_lead_in=True,
+                max_lines=CELL_MAX_LINES,
+            ),
+        ),
+        _side_cell_style(highlight_side == "left", is_left=True, show_arrow=show_arrow),
+    )
+    right_cell = TableCell(
+        (
+            ParagraphSpec(
+                row.right_text,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                bold_lead_in=True,
+                max_lines=CELL_MAX_LINES,
+            ),
+        ),
+        _side_cell_style(highlight_side == "right", is_left=False, show_arrow=show_arrow),
+    )
+    if show_arrow:
+        arrow_cell = TableCell(
             (
                 ParagraphSpec(
-                    text,
-                    SlideMaster.FONT_PT_CARD_TITLE,
-                    text_color,
-                    bold=True,
+                    "▶",
+                    SlideMaster.FONT_PT_BODY,
+                    "text_muted",
                     alignment=PP_ALIGN.CENTER,
-                    is_heading=True,
+                    max_lines=1,
                 ),
             ),
-            style=card_style,
+            ARROW_CELL_STYLE,
         )
+        return [axis_cell, left_cell, arrow_cell, right_cell]
+    return [axis_cell, left_cell, right_cell]
 
 
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
-    """Render horizontally aligned comparison rows paired by evaluation axis."""
+    """Render horizontally aligned comparison rows as a native OpenXML table."""
     highlight_side, show_arrow = _MODE_CONFIG[payload.comparison_mode]
     num_rows = len(payload.rows)
     total_h = Length(int(SlideMaster.HEADER_BAND_HEIGHT) + int(MAX_ROW_HEIGHT) * num_rows)
     table_box = box.center_vertical(total_h)
-    header_box, rows_area = table_box.split_vertical_top(SlideMaster.HEADER_BAND_HEIGHT, Length(0))
-    col_gap = ARROW_GAP if show_arrow else AXIS_COL_GAP
-    _render_header_row(slide, header_box, payload, col_gap)
+    header_h = SlideMaster.HEADER_BAND_HEIGHT
+    avail_data_h = int(table_box.height) - int(header_h)
+    data_h = Length(avail_data_h // num_rows)
+    last_h = Length(avail_data_h - int(data_h) * (num_rows - 1))
+    row_heights = (header_h, *(data_h for _ in range(num_rows - 1)), last_h)
 
-    for row, row_box in zip(
-        payload.rows, rows_area.sub_grid(num_rows, 1, Length(0), Length(0)), strict=True
-    ):
-        axis_area, pair_area = row_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
-        ShapeBuilder.add_styled_card(
-            slide,
-            axis_area,
-            [
-                ParagraphSpec(
-                    row.axis,
-                    SlideMaster.FONT_PT_BODY,
-                    "primary",
-                    bold=True,
-                    max_lines=AXIS_MAX_LINES,
-                    is_heading=True,
-                ),
-            ],
-            style=AXIS_CARD_STYLE,
-        )
-        left_card, right_card = pair_area.sub_grid(1, 2, col_gap)
-        for card_box, text, side in (
-            (left_card, row.left_text, "left"),
-            (right_card, row.right_text, "right"),
-        ):
-            ShapeBuilder.add_styled_card(
-                slide,
-                card_box,
-                [
-                    ParagraphSpec(
-                        text,
-                        SlideMaster.FONT_PT_BODY,
-                        "text_dark",
-                        bold_lead_in=True,
-                        max_lines=CELL_MAX_LINES,
-                    ),
-                ],
-                style=SIDE_CARD_STYLES[highlight_side == side],
-            )
-        if show_arrow:
-            arrow_box = BoundingBox(
-                Length(int(left_card.right + (right_card.left - left_card.right - ARROW_W) / 2)),
-                Length(int(row_box.top + (row_box.height - ARROW_H) / 2)),
-                ARROW_W,
-                ARROW_H,
-            )
-            ShapeBuilder.add_arrow(slide, arrow_box, "text_muted", direction="right")
+    rem_w = int(table_box.width) - int(AXIS_COL_WIDTH) - (int(ARROW_GAP) if show_arrow else 0)
+    left_w = Length(rem_w // 2)
+    right_w = Length(rem_w - int(left_w))
+    col_widths: tuple[Length, ...] = (
+        (AXIS_COL_WIDTH, left_w, ARROW_GAP, right_w)
+        if show_arrow
+        else (AXIS_COL_WIDTH, left_w, right_w)
+    )
+    table_rows = [
+        _build_header_cells(payload, highlight_side, show_arrow=show_arrow),
+        *[_build_data_row(row, highlight_side, show_arrow=show_arrow) for row in payload.rows],
+    ]
+    ShapeBuilder.add_table(
+        slide, table_box, table_rows, col_widths=col_widths, row_heights=row_heights
+    )
