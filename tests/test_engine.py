@@ -30,7 +30,9 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    decimal_places,
     natural_sort_key,
+    resolve_chart_series_colors,
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
@@ -228,10 +230,29 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: cbox.center_vertical(Length(0)),
         lambda: cbox.split_horizontal(0, 1),
         lambda: cbox.split_horizontal(1, 0),
+        lambda: cbox.split_horizontal_weights((), Inches(0)),
+        lambda: cbox.split_horizontal_weights((1, 0), Inches(0)),
+        lambda: cbox.split_horizontal_weights((1, 1), cbox.width),
         lambda: ParagraphSpec("x", font_pt=11.5),
         lambda: CardStyle(bg_color=None, border_color="border"),
+        lambda: CardStyle(border_color=None, border_dashed=True),
         lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
+        lambda: ShapeBuilder.add_chevron_card(slide, cbox, (), bg_color="primary"),
+        lambda: ShapeBuilder.add_chevron_card(
+            slide,
+            BoundingBox(Length(0), Length(0), Inches(0.2), Inches(0.2)),
+            (ParagraphSpec("x"),),
+            bg_color="primary",
+        ),
         lambda: ShapeBuilder.set_first_slide_number(prs, -1),
+        lambda: resolve_chart_series_colors(0),
+        lambda: resolve_chart_series_colors(2, highlight_series_index=2),
+        lambda: resolve_chart_series_colors(
+            2, highlight_series_index=0, highlight_category_index=0
+        ),
+        lambda: resolve_chart_series_colors(2, highlight_category_index=0),
+        lambda: decimal_places(float("nan")),
+        lambda: decimal_places(1.5, zero_tol=-1.0),
         lambda: ShapeBuilder.add_chart(
             slide,
             XL_CHART_TYPE.PIE,

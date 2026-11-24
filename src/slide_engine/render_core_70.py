@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, Self
+from typing import TYPE_CHECKING, Final, Literal
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -18,16 +18,17 @@ from slide_engine.core_base import (
     ShapeBuilder,
     SlideMaster,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
+type ComparisonMode = Literal["before_after", "highlight_right", "highlight_left", "neutral"]
 type HighlightSide = Literal["none", "left", "right"]
 type HeaderRole = Literal["accent", "muted", "neutral"]
 
 
-class ComparisonRow(BasePayload):
+class ComparisonRow(StrictModel):
     """Single horizontally aligned comparison row paired by evaluation axis."""
 
     axis: SafeText = Field(description="比較観点ラベル")
@@ -44,23 +45,10 @@ class Core70Payload(BasePayload):
     rows: ImmutableSeq[ComparisonRow] = Field(
         min_length=2, max_length=5, description="観点別の対比行リスト (2〜5観点)"
     )
-    highlight_side: HighlightSide = Field(
-        default="right",
-        description="強調表示する比較列 (right, left, none・left指定時はshow_transition_arrow=False必須)",
+    comparison_mode: ComparisonMode = Field(
+        default="before_after",
+        description="対比表現モード (before_after: 右強調＋遷移矢印, highlight_right: 右強調・矢印なし, highlight_left: 左強調・矢印なし, neutral: 中立比較・矢印なし)",
     )
-    show_transition_arrow: bool = Field(
-        default=True,
-        description="行ごとの中央遷移矢印を表示するか (Falseで中立比較・highlight_side='left'との併用不可)",
-    )
-
-    @model_validator(mode="after")
-    def validate_transition_consistency(self) -> Self:
-        """Reject contradictory left-side highlight combined with a rightward transition arrow."""
-        if self.show_transition_arrow and self.highlight_side == "left":
-            raise ValueError(
-                "show_transition_arrow=True cannot be combined with highlight_side='left'."
-            )
-        return self
 
 
 SPEC = TemplateSpec(
@@ -99,13 +87,10 @@ SPEC = TemplateSpec(
                 "right_text": "レイク直結：整備済み統合基盤から新規AIユースケースを即時展開",
             },
         ],
-        "highlight_side": "right",
-        "show_transition_arrow": True,
+        "comparison_mode": "before_after",
     },
 )
 
-HEADER_HEIGHT: Final[Length] = Inches(0.420)
-HEADER_PAD_Y: Final[Length] = Inches(0.050)
 AXIS_COL_WIDTH: Final[Length] = Inches(2.000)
 AXIS_COL_GAP: Final[Length] = Inches(0.140)
 ARROW_GAP: Final[Length] = Inches(0.360)
@@ -115,13 +100,22 @@ ARROW_H: Final[Length] = Inches(0.280)
 AXIS_MAX_LINES: Final[int] = 2
 CELL_MAX_LINES: Final[int] = 2
 
+_MODE_CONFIG: Final[Mapping[ComparisonMode, tuple[HighlightSide, bool]]] = MappingProxyType(
+    {
+        "before_after": ("right", True),
+        "highlight_right": ("right", False),
+        "highlight_left": ("left", False),
+        "neutral": ("none", False),
+    }
+)
+
 CORNER_HEADER_STYLE: Final[CardStyle] = CardStyle(
     bg_color=None,
     border_color=None,
     bottom_rule_color="border",
     vertical_anchor=MSO_ANCHOR.MIDDLE,
     pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=HEADER_PAD_Y,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
 )
 HEADER_STYLES: Final[Mapping[HeaderRole, tuple[CardStyle, ColorKey]]] = MappingProxyType(
     {
@@ -131,7 +125,7 @@ HEADER_STYLES: Final[Mapping[HeaderRole, tuple[CardStyle, ColorKey]]] = MappingP
                 border_color=None,
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
                 pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=HEADER_PAD_Y,
+                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
             ),
             "text_light",
         ),
@@ -142,7 +136,7 @@ HEADER_STYLES: Final[Mapping[HeaderRole, tuple[CardStyle, ColorKey]]] = MappingP
                 bottom_rule_color="primary",
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
                 pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=HEADER_PAD_Y,
+                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
             ),
             "text_dark",
         ),
@@ -152,7 +146,7 @@ HEADER_STYLES: Final[Mapping[HeaderRole, tuple[CardStyle, ColorKey]]] = MappingP
                 border_color=None,
                 vertical_anchor=MSO_ANCHOR.MIDDLE,
                 pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=HEADER_PAD_Y,
+                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
             ),
             "text_light",
         ),
@@ -186,6 +180,7 @@ def _render_header_row(
     slide: Slide, header_box: BoundingBox, payload: Core70Payload, col_gap: Length
 ) -> None:
     """Render top axis corner header and left/right comparison column headers."""
+    highlight_side, _ = _MODE_CONFIG[payload.comparison_mode]
     corner_box, hdr_pair = header_box.split_horizontal_left(AXIS_COL_WIDTH, AXIS_COL_GAP)
     hdr_left, hdr_right = hdr_pair.sub_grid(1, 2, col_gap)
     if payload.axis_header is not None:
@@ -209,8 +204,8 @@ def _render_header_row(
     ):
         role: HeaderRole = (
             "neutral"
-            if payload.highlight_side == "none"
-            else ("accent" if payload.highlight_side == side else "muted")
+            if highlight_side == "none"
+            else ("accent" if highlight_side == side else "muted")
         )
         card_style, text_color = HEADER_STYLES[role]
         ShapeBuilder.add_styled_card(
@@ -232,11 +227,12 @@ def _render_header_row(
 
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
     """Render horizontally aligned comparison rows paired by evaluation axis."""
+    highlight_side, show_arrow = _MODE_CONFIG[payload.comparison_mode]
     num_rows = len(payload.rows)
-    total_h = Length(int(HEADER_HEIGHT) + int(MAX_ROW_HEIGHT) * num_rows)
+    total_h = Length(int(SlideMaster.HEADER_BAND_HEIGHT) + int(MAX_ROW_HEIGHT) * num_rows)
     table_box = box.center_vertical(total_h)
-    header_box, rows_area = table_box.split_vertical_top(HEADER_HEIGHT, Length(0))
-    col_gap = ARROW_GAP if payload.show_transition_arrow else AXIS_COL_GAP
+    header_box, rows_area = table_box.split_vertical_top(SlideMaster.HEADER_BAND_HEIGHT, Length(0))
+    col_gap = ARROW_GAP if show_arrow else AXIS_COL_GAP
     _render_header_row(slide, header_box, payload, col_gap)
 
     for row, row_box in zip(
@@ -275,9 +271,9 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
                         max_lines=CELL_MAX_LINES,
                     ),
                 ],
-                style=SIDE_CARD_STYLES[payload.highlight_side == side],
+                style=SIDE_CARD_STYLES[highlight_side == side],
             )
-        if payload.show_transition_arrow:
+        if show_arrow:
             arrow_box = BoundingBox(
                 Length(int(left_card.right + (right_card.left - left_card.right - ARROW_W) / 2)),
                 Length(int(row_box.top + (row_box.height - ARROW_H) / 2)),

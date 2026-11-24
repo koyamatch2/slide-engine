@@ -15,11 +15,18 @@ from pydantic import Field, NonNegativeInt, model_validator
 from slide_engine.core_base import (
     BoundingBox,
     ChartStyle,
-    ColorKey,
     DataLabelMode,
     ShapeBuilder,
+    resolve_chart_series_colors,
 )
-from slide_engine.models import BasePayload, FiniteFloat, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import (
+    BasePayload,
+    FiniteFloat,
+    ImmutableSeq,
+    SafeText,
+    StrictModel,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -34,7 +41,7 @@ _TOTAL_EPSILON: Final[float] = 1e-9
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 
 
-class CompositionSeries(BasePayload):
+class CompositionSeries(StrictModel):
     """Non-negative data series for 100% stacked composition charts."""
 
     name: SafeText = Field(description="凡例・構成要素名")
@@ -148,28 +155,6 @@ CHART_TYPE_MAP: Final[Mapping[CompositionChartType, XL_CHART_TYPE]] = MappingPro
         "stacked_bar_100": XL_CHART_TYPE.BAR_STACKED_100,
     }
 )
-SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
-    "primary",
-    "secondary",
-    "secondary_light",
-    "secondary_pale",
-)
-MUTED_SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
-    "chart_muted_1",
-    "chart_muted_2",
-    "chart_muted_3",
-)
-
-
-def _resolve_series_colors(payload: Core35Payload) -> tuple[ColorKey, ...]:
-    """Resolve color palette tokens for composition segments."""
-    if payload.highlight_series_index is not None:
-        muted_iter = iter(MUTED_SERIES_COLOR_KEYS)
-        return tuple(
-            "accent" if idx == payload.highlight_series_index else next(muted_iter)
-            for idx in range(len(payload.series))
-        )
-    return SERIES_COLOR_KEYS
 
 
 _PERCENT_SCALES: Final[Mapping[PercentDecimals, int]] = MappingProxyType({0: 100, 1: 1000})
@@ -211,7 +196,10 @@ def render_core_35(slide: Slide, payload: Core35Payload, box: BoundingBox) -> No
         categories=payload.categories,
         series=normalized_series,
         style=ChartStyle(
-            series_colors=_resolve_series_colors(payload),
+            series_colors=resolve_chart_series_colors(
+                len(payload.series),
+                highlight_series_index=payload.highlight_series_index,
+            ),
             data_label_mode=payload.data_label_mode,
             highlight_series_index=payload.highlight_series_index,
             percent_decimals=payload.decimal_places,

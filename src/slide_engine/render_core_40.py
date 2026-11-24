@@ -21,7 +21,7 @@ from slide_engine.core_base import (
     build_bullet_specs,
     clamp_length,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 MAX_HIGHLIGHTED_QUADRANTS: Final[int] = 1
 
 
-class MatrixQuadrant(BasePayload):
+class MatrixQuadrant(StrictModel):
     """Quadrant definition for 2x2 Matrix."""
 
     title: SafeText = Field(description="象限タイトル見出し")
@@ -161,51 +161,37 @@ X_AXIS_HEIGHT: Final[Length] = Inches(0.400)
 AXIS_GAP: Final[Length] = Inches(0.100)
 AXIS_LINE_THICKNESS: Final[Length] = Inches(0.025)
 AXIS_LINE_GAP: Final[Length] = Inches(0.060)
-X_POLARITY_RATIO: Final[float] = 0.20
+X_AXIS_WEIGHTS: Final[tuple[int, int, int]] = (1, 3, 1)
 Y_AXIS_MAX_LINES: Final[int] = 3
-HEADER_PAD_Y: Final[Length] = Inches(0.050)
 
 
 @dataclass(frozen=True, slots=True)
 class _QuadrantStyle:
     """Visual style tokens for standard vs. highlighted matrix quadrant cards."""
 
-    header_style: CardStyle
-    body_style: CardStyle
+    card_style: CardStyle
     header_text_color: ColorKey
 
 
 QUADRANT_STYLES: Final[Mapping[bool, _QuadrantStyle]] = MappingProxyType(
     {
         True: _QuadrantStyle(
-            header_style=CardStyle(
-                bg_color="accent",
-                border_color="accent",
-                border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-                pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=HEADER_PAD_Y,
-            ),
-            body_style=CardStyle(
+            card_style=CardStyle(
                 bg_color="bg_white",
                 border_color="accent",
                 border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+                header_bg="accent",
+                header_border_color="accent",
             ),
             header_text_color="text_light",
         ),
         False: _QuadrantStyle(
-            header_style=CardStyle(
-                bg_color="bg_light",
-                border_color="border",
-                border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-                pad_x=SlideMaster.CARD_PADDING_X,
-                pad_y=HEADER_PAD_Y,
-            ),
-            body_style=CardStyle(
+            card_style=CardStyle(
                 bg_color="bg_white",
                 border_color="border",
                 border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
+                header_bg="bg_light",
+                header_border_color="border",
             ),
             header_text_color="primary",
         ),
@@ -267,10 +253,9 @@ def _render_x_axis(
     )
     ShapeBuilder.add_rect(slide, x_line_box, "secondary")
 
-    side_w = Length(int(x_label_box.width * X_POLARITY_RATIO))
-    x_low_box, x_rest = x_label_box.split_horizontal_left(side_w, AXIS_GAP)
-    x_mid_w = Length(int(x_rest.width - side_w - AXIS_GAP))
-    x_mid_box, x_high_box = x_rest.split_horizontal_left(x_mid_w, AXIS_GAP)
+    x_low_box, x_mid_box, x_high_box = x_label_box.split_horizontal_weights(
+        X_AXIS_WEIGHTS, AXIS_GAP
+    )
     x_items: tuple[tuple[BoundingBox, str, PP_ALIGN], ...] = (
         (x_low_box, payload.x_axis_low, PP_ALIGN.LEFT),
         (x_mid_box, payload.x_axis_label, PP_ALIGN.CENTER),
@@ -294,11 +279,10 @@ def _render_x_axis(
 def _render_quadrant(slide: Slide, quad: MatrixQuadrant, cell_box: BoundingBox) -> None:
     """Render a single matrix quadrant card with symmetrical header and top-aligned body."""
     q_style = QUADRANT_STYLES[quad.is_highlighted]
-    header_box, body_box = cell_box.split_vertical_top(SlideMaster.HEADER_BAND_HEIGHT, Length(0))
     header_text = f"【{quad.badge}】{quad.title}" if quad.badge else quad.title
-    ShapeBuilder.add_styled_card(
+    ShapeBuilder.add_headed_card(
         slide,
-        header_box,
+        cell_box,
         (
             ParagraphSpec(
                 header_text,
@@ -308,13 +292,8 @@ def _render_quadrant(slide: Slide, quad: MatrixQuadrant, cell_box: BoundingBox) 
                 is_heading=True,
             ),
         ),
-        style=q_style.header_style,
-    )
-    ShapeBuilder.add_styled_card(
-        slide,
-        body_box,
         build_bullet_specs(quad.points),
-        style=q_style.body_style,
+        style=q_style.card_style,
     )
 
 

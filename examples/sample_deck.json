@@ -245,6 +245,7 @@
       "footnote": "出典: 社内データ基盤統括部 (CORE-25 サンプル)",
       "payload": {
         "track_header": "領域 / テーマ",
+        "highlight_legend": "重点施策・クリティカルパス",
         "periods": [
           "FY26上期",
           "FY26下期",
@@ -256,6 +257,7 @@
         "tracks": [
           {
             "name": "データ基盤刷新",
+            "subtitle": "IT基盤部",
             "items": [
               {
                 "label": "要件定義",
@@ -279,6 +281,7 @@
           },
           {
             "name": "データ統制整備",
+            "subtitle": "データ推進室",
             "items": [
               {
                 "label": "標準ルール策定",
@@ -296,6 +299,7 @@
           },
           {
             "name": "業務アプリ連携",
+            "subtitle": "業務システム部",
             "items": [
               {
                 "label": "現行棚卸",
@@ -319,6 +323,7 @@
           },
           {
             "name": "AI活用基盤構築",
+            "subtitle": "AI推進部",
             "items": [
               {
                 "label": "PoC検証",
@@ -330,12 +335,13 @@
                 "label": "業務AIエージェント本番展開",
                 "start_period": 3,
                 "end_period": 6,
-                "is_highlighted": true
+                "is_highlighted": false
               }
             ]
           },
           {
             "name": "組織・人材育成",
+            "subtitle": "人事・教育部門",
             "items": [
               {
                 "label": "体制発足",
@@ -362,6 +368,20 @@
                 "is_highlighted": false
               }
             ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "基盤設計承認",
+            "period": 2
+          },
+          {
+            "label": "移行判定会議",
+            "period": 4
+          },
+          {
+            "label": "全社本番稼働",
+            "period": 6
           }
         ]
       },
@@ -584,8 +604,7 @@
             "right_text": "レイク直結：整備済み統合基盤から新規AIユースケースを即時展開"
           }
         ],
-        "highlight_side": "right",
-        "show_transition_arrow": true
+        "comparison_mode": "before_after"
       },
       "split_ratio": "50:50"
     },
@@ -650,29 +669,26 @@
       "payload": {
         "blocks": [
           {
-            "heading": "主要示唆 1: 構造課題の特定",
+            "heading": "構造課題の特定とボトルネック解消",
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-2)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-3)"
+              "連携遅延：部門間のデータ分断が意思決定を平均3週間遅延",
+              "二重入力：手作業集計に月間1,200時間以上の工数を消費"
             ],
             "is_highlighted": true
           },
           {
-            "heading": "主要示唆 2: 構造課題の特定",
+            "heading": "データ基盤統合による意思決定迅速化",
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-2)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-3)"
+              "即時可視化：全社共通KPI基盤により経営判断を即日化",
+              "統制強化：権限管理とデータ定義の一元化で監査対応を効率化"
             ],
             "is_highlighted": false
           },
           {
-            "heading": "主要示唆 3: 構造課題の特定",
+            "heading": "段階的移行による現場負荷の極小化",
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-2)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-3)"
+              "先行導入：高ROI領域から段階展開し初期効果を早期創出",
+              "定着支援：業務マニュアル整備と研修で現場移行を円滑化"
             ],
             "is_highlighted": false
           }
@@ -865,9 +881,9 @@
     },
     {
       "template_id": "CORE-60",
-      "title": "左右分割: CORE-60 × CORE-90",
-      "lead": "KPI Summary Cards と Structured Takeaways を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-90)",
+      "title": "左右分割: CORE-60 × CORE-80",
+      "lead": "KPI Summary Cards と Waterfall Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-60 × CORE-80)",
       "payload": {
         "metrics": [
           {
@@ -885,42 +901,127 @@
             "trend": "計画比 -4.2pt",
             "is_positive": false,
             "note": "一時移行費用：データ基盤刷新に伴う計上により短期的に利益率が低下"
-          },
-          {
-            "value": "1.8",
-            "unit": "%",
-            "label": "年間解約率",
-            "trend": "前期比 横ばい",
-            "note": "専任支援定着：大企業向けサポート体制の強化で低解約率を安定維持"
           }
         ]
       },
-      "right_template_id": "CORE-90",
+      "right_template_id": "CORE-80",
       "right_payload": {
+        "unit": "百万円",
+        "steps": [
+          {
+            "label": "現行年間コスト",
+            "value": 850.0,
+            "is_total": true
+          },
+          {
+            "label": "拠点統廃合",
+            "value": -120.0,
+            "is_total": false
+          },
+          {
+            "label": "クラウド最適化",
+            "value": -140.0,
+            "is_total": false
+          },
+          {
+            "label": "業務自動化",
+            "value": -90.0,
+            "is_total": false
+          },
+          {
+            "label": "セキュリティ強化",
+            "value": 50.0,
+            "is_total": false
+          },
+          {
+            "label": "改革後コスト",
+            "value": 550.0,
+            "is_total": true
+          }
+        ],
+        "invert_polarity": true
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "左右分割: CORE-90 × CORE-20",
+      "lead": "Structured Takeaways と Process Flow を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "footnote": "出典: 左右分割レイアウト (CORE-90 × CORE-20)",
+      "payload": {
         "blocks": [
           {
-            "heading": "主要示唆 1: 構造課題の特定",
+            "heading": "構造課題の特定",
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-2)"
+              "連携遅延：データ分断で判断が遅延",
+              "二重入力：手作業集計に工数を消費"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "統合データ基盤整備",
+            "points": [
+              "即時可視化：共通KPIをリアルタイム化",
+              "統制強化：権限一元化で監査を効率化"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "高ROI領域先行展開",
+            "points": [
+              "先行導入：優先領域から早期効果創出",
+              "定着支援：マニュアル整備で円滑移行"
             ],
             "is_highlighted": true
+          }
+        ]
+      },
+      "right_template_id": "CORE-20",
+      "right_payload": {
+        "steps": [
+          {
+            "step_number": 1,
+            "title": "現状分析",
+            "period": "1〜2ヶ月目",
+            "sub_heading": "業務可視化書",
+            "is_highlighted": false,
+            "points": [
+              "業務棚卸：現行課題の抽出",
+              "連携整理：データ要件の定義"
+            ]
           },
           {
-            "heading": "主要示唆 2: 構造課題の特定",
+            "step_number": 2,
+            "title": "要件定義・設計",
+            "period": "3〜4ヶ月目",
+            "sub_heading": "要件定義書",
+            "is_highlighted": false,
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-2)"
-            ],
-            "is_highlighted": false
+              "将来像策定：新フローの確定",
+              "詳細設計：移行計画の策定"
+            ]
           },
           {
-            "heading": "主要示唆 3: 構造課題の特定",
+            "step_number": 3,
+            "title": "システム移行",
+            "period": "5〜7ヶ月目",
+            "sub_heading": "移行完了報告書",
+            "is_highlighted": true,
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-2)"
-            ],
-            "is_highlighted": false
+              "関門判定：移行会議での承認",
+              "本番切替：データ移行の実施"
+            ]
+          },
+          {
+            "step_number": 4,
+            "title": "定着・運用評価",
+            "period": "8〜10ヶ月目",
+            "sub_heading": "評価報告書",
+            "is_highlighted": false,
+            "points": [
+              "定着監視：運用指標の追跡",
+              "効果測定：ROI達成状況の総括"
+            ]
           }
         ]
       },
@@ -1069,28 +1170,28 @@
       "right_payload": {
         "blocks": [
           {
-            "heading": "主要示唆 1: 構造課題の特定",
+            "heading": "構造課題の特定",
             "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠1-2)"
+              "連携遅延：データ分断で判断が遅延",
+              "二重入力：手作業集計に工数を消費"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "統合データ基盤整備",
+            "points": [
+              "即時可視化：共通KPIをリアルタイム化",
+              "統制強化：権限一元化で監査を効率化"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "高ROI領域先行展開",
+            "points": [
+              "先行導入：優先領域から早期効果創出",
+              "定着支援：マニュアル整備で円滑移行"
             ],
             "is_highlighted": true
-          },
-          {
-            "heading": "主要示唆 2: 構造課題の特定",
-            "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠2-2)"
-            ],
-            "is_highlighted": false
-          },
-          {
-            "heading": "主要示唆 3: 構造課題の特定",
-            "points": [
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-1)",
-              "構造ボトルネック：部門間の連携遅延を特定 (根拠3-2)"
-            ],
-            "is_highlighted": false
           }
         ]
       },

@@ -55,15 +55,32 @@ __all__ = [
     "SlideMaster",
     "build_bullet_specs",
     "clamp_length",
+    "decimal_places",
     "natural_sort_key",
     "observe_layout",
+    "resolve_chart_series_colors",
 ]
 
 _MIN_INSET_W: Final[Length] = Inches(0.400)
 _MIN_INSET_H: Final[Length] = Inches(0.300)
-_HEADER_BAND_PAD_Y: Final[Length] = Inches(0.050)
+_CHEVRON_ADJUSTMENT: Final[float] = 0.22
+_CHEVRON_PAD_Y: Final[Length] = Inches(0.080)
+_PENTAGON_PAD_LEFT: Final[Length] = Inches(0.120)
+_CHEVRON_PAD_SIDE: Final[Length] = Inches(0.280)
+_EDGE_PAIR: Final[int] = 2
 _UNIT_HEADER_HEIGHT: Final[Length] = Inches(0.240)
 _UNIT_HEADER_GAP: Final[Length] = Inches(0.040)
+_CHART_SERIES_COLORS: Final[tuple[ColorKey, ...]] = (
+    "primary",
+    "secondary",
+    "secondary_light",
+    "secondary_pale",
+)
+_CHART_MUTED_SERIES_COLORS: Final[tuple[ColorKey, ...]] = (
+    "chart_muted_1",
+    "chart_muted_2",
+    "chart_muted_3",
+)
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
 _CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
 _CHART_SER_WIDTH_RATIO: Final[float] = 0.80
@@ -231,6 +248,34 @@ class BoundingBox:
             BoundingBox(Length(self.left + off), self.top, Length(self.width - off), self.height),
         )
 
+    def split_horizontal_weights(self, weights: Sequence[int], gap_x: Length) -> list[BoundingBox]:
+        """Split horizontally into proportional columns separated by gap_x."""
+        _require(bool(weights), "split_horizontal_weights weights cannot be empty.")
+        _require(
+            all(w > 0 for w in weights),
+            "split_horizontal_weights weights must be positive integers.",
+        )
+        gx = _emu(gap_x, min_val=0)
+        num_cols = len(weights)
+        avail_w = int(self.width) - gx * (num_cols - 1)
+        _require(
+            avail_w >= num_cols,
+            "split_horizontal_weights available width is too small for columns.",
+        )
+        w_sum = sum(weights)
+        col_ws = [(avail_w * w) // w_sum for w in weights]
+        col_ws[-1] += avail_w - sum(col_ws)
+        _require(
+            all(cw >= 1 for cw in col_ws),
+            "split_horizontal_weights column widths must be positive.",
+        )
+        boxes: list[BoundingBox] = []
+        x_cur = int(self.left)
+        for cw in col_ws:
+            boxes.append(BoundingBox(Length(x_cur), self.top, Length(cw), self.height))
+            x_cur += cw + gx
+        return boxes
+
     def split_vertical_top(self, height: Length, gap: Length) -> tuple[BoundingBox, BoundingBox]:
         """Split vertically with a fixed-height top pane."""
         off = _emu(height, min_val=1) + _emu(gap, min_val=0)
@@ -365,7 +410,9 @@ class SlideMaster:
     CARD_PADDING_Y: Final[Length] = Inches(0.120)
     SPLIT_GAP: Final[Length] = Inches(0.400)
     RULE_THICKNESS: Final[Length] = Inches(0.015)
+    ACCENT_BAR_WIDTH: Final[Length] = Inches(0.070)
     HEADER_BAND_HEIGHT: Final[Length] = Inches(0.400)
+    HEADER_BAND_PAD_Y: Final[Length] = Inches(0.050)
     TABLE_HEADER_MAX_HEIGHT: Final[Length] = Inches(0.720)
     TABLE_ROW_MAX_HEIGHT: Final[Length] = Inches(0.820)
     MAX_GAP_X_RATIO: Final[float] = 0.03
@@ -525,9 +572,11 @@ class CardStyle:
     bg_color: ColorKey | None = "bg_white"
     border_color: ColorKey | None = "border"
     border_width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
+    border_dashed: bool = False
     vertical_anchor: MSO_ANCHOR | None = None
     header_bg: ColorKey = "primary"
     header_height: Length = SlideMaster.HEADER_BAND_HEIGHT
+    header_border_color: ColorKey | None = None
     bottom_rule_color: ColorKey | None = None
     pad_x: Length = SlideMaster.CARD_PADDING_X
     pad_y: Length = SlideMaster.CARD_PADDING_Y
@@ -535,6 +584,8 @@ class CardStyle:
     def __post_init__(self) -> None:
         if self.bg_color is None and self.border_color is not None:
             raise ValueError("CardStyle with bg_color=None cannot set border_color.")
+        if self.border_dashed and self.border_color is None:
+            raise ValueError("CardStyle with border_dashed=True requires border_color.")
 
 
 _DEFAULT_CARD_STYLE: Final[CardStyle] = CardStyle()
@@ -588,6 +639,11 @@ class ChartStyle:
 def _set_line(line: Any, color: RGBColor, width_pt: float) -> None:
     line.color.rgb = color
     line.width = _pt(width_pt)
+
+
+def _apply_border_dash(shape: Any, border_color: ColorKey | None, *, dashed: bool) -> None:
+    if border_color is not None and dashed:
+        shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
 
 
 def _add_solid_shape(
@@ -718,10 +774,55 @@ def _contrast_label_color(bg_key: ColorKey) -> ColorKey:
     return "text_light" if light_ratio >= dark_ratio else "text_dark"
 
 
-def _decimal_places(value: float) -> int:
+def decimal_places(value: float, *, zero_tol: float = 0.0) -> int:
     """Return the number of significant fractional decimal digits of a finite float."""
-    exp = Decimal(str(float(value))).normalize().as_tuple().exponent
+    _require(math.isfinite(value), f"decimal_places requires a finite float, got {value!r}.")
+    _require(
+        math.isfinite(zero_tol) and zero_tol >= 0.0,
+        f"zero_tol must be finite and >= 0, got {zero_tol!r}.",
+    )
+    clean = 0.0 if zero_tol > 0.0 and abs(value) <= zero_tol else float(value)
+    exp = Decimal(str(clean)).normalize().as_tuple().exponent
     return max(0, -exp) if isinstance(exp, int) else 0
+
+
+def resolve_chart_series_colors(
+    series_count: int,
+    *,
+    highlight_series_index: int | None = None,
+    highlight_category_index: int | None = None,
+) -> tuple[ColorKey, ...]:
+    """Resolve deterministic color palette tokens for chart series based on highlight mode."""
+    _require(series_count >= 1, f"series_count must be >= 1, got {series_count}.")
+    _require(
+        highlight_series_index is None or highlight_category_index is None,
+        "Cannot specify both highlight_series_index and highlight_category_index.",
+    )
+    if highlight_series_index is not None:
+        _require(
+            0 <= highlight_series_index < series_count,
+            f"highlight_series_index ({highlight_series_index}) out of bounds for {series_count} series.",
+        )
+        _require(
+            series_count - 1 <= len(_CHART_MUTED_SERIES_COLORS),
+            f"At most {len(_CHART_MUTED_SERIES_COLORS) + 1} series supported when highlighting a series, got {series_count}.",
+        )
+        muted_iter = iter(_CHART_MUTED_SERIES_COLORS)
+        return tuple(
+            "accent" if idx == highlight_series_index else next(muted_iter)
+            for idx in range(series_count)
+        )
+    if highlight_category_index is not None:
+        _require(
+            series_count == 1,
+            f"highlight_category_index requires single-series chart, got {series_count} series.",
+        )
+        _require(
+            highlight_category_index >= 0,
+            f"highlight_category_index must be >= 0, got {highlight_category_index}.",
+        )
+        return ("chart_muted_1",)
+    return _CHART_SERIES_COLORS
 
 
 def _resolve_chart_number_format(
@@ -736,7 +837,7 @@ def _resolve_chart_number_format(
             _CHART_STACKED_PERCENT_FORMATS if suppress_zero_percent else _CHART_PERCENT_FORMATS
         )
         return formats[percent_decimals]
-    max_decimals = max(_decimal_places(v) for _, values in series for v in values)
+    max_decimals = max(decimal_places(v) for _, values in series for v in values)
     return _CHART_NUMBER_FORMATS.get(max_decimals)
 
 
@@ -1132,12 +1233,14 @@ class ShapeBuilder:
         specs: Sequence[ParagraphSpec],
         *,
         vertical_anchor: MSO_ANCHOR | None,
-        margin_x: Length,
+        margin_x: Length | tuple[Length, Length],
         margin_y: Length,
     ) -> None:
         """Configure text frame margins/alignment and write all paragraphs."""
         tf.word_wrap = True
-        tf.margin_left = tf.margin_right = margin_x
+        tf.margin_left, tf.margin_right = (
+            margin_x if isinstance(margin_x, tuple) else (margin_x, margin_x)
+        )
         tf.margin_top = tf.margin_bottom = margin_y
         tf.vertical_anchor = MSO_ANCHOR.TOP if vertical_anchor is None else vertical_anchor
         for idx, spec in enumerate(specs):
@@ -1157,8 +1260,7 @@ class ShapeBuilder:
         shape = _add_solid_shape(
             slide, MSO_SHAPE.RECTANGLE, box, bg_color, border_color, border_width_pt
         )
-        if border_color is not None and dashed:
-            shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+        _apply_border_dash(shape, border_color, dashed=dashed)
 
     @staticmethod
     def add_arrow(
@@ -1174,6 +1276,48 @@ class ShapeBuilder:
             MSO_SHAPE.CHEVRON if direction == "right" else MSO_SHAPE.DOWN_ARROW,
             box,
             bg_color,
+        )
+
+    @classmethod
+    def add_chevron_card(
+        cls,
+        slide: Slide,
+        box: BoundingBox,
+        specs: Sequence[ParagraphSpec],
+        *,
+        bg_color: ColorKey,
+        is_first: bool = False,
+    ) -> None:
+        """Render a single-shape pentagon or chevron flow step with asymmetric inner text padding."""
+        _require(bool(specs), "Paragraph stack specs cannot be empty.")
+        pad_left = _PENTAGON_PAD_LEFT if is_first else _CHEVRON_PAD_SIDE
+        pad_right = _CHEVRON_PAD_SIDE
+        pad_y = _CHEVRON_PAD_Y
+        inner_w = int(box.width) - int(pad_left) - int(pad_right)
+        inner_h = int(box.height) - int(pad_y) * _EDGE_PAIR
+        _require(inner_w >= 1 and inner_h >= 1, "Chevron box is too small for text padding.")
+        inner = BoundingBox(
+            Length(int(box.left) + int(pad_left)),
+            Length(int(box.top) + int(pad_y)),
+            Length(inner_w),
+            Length(inner_h),
+        )
+        shape = _add_solid_shape(
+            slide,
+            MSO_SHAPE.PENTAGON if is_first else MSO_SHAPE.CHEVRON,
+            box,
+            bg_color,
+        )
+        shape.adjustments[0] = _CHEVRON_ADJUSTMENT
+        active_specs = cls._resolve_active_specs(inner, specs)
+        if not active_specs:
+            return
+        cls._populate_text_frame(
+            shape.text_frame,
+            active_specs,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            margin_x=(pad_left, pad_right),
+            margin_y=pad_y,
         )
 
     @classmethod
@@ -1224,6 +1368,8 @@ class ShapeBuilder:
             if style.bg_color is not None
             else None
         )
+        if shape is not None:
+            _apply_border_dash(shape, style.border_color, dashed=style.border_dashed)
         return body_box, body_box.inset(style.pad_x, style.pad_y), shape
 
     @classmethod
@@ -1304,13 +1450,18 @@ class ShapeBuilder:
     ) -> None:
         """Render a rectangular card topped by a non-overlapping solid header band."""
         header_box, body_box = box.split_vertical_top(style.header_height, Length(0))
+        header_border = (
+            style.header_border_color
+            if style.header_border_color is not None
+            else (style.header_bg if style.border_color is not None else None)
+        )
         header_style = CardStyle(
             bg_color=style.header_bg,
-            border_color=style.header_bg if style.border_color is not None else None,
+            border_color=header_border,
             border_width_pt=style.border_width_pt,
             vertical_anchor=MSO_ANCHOR.MIDDLE,
             pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=_HEADER_BAND_PAD_Y,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
         )
         cls.add_styled_card(slide, header_box, header_specs, style=header_style)
         cls.add_styled_card(slide, body_box, body_specs, style=style)

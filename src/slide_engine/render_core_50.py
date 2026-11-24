@@ -48,12 +48,12 @@ SPEC = TemplateSpec(
 )
 
 CAPTION_HEIGHT: Final[Length] = Inches(0.300)
-CAPTION_GAP: Final[Length] = Inches(0.080)
 BRIEF_MAX_LINES: Final[int] = 3
 WIP_CARD_STYLE: Final[CardStyle] = CardStyle(
     bg_color="accent_bg",
     border_color="accent",
     border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
+    border_dashed=True,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
@@ -61,7 +61,7 @@ WIP_CARD_STYLE: Final[CardStyle] = CardStyle(
 def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> None:
     """Render visual guide frame for manual screenshot/diagram paste."""
     if payload.caption:
-        frame_box, caption_box = box.split_vertical_bottom(CAPTION_HEIGHT, CAPTION_GAP)
+        frame_box, caption_box = box.split_vertical_bottom(CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP)
     else:
         frame_box = box
         caption_box = None

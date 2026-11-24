@@ -12,11 +12,18 @@ from pydantic import Field, NonNegativeInt, model_validator
 from slide_engine.core_base import (
     BoundingBox,
     ChartStyle,
-    ColorKey,
     DataLabelMode,
     ShapeBuilder,
+    resolve_chart_series_colors,
 )
-from slide_engine.models import BasePayload, FiniteFloat, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import (
+    BasePayload,
+    FiniteFloat,
+    ImmutableSeq,
+    SafeText,
+    StrictModel,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -29,7 +36,7 @@ SINGLE_SERIES_COUNT: Final[int] = 1
 MAX_ALL_LABELS_POINTS: Final[int] = 12
 
 
-class ChartSeries(BasePayload):
+class ChartSeries(StrictModel):
     """Data series for native charts."""
 
     name: SafeText = Field(description="凡例・系列名")
@@ -181,30 +188,6 @@ CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
         "line": XL_CHART_TYPE.LINE_MARKERS,
     }
 )
-SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
-    "primary",
-    "secondary",
-    "secondary_light",
-    "secondary_pale",
-)
-MUTED_SERIES_COLOR_KEYS: Final[tuple[ColorKey, ...]] = (
-    "chart_muted_1",
-    "chart_muted_2",
-    "chart_muted_3",
-)
-
-
-def _resolve_series_colors(payload: Core30Payload) -> tuple[ColorKey, ...]:
-    """Resolve color palette tokens for chart series based on highlight mode."""
-    if payload.highlight_series_index is not None:
-        muted_iter = iter(MUTED_SERIES_COLOR_KEYS)
-        return tuple(
-            "accent" if idx == payload.highlight_series_index else next(muted_iter)
-            for idx in range(len(payload.series))
-        )
-    if payload.highlight_category_index is not None:
-        return ("chart_muted_1",)
-    return SERIES_COLOR_KEYS
 
 
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
@@ -216,7 +199,11 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],
         style=ChartStyle(
-            series_colors=_resolve_series_colors(payload),
+            series_colors=resolve_chart_series_colors(
+                len(payload.series),
+                highlight_series_index=payload.highlight_series_index,
+                highlight_category_index=payload.highlight_category_index,
+            ),
             data_label_mode=payload.data_label_mode,
             highlight_series_index=payload.highlight_series_index,
             highlight_category_index=payload.highlight_category_index,

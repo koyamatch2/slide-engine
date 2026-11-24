@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
@@ -124,8 +124,6 @@ SPEC = TemplateSpec(
 
 HEADER_MAX_LINES: Final[int] = 2
 HEADER_COL_GAP: Final[Length] = Inches(0.020)
-HEADER_PAD_Y: Final[Length] = Inches(0.050)
-ROW_HEADER_ACCENT_WIDTH: Final[Length] = Inches(0.060)
 ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
     {
         "left": PP_ALIGN.LEFT,
@@ -143,29 +141,6 @@ STRIPE_ROW_COLORS: Final[
     ("text_dark", None),
     ("text_dark", "bg_light"),
 )
-
-
-def _split_columns(
-    row_box: BoundingBox,
-    num_cols: int,
-    col_weights: Sequence[int] | None,
-    gap_x: Length,
-) -> list[BoundingBox]:
-    """Split row_box horizontally into num_cols boxes separated by gap_x."""
-    gx = int(gap_x)
-    avail_w = int(row_box.width) - gx * (num_cols - 1)
-    if col_weights is None:
-        col_ws = [avail_w // num_cols] * num_cols
-    else:
-        w_sum = sum(col_weights)
-        col_ws = [(avail_w * w) // w_sum for w in col_weights]
-    col_ws[-1] += avail_w - sum(col_ws)
-    boxes: list[BoundingBox] = []
-    x_cur = int(row_box.left)
-    for cw in col_ws:
-        boxes.append(BoundingBox(Length(x_cur), row_box.top, Length(cw), row_box.height))
-        x_cur += cw + gx
-    return boxes
 
 
 def _resolve_cell_style(
@@ -191,9 +166,8 @@ def _resolve_cell_style(
 
 def _render_header_row(slide: Slide, header_band_box: BoundingBox, payload: Core10Payload) -> None:
     """Render column header cards separated by narrow vertical white gaps."""
-    header_cols = _split_columns(
-        header_band_box, len(payload.headers), payload.col_widths, HEADER_COL_GAP
-    )
+    weights = payload.col_widths or (1,) * len(payload.headers)
+    header_cols = header_band_box.split_horizontal_weights(weights, HEADER_COL_GAP)
     for c_idx, (col_box, h) in enumerate(zip(header_cols, payload.headers, strict=True)):
         is_hl = c_idx == payload.highlight_col_index
         style = CardStyle(
@@ -204,7 +178,7 @@ def _render_header_row(slide: Slide, header_band_box: BoundingBox, payload: Core
             else SlideMaster.BORDER_WIDTH_THIN_PT,
             vertical_anchor=MSO_ANCHOR.MIDDLE,
             pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=HEADER_PAD_Y,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
         )
         spec = ParagraphSpec(
             h,
@@ -221,10 +195,9 @@ def _render_header_row(slide: Slide, header_band_box: BoundingBox, payload: Core
 def _render_data_rows(slide: Slide, rows_area_box: BoundingBox, payload: Core10Payload) -> None:
     """Render data row cells as open booktabs cards, framing any highlighted column in accent."""
     num_cols = len(payload.headers)
+    weights = payload.col_widths or (1,) * num_cols
     if (hl_col := payload.highlight_col_index) is not None:
-        hl_col_box = _split_columns(rows_area_box, num_cols, payload.col_widths, HEADER_COL_GAP)[
-            hl_col
-        ]
+        hl_col_box = rows_area_box.split_horizontal_weights(weights, HEADER_COL_GAP)[hl_col]
         ShapeBuilder.add_rect(
             slide,
             hl_col_box,
@@ -240,7 +213,7 @@ def _render_data_rows(slide: Slide, rows_area_box: BoundingBox, payload: Core10P
     use_row_header = payload.has_row_header and num_cols > 1
     row_boxes = rows_area_box.sub_grid(len(payload.rows), 1, Length(0), Length(0))
     for r_idx, (row_box, row_data) in enumerate(zip(row_boxes, payload.rows, strict=True)):
-        col_boxes = _split_columns(row_box, num_cols, payload.col_widths, HEADER_COL_GAP)
+        col_boxes = row_box.split_horizontal_weights(weights, HEADER_COL_GAP)
         for c_idx, (cell_box, val) in enumerate(zip(col_boxes, row_data, strict=True)):
             is_hl_col = c_idx == hl_col
             if (
@@ -250,7 +223,7 @@ def _render_data_rows(slide: Slide, rows_area_box: BoundingBox, payload: Core10P
                 and payload.highlight_row_index != r_idx
             ):
                 accent_box, cell_box = cell_box.split_horizontal_left(
-                    ROW_HEADER_ACCENT_WIDTH, Length(0)
+                    SlideMaster.ACCENT_BAR_WIDTH, Length(0)
                 )
                 ShapeBuilder.add_rect(slide, accent_box, "primary")
             fg, bg, is_bold = _resolve_cell_style(

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final, Self
 
-from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field, PositiveInt, model_validator
@@ -19,7 +18,7 @@ from slide_engine.core_base import (
     SlideMaster,
     build_bullet_specs,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -32,7 +31,7 @@ MAX_POINTS_PER_STEP: Final[int] = 3
 MAX_HIGHLIGHTED_STEPS: Final[int] = 1
 
 
-class ProcessStep(BasePayload):
+class ProcessStep(StrictModel):
     """Step definition for Process Flow."""
 
     step_number: PositiveInt = Field(le=MAX_STEP_NUMBER, description="ステップ番号 (1〜10)")
@@ -198,10 +197,6 @@ STEP_GAP_X: Final[Length] = Inches(0.140)
 
 CHEVRON_HEIGHT: Final[Length] = Inches(1.050)
 CHEVRON_CONTENT_GAP: Final[Length] = Inches(0.220)
-CHEVRON_ADJUSTMENT: Final[float] = 0.22
-CHEVRON_PAD_TOP: Final[Length] = Inches(0.080)
-PENTAGON_PAD_LEFT: Final[Length] = Inches(0.120)
-CHEVRON_PAD_SIDE: Final[Length] = Inches(0.280)
 STEP_TITLE_MAX_LINES: Final[int] = 2
 
 SUB_HEADING_HEIGHT: Final[Length] = Inches(0.320)
@@ -215,26 +210,7 @@ STACKED_HEADER_HEIGHT: Final[Length] = Inches(0.360)
 STACKED_HEADER_PAD_Y: Final[Length] = Inches(0.040)
 STACKED_BODY_PAD_Y: Final[Length] = Inches(0.060)
 
-_EDGE_PAIR: Final[int] = 2
 _MIDPOINT_DIVISOR: Final[int] = 2
-
-
-def _add_background_shape(
-    slide: Slide,
-    shape_type: MSO_SHAPE,
-    box: BoundingBox,
-    bg_color: ColorKey,
-    *,
-    adjustment: float | None = None,
-) -> None:
-    """Render an unstyled-text background shape with solid fill and no outline."""
-    shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
-    shape.shadow.inherit = False
-    shape.fill.solid()
-    shape.fill.fore_color.rgb = SlideMaster.COLORS[bg_color]
-    shape.line.fill.background()
-    if adjustment is not None:
-        shape.adjustments[0] = adjustment
 
 
 def _render_step_chevron(
@@ -243,18 +219,8 @@ def _render_step_chevron(
     step: ProcessStep,
     box: BoundingBox,
 ) -> None:
-    """Render step background pentagon/chevron and centered white title/period text."""
-    shape_type = MSO_SHAPE.PENTAGON if idx == 0 else MSO_SHAPE.CHEVRON
+    """Render step pentagon/chevron card with centered white title/period text."""
     bg_color: ColorKey = "accent" if step.is_highlighted else "primary"
-    _add_background_shape(slide, shape_type, box, bg_color, adjustment=CHEVRON_ADJUSTMENT)
-
-    pad_left = PENTAGON_PAD_LEFT if idx == 0 else CHEVRON_PAD_SIDE
-    text_box = BoundingBox(
-        Length(int(box.left + pad_left)),
-        Length(int(box.top + CHEVRON_PAD_TOP)),
-        Length(int(box.width - pad_left - CHEVRON_PAD_SIDE)),
-        Length(int(box.height - CHEVRON_PAD_TOP * _EDGE_PAIR)),
-    )
     specs: list[ParagraphSpec] = [
         ParagraphSpec(
             step.title,
@@ -277,9 +243,7 @@ def _render_step_chevron(
                 is_heading=True,
             )
         )
-    ShapeBuilder.add_styled_paragraph_stack(
-        slide, text_box, specs, vertical_anchor=MSO_ANCHOR.MIDDLE
-    )
+    ShapeBuilder.add_chevron_card(slide, box, specs, bg_color=bg_color, is_first=(idx == 0))
 
 
 def _render_step_details(

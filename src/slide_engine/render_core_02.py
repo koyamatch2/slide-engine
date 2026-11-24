@@ -16,13 +16,13 @@ from slide_engine.core_base import (
     SlideMaster,
     clamp_length,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
-class SummaryItem(BasePayload):
+class SummaryItem(StrictModel):
     """Single storyline row with right-aligned quantitative impact anchor."""
 
     number: SafeText = Field(
@@ -106,16 +106,14 @@ IMPACT_WIDTH: Final[Length] = Inches(2.600)
 CENTER_IMPACT_GAP: Final[Length] = Inches(0.320)
 
 MAX_ROW_HEIGHT: Final[Length] = Inches(0.950)
-ROW_GAP: Final[Length] = Inches(0.115)
 MAX_ROW_GAP_RATIO: Final[float] = 0.025
-ROW_CARD_PAD_Y: Final[Length] = Inches(0.050)
 
 CENTER_CARD_STYLE: Final[CardStyle] = CardStyle(
     bg_color=None,
     border_color=None,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
     pad_x=Length(0),
-    pad_y=ROW_CARD_PAD_Y,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
 )
 
 IMPACT_CARD_STYLE: Final[CardStyle] = CardStyle(
@@ -123,7 +121,7 @@ IMPACT_CARD_STYLE: Final[CardStyle] = CardStyle(
     border_color=None,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
     pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=ROW_CARD_PAD_Y,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
 )
 
 
@@ -191,7 +189,7 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
     """Render vertical executive summary storyline with right-aligned impact anchors."""
     num_items = len(payload.items)
-    gap = clamp_length(ROW_GAP, max_val=box.height * MAX_ROW_GAP_RATIO)
+    gap = clamp_length(SlideMaster.CARD_PADDING_Y, max_val=box.height * MAX_ROW_GAP_RATIO)
     list_box = box.center_vertical(
         Length(int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1))
     )

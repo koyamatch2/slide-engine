@@ -7,7 +7,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Self
 
 from pptx.enum.text import PP_ALIGN
-from pptx.util import Inches, Length
 from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
@@ -18,13 +17,13 @@ from slide_engine.core_base import (
     SlideMaster,
     build_bullet_specs,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
-class SummaryPillar(BasePayload):
+class SummaryPillar(StrictModel):
     """Single parallel pillar representing a MECE component of a topic."""
 
     title: SafeText = Field(
@@ -111,8 +110,6 @@ SPEC = TemplateSpec(
     sample_payload=_pillar_sample(4),
 )
 
-PILLAR_HEADER_HEIGHT: Final[Length] = Inches(0.700)
-
 PILLAR_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
     {
         True: CardStyle(
@@ -120,14 +117,14 @@ PILLAR_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
             border_color="accent",
             border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
             header_bg="accent",
-            header_height=PILLAR_HEADER_HEIGHT,
+            header_height=SlideMaster.TABLE_HEADER_MAX_HEIGHT,
         ),
         False: CardStyle(
             bg_color="bg_white",
             border_color="border",
             border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
             header_bg="primary",
-            header_height=PILLAR_HEADER_HEIGHT,
+            header_height=SlideMaster.TABLE_HEADER_MAX_HEIGHT,
         ),
     }
 )
