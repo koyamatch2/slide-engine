@@ -606,6 +606,71 @@ def test_standard_frame_geometry_and_typography() -> None:
     assert len(ws_slide.shapes) == len(shapes)
 
 
+def test_horizontal_bar_and_category_highlight_chart_xml() -> None:
+    """Verify horizontal bar axis reversal, category highlight, and 0.0% formatting in OpenXML."""
+    prs = controller.create_presentation()
+    cbox = SlideMaster.CONTENT_BOX
+    cases = (
+        (
+            XL_CHART_TYPE.BAR_CLUSTERED,
+            ("A", "B", "C"),
+            (("S1", (30.0, 20.0, 10.0)),),
+            ChartStyle(
+                series_colors=resolve_chart_series_colors(1, highlight_category_index=0),
+                highlight_category_index=0,
+                data_label_mode="all",
+                unit="%",
+            ),
+        ),
+        (
+            XL_CHART_TYPE.BAR_CLUSTERED,
+            ("A", "B", "C"),
+            (("S1", (30.0, 20.0, 10.0)),),
+            ChartStyle(
+                series_colors=resolve_chart_series_colors(1, highlight_category_index=1),
+                highlight_category_index=1,
+                data_label_mode="highlight_only",
+            ),
+        ),
+        (
+            XL_CHART_TYPE.BAR_STACKED_100,
+            ("A", "B", "C"),
+            (("S1", (0.4, 0.5, 0.6)), ("S2", (0.6, 0.5, 0.4))),
+            ChartStyle(
+                series_colors=resolve_chart_series_colors(2, highlight_series_index=0),
+                highlight_series_index=0,
+                data_label_mode="all",
+                percent_decimals=1,
+            ),
+        ),
+    )
+    for chart_type, cats, series, style in cases:
+        slide = controller.add_clean_slide(prs)
+        ShapeBuilder.add_chart(slide, chart_type, cbox, cats, series, style)
+        for shape in slide.shapes:
+            assert _contains(cbox, shape)
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    chart_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(buf) as zf:
+        chart_names = sorted(
+            n for n in zf.namelist() if n.startswith("ppt/charts/chart") and n.endswith(".xml")
+        )
+        assert len(chart_names) == 3
+        for idx, name in enumerate(chart_names):
+            root = ET.fromstring(zf.read(name))
+            orient = root.find(".//c:catAx/c:scaling/c:orientation", chart_ns)
+            assert orient is not None and orient.attrib.get("val") == "maxMin"
+            crosses = root.find(".//c:valAx/c:crosses", chart_ns)
+            assert crosses is not None and crosses.attrib.get("val") == "max"
+            if idx == 2:
+                fmts = [
+                    el.attrib.get("formatCode", "") for el in root.findall(".//c:numFmt", chart_ns)
+                ]
+                assert any("0.0%" in fmt for fmt in fmts)
+
+
 def test_first_slide_number_for_cover_and_body_decks() -> None:
     """Verify firstSlideNum='0' is set iff the deck opens with a cover layout."""
     cover_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if s.layout_type == "cover")

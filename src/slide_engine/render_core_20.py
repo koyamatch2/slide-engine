@@ -35,17 +35,14 @@ class ProcessStep(StrictModel):
     step_number: PositiveInt = Field(le=MAX_STEP_NUMBER, description="ステップ番号 (1〜10)")
     title: SafeText = Field(
         description="プロセスステップ見出し (矢羽根内メイン見出し)",
-        json_schema_extra={"quota": [18, 16]},
     )
     period: SafeText | None = Field(
         default=None,
         description="フェーズ期間・目安時期ラベル (例: 1〜2ヶ月目)",
-        json_schema_extra={"quota": [12, 10]},
     )
     sub_heading: SafeText | None = Field(
         default=None,
         description="下部詳細エリアの成果物・小見出し (例: 業務可視化書)",
-        json_schema_extra={"quota": [12, 10]},
     )
     is_highlighted: bool = Field(
         default=False,
