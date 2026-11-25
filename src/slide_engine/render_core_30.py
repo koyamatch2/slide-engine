@@ -39,7 +39,9 @@ MAX_ALL_LABELS_POINTS: Final[int] = 12
 class ChartSeries(StrictModel):
     """Data series for native charts."""
 
-    name: SafeText = Field(description="凡例・系列名")
+    name: SafeText = Field(
+        description="凡例・系列名 (上限は最大4系列基準のため、1〜2系列時は拡張可)"
+    )
     values: ImmutableSeq[FiniteFloat] = Field(
         min_length=1, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
     )
@@ -62,7 +64,7 @@ class Core30Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=1,
         max_length=MAX_CATEGORIES,
-        description="X軸カテゴリラベル (column/line: 1〜12, bar: 1〜6。分割時12カテゴリは '1'〜'12' 等の2字軸ラベル向け)",
+        description="X軸カテゴリラベル (column/line: 1〜12, bar: 1〜6。上限は最大12カテゴリ基準のため、3〜6カテゴリ時は幅比に応じ拡張可)",
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1, max_length=MAX_SERIES, description="データ系列リスト (1〜4系列)"

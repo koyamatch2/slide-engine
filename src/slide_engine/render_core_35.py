@@ -44,7 +44,7 @@ type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 class CompositionSeries(StrictModel):
     """Non-negative data series for 100% stacked composition charts."""
 
-    name: SafeText = Field(description="凡例・構成要素名")
+    name: SafeText = Field(description="凡例・構成要素名 (上限は最大4系列基準・2〜3系列時は拡張可)")
     values: ImmutableSeq[NonNegativeFiniteFloat] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
@@ -65,7 +65,7 @@ class Core35Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等。母数は原則footnoteへ記載、単体全幅・短名時のみ 'FY22 (80億)' 形式で1行併記可)",
+        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等。上限は最大6項目基準・少数時は拡張可。母数は原則footnoteへ記載、単体全幅・短名時のみ 'FY22 (80億)' 形式で1行併記可)",
     )
     series: ImmutableSeq[CompositionSeries] = Field(
         min_length=MIN_SERIES,
