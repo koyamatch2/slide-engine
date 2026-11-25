@@ -240,7 +240,7 @@ def _build_data_cell(
         border_left=border_left,
         border_right=border_right,
         pad_x=SlideMaster.CARD_PADDING_X,
-        pad_y=SlideMaster.CARD_PADDING_Y,
+        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
         vertical_anchor=MSO_ANCHOR.MIDDLE,
     )
     spec = ParagraphSpec(
