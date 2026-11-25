@@ -13,11 +13,12 @@ from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableCell,
+    TableCellStyle,
     build_bullet_specs,
     clamp_length,
 )
@@ -135,107 +136,103 @@ WIDE_HEADING_MAX_LINES: Final[int] = 2
 
 @dataclass(frozen=True, slots=True)
 class _BlockStyle:
-    """Visual style tokens for standard vs. highlighted takeaway blocks."""
+    """Visual style tokens for standard vs. highlighted takeaway block tables."""
 
-    accent_bg: ColorKey
     heading_color: ColorKey
-    card_style: CardStyle
+    accent_cell_style: TableCellStyle
+    content_cell_style: TableCellStyle
 
 
-def _standard_block_style(bottom_rule_color: ColorKey | None) -> _BlockStyle:
+def _make_block_style(
+    accent_color: ColorKey, heading_color: ColorKey, bg_color: ColorKey
+) -> _BlockStyle:
     return _BlockStyle(
-        accent_bg="primary",
-        heading_color="primary",
-        card_style=CardStyle(
-            bg_color=None,
-            border_color=None,
-            bottom_rule_color=bottom_rule_color,
+        heading_color=heading_color,
+        accent_cell_style=TableCellStyle(
+            bg_color=accent_color,
+            pad_x=Length(0),
+            pad_y=Length(0),
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
+        content_cell_style=TableCellStyle(
+            bg_color=bg_color,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.CARD_PADDING_Y,
             vertical_anchor=MSO_ANCHOR.MIDDLE,
         ),
     )
 
 
-BLOCK_STYLES: Final[Mapping[tuple[bool, bool], _BlockStyle]] = MappingProxyType(
+BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
     {
-        (True, False): _BlockStyle(
-            accent_bg="accent",
-            heading_color="accent",
-            card_style=CardStyle(
-                bg_color="accent_bg",
-                border_color=None,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-            ),
-        ),
-        (False, True): _standard_block_style("border"),
-        (False, False): _standard_block_style(None),
+        True: _make_block_style("accent", "accent", "accent_bg"),
+        False: _make_block_style("primary", "primary", "bg_light"),
     }
 )
 
 
-def _render_wide_block(
-    slide: Slide, block: TakeawayBlock, card_box: BoundingBox, style: _BlockStyle
+def _render_block_table(
+    slide: Slide,
+    block: TakeawayBlock,
+    row_box: BoundingBox,
+    style: _BlockStyle,
+    *,
+    is_full_width: bool,
 ) -> None:
-    """Render a full-width takeaway block as a two-column left-heading / right-bullets row."""
-    inner = ShapeBuilder.add_card_frame(slide, card_box, style=style.card_style)
-    heading_box, body_pane_box = inner.split_horizontal_weights(
-        WIDE_COL_WEIGHTS, SlideMaster.GRID_GAP
-    )
-    ShapeBuilder.add_styled_paragraph_stack(
-        slide,
-        heading_box,
-        (
+    """Render a single takeaway block as a 1x3 (full-width) or 1x2 (split) native table."""
+    accent_box, body_box = row_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    if is_full_width:
+        heading_spec = ParagraphSpec(
+            block.heading,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            style.heading_color,
+            bold=True,
+            max_lines=WIDE_HEADING_MAX_LINES,
+            is_heading=True,
+        )
+        col_widths: tuple[Length, ...] = (
+            accent_box.width,
+            *(b.width for b in body_box.split_horizontal_weights(WIDE_COL_WEIGHTS, Length(0))),
+        )
+        row_cells: tuple[TableCell, ...] = (
+            TableCell((), style.accent_cell_style),
+            TableCell((heading_spec,), style.content_cell_style),
+            TableCell(build_bullet_specs(block.points), style.content_cell_style),
+        )
+    else:
+        col_widths = (accent_box.width, body_box.width)
+        stacked_specs = (
             ParagraphSpec(
                 block.heading,
                 SlideMaster.FONT_PT_CARD_TITLE,
                 style.heading_color,
                 bold=True,
-                max_lines=WIDE_HEADING_MAX_LINES,
+                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                 is_heading=True,
             ),
-        ),
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
-    )
-    ShapeBuilder.add_styled_paragraph_stack(
+            *build_bullet_specs(block.points),
+        )
+        row_cells = (
+            TableCell((), style.accent_cell_style),
+            TableCell(stacked_specs, style.content_cell_style),
+        )
+
+    ShapeBuilder.add_table(
         slide,
-        body_pane_box,
-        build_bullet_specs(block.points),
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
+        row_box,
+        (row_cells,),
+        col_widths=col_widths,
+        row_heights=(row_box.height,),
     )
 
 
 def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> None:
-    """Render vertically stacked key message blocks with left accent bars."""
+    """Render vertically stacked key message blocks as independent native tables."""
     gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * SlideMaster.MAX_GAP_Y_RATIO)
     rows = box.sub_grid(len(payload.blocks), 1, Length(0), gap_y)
     is_full_width = box.width >= SlideMaster.CONTENT_BOX.width
 
-    for idx, (block, row_box) in enumerate(zip(payload.blocks, rows, strict=True)):
-        has_bottom_rule = (
-            not block.is_highlighted
-            and idx + 1 < len(payload.blocks)
-            and not payload.blocks[idx + 1].is_highlighted
-        )
-        style = BLOCK_STYLES[(block.is_highlighted, has_bottom_rule)]
-        accent_box, card_box = row_box.split_horizontal_left(
-            SlideMaster.ACCENT_BAR_WIDTH, Length(0)
-        )
-        ShapeBuilder.add_rect(slide, accent_box, style.accent_bg)
-        if is_full_width:
-            _render_wide_block(slide, block, card_box, style)
-            continue
-        ShapeBuilder.add_styled_card(
-            slide,
-            card_box,
-            [
-                ParagraphSpec(
-                    block.heading,
-                    SlideMaster.FONT_PT_CARD_TITLE,
-                    style.heading_color,
-                    bold=True,
-                    space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
-                    is_heading=True,
-                ),
-                *build_bullet_specs(block.points),
-            ],
-            style=style.card_style,
+    for block, row_box in zip(payload.blocks, rows, strict=True):
+        _render_block_table(
+            slide, block, row_box, BLOCK_STYLES[block.is_highlighted], is_full_width=is_full_width
         )

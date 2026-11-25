@@ -12,11 +12,13 @@ from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
     clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
@@ -112,9 +114,19 @@ SPLIT_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (8, 9)
 LABEL_MAX_LINES: Final[int] = 2
 NOTE_MAX_LINES: Final[int] = 3
 
-KPI_CARD_STYLE: Final[CardStyle] = CardStyle(
+DIVIDER_BORDER: Final[TableBorderSpec] = TableBorderSpec("border", SlideMaster.BORDER_WIDTH_THIN_PT)
+QUANT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color="bg_light",
-    border_color=None,
+    border_right=DIVIDER_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+NOTE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="bg_light",
+    border_left=DIVIDER_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
@@ -166,24 +178,13 @@ def _build_quant_specs(metric: KpiMetric, *, is_split: bool) -> list[ParagraphSp
 def _render_kpi_card(
     slide: Slide, metric: KpiMetric, card_box: BoundingBox, *, is_split: bool
 ) -> None:
-    """Render a horizontal KPI card with left accent bar, inset divider, and rationale column."""
-    accent_box, body_box = card_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    """Render a horizontal KPI card as a single 1x3 native table with left accent column."""
     accent_color: ColorKey = "status_negative" if metric.is_positive is False else "primary"
-    ShapeBuilder.add_rect(slide, accent_box, accent_color)
-
-    weights = SPLIT_QUANT_NOTE_WEIGHTS if is_split else WIDE_QUANT_NOTE_WEIGHTS
-    quant_box, note_box = body_box.split_horizontal_weights(weights, SlideMaster.RULE_THICKNESS)
-    rule_col = BoundingBox(
-        quant_box.right, body_box.top, SlideMaster.RULE_THICKNESS, body_box.height
-    )
-    top_cap, rest_rule = rule_col.split_vertical_top(SlideMaster.CARD_PADDING_Y, Length(0))
-    rule_box, bot_cap = rest_rule.split_vertical_bottom(SlideMaster.CARD_PADDING_Y, Length(0))
-    ShapeBuilder.add_rect(slide, top_cap, "bg_light")
-    ShapeBuilder.add_rect(slide, rule_box, "border")
-    ShapeBuilder.add_rect(slide, bot_cap, "bg_light")
-
-    ShapeBuilder.add_styled_card(
-        slide, quant_box, _build_quant_specs(metric, is_split=is_split), style=KPI_CARD_STYLE
+    accent_style = TableCellStyle(
+        bg_color=accent_color,
+        pad_x=Length(0),
+        pad_y=Length(0),
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
     )
     note_spec = ParagraphSpec(
         metric.note,
@@ -193,7 +194,21 @@ def _render_kpi_card(
         alignment=PP_ALIGN.LEFT,
         max_lines=NOTE_MAX_LINES,
     )
-    ShapeBuilder.add_styled_card(slide, note_box, (note_spec,), style=KPI_CARD_STYLE)
+    accent_box, body_box = card_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    weights = SPLIT_QUANT_NOTE_WEIGHTS if is_split else WIDE_QUANT_NOTE_WEIGHTS
+    body_col_widths = tuple(b.width for b in body_box.split_horizontal_weights(weights, Length(0)))
+    row_cells = (
+        TableCell((), accent_style),
+        TableCell(_build_quant_specs(metric, is_split=is_split), QUANT_CELL_STYLE),
+        TableCell((note_spec,), NOTE_CELL_STYLE),
+    )
+    ShapeBuilder.add_table(
+        slide,
+        card_box,
+        (row_cells,),
+        col_widths=(accent_box.width, *body_col_widths),
+        row_heights=(card_box.height,),
+    )
 
 
 def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:

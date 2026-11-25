@@ -610,7 +610,6 @@ class CardStyle:
     header_bg: ColorKey = "primary"
     header_height: Length = SlideMaster.HEADER_BAND_HEIGHT
     header_border_color: ColorKey | None = None
-    bottom_rule_color: ColorKey | None = None
     pad_x: Length = SlideMaster.CARD_PADDING_X
     pad_y: Length = SlideMaster.CARD_PADDING_Y
 
@@ -1558,43 +1557,6 @@ class ShapeBuilder:
         cls.add_styled_paragraph_stack(slide, box, (spec,), vertical_anchor=MSO_ANCHOR.MIDDLE)
 
     @classmethod
-    def _render_card_surface(
-        cls, slide: Slide, box: BoundingBox, style: CardStyle
-    ) -> tuple[BoundingBox, BoundingBox, Any | None]:
-        """Render optional bottom rule and background shape; return body, inner, and shape."""
-        body_box = box
-        if style.bottom_rule_color is not None:
-            body_box, rule_box = box.split_vertical_bottom(SlideMaster.RULE_THICKNESS, Length(0))
-            cls.add_rect(slide, rule_box, style.bottom_rule_color)
-        shape = (
-            _add_solid_shape(
-                slide,
-                MSO_SHAPE.RECTANGLE,
-                body_box,
-                style.bg_color,
-                style.border_color,
-                style.border_width_pt,
-            )
-            if style.bg_color is not None
-            else None
-        )
-        if shape is not None:
-            _apply_border_dash(shape, style.border_color, dashed=style.border_dashed)
-        return body_box, body_box.inset(style.pad_x, style.pad_y), shape
-
-    @classmethod
-    def add_card_frame(
-        cls,
-        slide: Slide,
-        box: BoundingBox,
-        *,
-        style: CardStyle = _DEFAULT_CARD_STYLE,
-    ) -> BoundingBox:
-        """Render a card background, border, and optional bottom rule; return the inset inner box."""
-        _, inner, _ = cls._render_card_surface(slide, box, style)
-        return inner
-
-    @classmethod
     def add_styled_card(
         cls,
         slide: Slide,
@@ -1605,12 +1567,21 @@ class ShapeBuilder:
     ) -> None:
         """Render a rectangular card and populate an inset paragraph stack."""
         _require(bool(specs), "Paragraph stack specs cannot be empty.")
-        body_box, inner, shape = cls._render_card_surface(slide, box, style)
-        if shape is None:
+        inner = box.inset(style.pad_x, style.pad_y)
+        if style.bg_color is None:
             cls.add_styled_paragraph_stack(
                 slide, inner, specs, vertical_anchor=style.vertical_anchor
             )
             return
+        shape = _add_solid_shape(
+            slide,
+            MSO_SHAPE.RECTANGLE,
+            box,
+            style.bg_color,
+            style.border_color,
+            style.border_width_pt,
+        )
+        _apply_border_dash(shape, style.border_color, dashed=style.border_dashed)
         active_specs = cls._resolve_active_specs(inner, specs)
         if not active_specs:
             return
@@ -1618,8 +1589,8 @@ class ShapeBuilder:
             shape.text_frame,
             active_specs,
             vertical_anchor=style.vertical_anchor,
-            margin_x=Length(inner.left - body_box.left),
-            margin_y=Length(inner.top - body_box.top),
+            margin_x=Length(inner.left - box.left),
+            margin_y=Length(inner.top - box.top),
         )
 
     @classmethod

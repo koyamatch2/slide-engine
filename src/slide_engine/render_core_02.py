@@ -10,10 +10,11 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableCell,
+    TableCellStyle,
     clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
@@ -99,55 +100,68 @@ SPEC: Final[TemplateSpec] = TemplateSpec(
 )
 
 ACCENT_BAR_WIDTH: Final[Length] = Inches(0.140)
-ACCENT_BAR_GAP: Final[Length] = Inches(0.120)
-NUMBER_WIDTH: Final[Length] = Inches(0.700)
-NUMBER_GAP: Final[Length] = Inches(0.220)
+NUMBER_COL_WIDTH: Final[Length] = Inches(1.040)
 IMPACT_WIDTH: Final[Length] = Inches(2.600)
 CENTER_IMPACT_GAP: Final[Length] = Inches(0.320)
 
 MAX_ROW_HEIGHT: Final[Length] = Inches(0.950)
 MAX_ROW_GAP_RATIO: Final[float] = 0.025
 
-CENTER_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color=None,
-    border_color=None,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+ACCENT_BAR_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="primary",
     pad_x=Length(0),
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    pad_y=Length(0),
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
-IMPACT_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="border",
-    border_color=None,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+NUMBER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
     pad_x=SlideMaster.CARD_PADDING_X,
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+
+CENTER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+
+SPACER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+
+IMPACT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="border",
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
 
 def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -> None:
-    """Render a single three-column executive summary row."""
-    bar_box, rest_box = row_box.split_horizontal_left(ACCENT_BAR_WIDTH, ACCENT_BAR_GAP)
-    num_box, after_num_box = rest_box.split_horizontal_left(NUMBER_WIDTH, NUMBER_GAP)
-    center_w = Length(int(after_num_box.width) - int(IMPACT_WIDTH) - int(CENTER_IMPACT_GAP))
-    center_box, impact_box = after_num_box.split_horizontal_left(center_w, CENTER_IMPACT_GAP)
-
-    ShapeBuilder.add_rect(slide, bar_box, "primary")
-    ShapeBuilder.add_styled_textbox(
-        slide,
-        num_box,
-        ParagraphSpec(
-            item.number,
-            SlideMaster.FONT_PT_KPI_SPLIT,
-            "primary",
-            bold=True,
-            alignment=PP_ALIGN.CENTER,
-            font_family=SlideMaster.FONT_FAMILY_SECONDARY,
-            max_lines=1,
-        ),
+    """Render a single executive summary row as a 1x5 native table."""
+    center_w = Length(
+        int(row_box.width)
+        - int(ACCENT_BAR_WIDTH)
+        - int(NUMBER_COL_WIDTH)
+        - int(CENTER_IMPACT_GAP)
+        - int(IMPACT_WIDTH)
     )
-
-    center_specs = [
+    num_spec = ParagraphSpec(
+        item.number,
+        SlideMaster.FONT_PT_KPI_SPLIT,
+        "primary",
+        bold=True,
+        alignment=PP_ALIGN.CENTER,
+        font_family=SlideMaster.FONT_FAMILY_SECONDARY,
+        max_lines=1,
+    )
+    center_specs = (
         ParagraphSpec(
             item.title,
             SlideMaster.FONT_PT_LEAD,
@@ -162,10 +176,8 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
             "text_dark",
             max_lines=1,
         ),
-    ]
-    ShapeBuilder.add_styled_card(slide, center_box, center_specs, style=CENTER_CARD_STYLE)
-
-    impact_specs = [
+    )
+    impact_specs = (
         ParagraphSpec(
             item.impact,
             SlideMaster.FONT_PT_LEAD,
@@ -182,8 +194,21 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
             alignment=PP_ALIGN.CENTER,
             max_lines=1,
         ),
-    ]
-    ShapeBuilder.add_styled_card(slide, impact_box, impact_specs, style=IMPACT_CARD_STYLE)
+    )
+    row_cells = (
+        TableCell((), ACCENT_BAR_CELL_STYLE),
+        TableCell((num_spec,), NUMBER_CELL_STYLE),
+        TableCell(center_specs, CENTER_CELL_STYLE),
+        TableCell((), SPACER_CELL_STYLE),
+        TableCell(impact_specs, IMPACT_CELL_STYLE),
+    )
+    ShapeBuilder.add_table(
+        slide,
+        row_box,
+        (row_cells,),
+        col_widths=(ACCENT_BAR_WIDTH, NUMBER_COL_WIDTH, center_w, CENTER_IMPACT_GAP, IMPACT_WIDTH),
+        row_heights=(row_box.height,),
+    )
 
 
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
