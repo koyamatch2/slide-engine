@@ -158,7 +158,7 @@ SUB_HEADING_ROW_HEIGHT: Final[Length] = Length(
     int(SUB_HEADING_HEIGHT) + int(SUB_HEADING_RULE_GAP) * 2
 )
 
-SPACER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+EMPTY_SUB_HEADING_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color=None,
     pad_x=Length(0),
     pad_y=Length(0),
@@ -208,7 +208,7 @@ def _render_step_chevron(
 def _build_sub_heading_cell(step: ProcessStep) -> TableCell:
     """Build a sub-heading table cell with optional step-colored bottom underline."""
     if not step.sub_heading:
-        return TableCell((), SPACER_CELL_STYLE)
+        return TableCell((), EMPTY_SUB_HEADING_STYLE)
     headline_color: ColorKey = "accent" if step.is_highlighted else "primary"
     style = TableCellStyle(
         bg_color=None,
@@ -228,61 +228,54 @@ def _build_sub_heading_cell(step: ProcessStep) -> TableCell:
     return TableCell((spec,), style)
 
 
-def _build_detail_row(cells: list[TableCell]) -> list[TableCell]:
-    """Interleave step cells with transparent gap spacer columns."""
-    spacer = TableCell((), SPACER_CELL_STYLE)
-    row: list[TableCell] = []
-    for idx, cell in enumerate(cells):
-        if idx > 0:
-            row.append(spacer)
-        row.append(cell)
-    return row
-
-
-def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
-    """Render full-width horizontal pentagon/chevron flow with a unified native detail table."""
-    arrow_lane, content_box = box.split_vertical_top(CHEVRON_HEIGHT, CHEVRON_CONTENT_GAP)
-    num_steps = len(payload.steps)
-    arrow_grid = arrow_lane.sub_grid(1, num_steps, STEP_GAP_X)
-    for idx, (step, a_box) in enumerate(zip(payload.steps, arrow_grid, strict=True)):
-        _render_step_chevron(slide, idx, step, a_box)
-
-    col_widths: list[Length] = []
-    for idx, a_box in enumerate(arrow_grid):
-        if idx > 0:
-            col_widths.append(STEP_GAP_X)
-        col_widths.append(a_box.width)
-    table_box = BoundingBox(
-        content_box.left,
-        content_box.top,
-        Length(sum(int(w) for w in col_widths)),
-        content_box.height,
+def _render_step_detail_table(
+    slide: Slide,
+    step: ProcessStep,
+    table_box: BoundingBox,
+    *,
+    row_heights: tuple[Length, ...],
+    has_sub_heading_row: bool,
+) -> None:
+    """Render an independent single-column detail table for a process step."""
+    bullet_cell = TableCell(
+        build_bullet_specs(step.points, space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT),
+        BULLET_CELL_STYLE,
     )
-
-    bullet_row = _build_detail_row(
-        [
-            TableCell(
-                build_bullet_specs(step.points, space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT),
-                BULLET_CELL_STYLE,
-            )
-            for step in payload.steps
-        ]
+    table_rows = (
+        ((_build_sub_heading_cell(step),), (bullet_cell,))
+        if has_sub_heading_row
+        else ((bullet_cell,),)
     )
-    if any(step.sub_heading for step in payload.steps):
-        sub_row = _build_detail_row([_build_sub_heading_cell(step) for step in payload.steps])
-        table_rows = [sub_row, bullet_row]
-        row_heights: tuple[Length, ...] = (
-            SUB_HEADING_ROW_HEIGHT,
-            Length(int(table_box.height) - int(SUB_HEADING_ROW_HEIGHT)),
-        )
-    else:
-        table_rows = [bullet_row]
-        row_heights = (table_box.height,)
-
     ShapeBuilder.add_table(
         slide,
         table_box,
         table_rows,
-        col_widths=col_widths,
+        col_widths=(table_box.width,),
         row_heights=row_heights,
     )
+
+
+def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
+    """Render full-width horizontal pentagon/chevron flow with independent step detail tables."""
+    arrow_lane, content_box = box.split_vertical_top(CHEVRON_HEIGHT, CHEVRON_CONTENT_GAP)
+    num_steps = len(payload.steps)
+    arrow_grid = arrow_lane.sub_grid(1, num_steps, STEP_GAP_X)
+    has_sub_heading_row = any(step.sub_heading for step in payload.steps)
+    row_heights: tuple[Length, ...] = (
+        (
+            SUB_HEADING_ROW_HEIGHT,
+            Length(int(content_box.height) - int(SUB_HEADING_ROW_HEIGHT)),
+        )
+        if has_sub_heading_row
+        else (content_box.height,)
+    )
+    for idx, (step, a_box) in enumerate(zip(payload.steps, arrow_grid, strict=True)):
+        _render_step_chevron(slide, idx, step, a_box)
+        table_box = BoundingBox(a_box.left, content_box.top, a_box.width, content_box.height)
+        _render_step_detail_table(
+            slide,
+            step,
+            table_box,
+            row_heights=row_heights,
+            has_sub_heading_row=has_sub_heading_row,
+        )

@@ -20,10 +20,11 @@ from pptx.util import Length
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableCell,
+    TableCellStyle,
 )
 from slide_engine.models import (
     SPLIT_RATIO_WEIGHTS,
@@ -67,12 +68,17 @@ _HEADER_BOX: Final[BoundingBox] = BoundingBox(
     SlideMaster.CONTENT_BOX.width,
     SlideMaster.HEADER_HEIGHT,
 )
-_TAKEAWAY_CARD_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="highlight_bg",
-    border_color=None,
+_TAKEAWAY_ACCENT_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="primary",
+    pad_x=Length(0),
+    pad_y=Length(0),
     vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+_TAKEAWAY_TEXT_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="highlight_bg",
     pad_x=SlideMaster.CARD_PADDING_X,
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
 
@@ -145,20 +151,24 @@ def render_standard_frame(
     accent_box, card_box = takeaway_box.split_horizontal_left(
         SlideMaster.ACCENT_BAR_WIDTH, Length(0)
     )
-    ShapeBuilder.add_rect(slide, accent_box, "primary")
-    ShapeBuilder.add_styled_card(
+    takeaway_spec = ParagraphSpec(
+        takeaway,
+        SlideMaster.FONT_PT_BODY,
+        "text_dark",
+        bold_lead_in=True,
+        max_lines=2,
+    )
+    ShapeBuilder.add_table(
         slide,
-        card_box,
+        takeaway_box,
         (
-            ParagraphSpec(
-                takeaway,
-                SlideMaster.FONT_PT_BODY,
-                "text_dark",
-                bold_lead_in=True,
-                max_lines=2,
+            (
+                TableCell((), _TAKEAWAY_ACCENT_STYLE),
+                TableCell((takeaway_spec,), _TAKEAWAY_TEXT_STYLE),
             ),
         ),
-        style=_TAKEAWAY_CARD_STYLE,
+        col_widths=(accent_box.width, card_box.width),
+        row_heights=(takeaway_box.height,),
     )
     return body_box
 

@@ -147,7 +147,6 @@ STRIPE_ROW_COLORS: Final[
 HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "bg_white", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
 )
-HL_BORDER: Final[TableBorderSpec] = TableBorderSpec("accent", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT)
 BOOKTABS_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "border", SlideMaster.BORDER_WIDTH_THIN_PT
 )
@@ -212,33 +211,20 @@ def _build_data_cell(
     payload: Core10Payload,
     alignment: PP_ALIGN | None,
 ) -> TableCell:
-    """Build a single styled data TableCell including booktabs and highlight borders."""
+    """Build a single styled data TableCell including booktabs borders."""
     num_cols = len(payload.headers)
-    num_data_rows = len(payload.rows)
     use_row_header = payload.has_row_header and num_cols > 1
-    hl_col = payload.highlight_col_index
-    is_hl_col = c_idx == hl_col
+    is_hl_col = c_idx == payload.highlight_col_index
     is_hl_row = payload.highlight_row_index == r_idx
     is_row_hdr = use_row_header and c_idx == 0 and not is_hl_col and not is_hl_row
 
     fg, bg, is_bold = _resolve_cell_style(r_idx, c_idx, payload, use_row_header=use_row_header)
-    if is_hl_col:
-        border_left: TableBorderSpec | None = HL_BORDER
-        border_right: TableBorderSpec | None = HL_BORDER
-        border_top: TableBorderSpec | None = HL_BORDER if r_idx == 0 else None
-        border_bottom: TableBorderSpec | None = HL_BORDER if r_idx == num_data_rows - 1 else None
-    else:
-        border_left = ROW_HEADER_LEFT_BORDER if is_row_hdr else None
-        border_right = None
-        border_top = None
-        border_bottom = BOOKTABS_BORDER
-
     style = TableCellStyle(
         bg_color=bg,
-        border_top=border_top,
-        border_bottom=border_bottom,
-        border_left=border_left,
-        border_right=border_right,
+        border_top=None,
+        border_bottom=BOOKTABS_BORDER,
+        border_left=ROW_HEADER_LEFT_BORDER if is_row_hdr else None,
+        border_right=None,
         pad_x=SlideMaster.CARD_PADDING_X,
         pad_y=SlideMaster.HEADER_BAND_PAD_Y,
         vertical_anchor=MSO_ANCHOR.MIDDLE,
