@@ -125,6 +125,7 @@ class TemplateSpec(StrictModel):
     supports_narrow_pane: bool = False
     supports_takeaway: bool = False
     renders_header: bool = True
+    allows_table_overlay: bool = False
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()

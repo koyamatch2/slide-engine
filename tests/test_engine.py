@@ -163,7 +163,12 @@ def _assert_table_overlay_valid(table_shape: Any, overlay_shape: Any, tid: str, 
 
 
 def _assert_shapes_and_typography(
-    shapes: Sequence[Any], container: BoundingBox, tid: str, ctx: str
+    shapes: Sequence[Any],
+    container: BoundingBox,
+    tid: str,
+    ctx: str,
+    *,
+    allow_table_overlay: bool = False,
 ) -> list[Length]:
     text_shapes, data_shapes, bg_shapes = [], [], []
     for idx, shape in enumerate(shapes):
@@ -185,7 +190,10 @@ def _assert_shapes_and_typography(
             if other is d or not _overlaps(d, other):
                 continue
             assert (
-                is_table and other in text_shapes and shape_order[id(other)] > shape_order[id(d)]
+                allow_table_overlay
+                and is_table
+                and other in text_shapes
+                and shape_order[id(other)] > shape_order[id(d)]
             ), f"Data overlap in {tid} ({ctx})"
             _assert_table_overlay_valid(d, other, tid, ctx)
     for t in text_shapes:
@@ -855,7 +863,13 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
     def _render_check(raw: Mapping[str, Any], box: BoundingBox, ctx: str) -> None:
         slide = controller.add_clean_slide(prs)
         render_fn(slide, spec.payload_type.model_validate(raw), box)
-        _assert_shapes_and_typography(list(slide.shapes), box, tid, ctx)
+        _assert_shapes_and_typography(
+            list(slide.shapes),
+            box,
+            tid,
+            ctx,
+            allow_table_overlay=spec.allows_table_overlay,
+        )
 
     def _render_font_sizes(raw: Mapping[str, Any], box: BoundingBox) -> list[Length]:
         slide = controller.add_clean_slide(prs)
@@ -945,8 +959,17 @@ def test_example_decks_geometry_and_openxml_invariants(deck_path: Path) -> None:
     prs, _ = controller.generate_presentation(deck)
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
     for idx, (sdef, slide) in enumerate(zip(deck.slides, prs.slides, strict=True), start=1):
+        allow_overlay = any(
+            TEMPLATE_REGISTRY[t].allows_table_overlay
+            for t in (sdef.template_id, sdef.right_template_id)
+            if t is not None
+        )
         _assert_shapes_and_typography(
-            list(slide.shapes), canvas, sdef.template_id, f"{deck_path.name}#{idx}"
+            list(slide.shapes),
+            canvas,
+            sdef.template_id,
+            f"{deck_path.name}#{idx}",
+            allow_table_overlay=allow_overlay,
         )
     _assert_pptx_openxml_invariants(prs, deck_path.name)
 

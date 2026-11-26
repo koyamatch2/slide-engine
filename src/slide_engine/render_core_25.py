@@ -286,6 +286,7 @@ _VARIANT_MILESTONE_BOUNDARIES: dict[str, Any] = {
 SPEC = TemplateSpec(
     payload_type=Core25Payload,
     supports_split=False,
+    allows_table_overlay=True,
     description="Timeline / Roadmap",
     summary_ja="横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行、任意のマイルストーン行・領域補足・強調凡例対応)",
     sample_payload=_SAMPLE_CORE25,
