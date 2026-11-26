@@ -143,6 +143,24 @@ def _collect_font_sizes(shapes: Sequence[Any], tid: str) -> list[Length]:
     return sizes
 
 
+def _assert_table_overlay_valid(table_shape: Any, overlay_shape: Any, tid: str, ctx: str) -> None:
+    assert _contains(table_shape, overlay_shape), f"Overlay overhangs table in {tid} ({ctx})"
+    table = table_shape.table
+    y_cur = int(table_shape.top)
+    for row in table.rows:
+        rh = int(row.height)
+        x_cur = int(table_shape.left)
+        for col, cell in zip(table.columns, row.cells, strict=True):
+            cw = int(col.width)
+            cell_box = BoundingBox(Length(x_cur), Length(y_cur), Length(cw), Length(rh))
+            if _overlaps(cell_box, overlay_shape):
+                assert not cell.text_frame.text.strip(), (
+                    f"Overlay collides with populated table cell in {tid} ({ctx})"
+                )
+            x_cur += cw
+        y_cur += rh
+
+
 def _assert_shapes_and_typography(
     shapes: Sequence[Any], container: BoundingBox, tid: str, ctx: str
 ) -> list[Length]:
@@ -159,10 +177,16 @@ def _assert_shapes_and_typography(
     for group, label in ((text_shapes, "Textboxes"), (bg_shapes, "Background shapes")):
         for s1, s2 in combinations(group, 2):
             assert not _overlaps(s1, s2), f"{label} overlap in {tid} ({ctx})"
+    shape_order = {id(s): idx for idx, s in enumerate(shapes)}
     for d in data_shapes:
-        assert all(not _overlaps(d, other) for other in shapes if other is not d), (
-            f"Data overlap in {tid}"
-        )
+        is_table = getattr(d, "has_table", False)
+        for other in shapes:
+            if other is d or not _overlaps(d, other):
+                continue
+            assert (
+                is_table and other in text_shapes and shape_order[id(other)] > shape_order[id(d)]
+            ), f"Data overlap in {tid} ({ctx})"
+            _assert_table_overlay_valid(d, other, tid, ctx)
     for t in text_shapes:
         for bg in bg_shapes:
             if _overlaps(t, bg):
@@ -472,6 +496,15 @@ def test_core_base_fail_fast_contracts() -> None:
                 Length(int(cbox.width) - int(cbox.width) // 2),
             ),
             row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_headed_card(slide, cbox, (), (ParagraphSpec("B"),)),
+        lambda: ShapeBuilder.add_headed_card(slide, cbox, (ParagraphSpec("H"),), ()),
+        lambda: ShapeBuilder.add_headed_card(
+            slide,
+            cbox,
+            (ParagraphSpec("H"),),
+            (ParagraphSpec("B"),),
+            style=CardStyle(border_dashed=True),
         ),
     ):
         with pytest.raises(ValueError):

@@ -14,6 +14,9 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
     build_bullet_specs,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
@@ -151,7 +154,22 @@ STEP_TITLE_MAX_LINES: Final[int] = 2
 
 SUB_HEADING_HEIGHT: Final[Length] = Inches(0.320)
 SUB_HEADING_RULE_GAP: Final[Length] = Inches(0.040)
-RULE_BULLET_GAP: Final[Length] = Inches(0.100)
+SUB_HEADING_ROW_HEIGHT: Final[Length] = Length(
+    int(SUB_HEADING_HEIGHT) + int(SUB_HEADING_RULE_GAP) * 2
+)
+
+SPACER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=Length(0),
+    vertical_anchor=MSO_ANCHOR.TOP,
+)
+BULLET_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.TOP,
+)
 
 
 def _render_step_chevron(
@@ -187,56 +205,84 @@ def _render_step_chevron(
     ShapeBuilder.add_chevron_card(slide, box, specs, bg_color=bg_color, is_first=(idx == 0))
 
 
-def _render_step_details(
-    slide: Slide,
-    step: ProcessStep,
-    box: BoundingBox,
-    *,
-    reserve_heading_lane: bool,
-) -> None:
-    """Render open left-aligned sub-heading, underline rule, and bullet points."""
-    bullets_box = box
-    if reserve_heading_lane:
-        sub_box, after_sub = box.split_vertical_top(SUB_HEADING_HEIGHT, SUB_HEADING_RULE_GAP)
-        rule_box, bullets_box = after_sub.split_vertical_top(
-            SlideMaster.RULE_THICKNESS, RULE_BULLET_GAP
-        )
-        if step.sub_heading:
-            headline_color: ColorKey = "accent" if step.is_highlighted else "primary"
-            ShapeBuilder.add_styled_paragraph_stack(
-                slide,
-                sub_box,
-                (
-                    ParagraphSpec(
-                        step.sub_heading,
-                        SlideMaster.FONT_PT_CARD_TITLE,
-                        headline_color,
-                        bold=True,
-                        alignment=PP_ALIGN.LEFT,
-                        is_heading=True,
-                    ),
-                ),
-                vertical_anchor=MSO_ANCHOR.BOTTOM,
-            )
-            ShapeBuilder.add_rect(slide, rule_box, headline_color)
-
-    ShapeBuilder.add_styled_paragraph_stack(
-        slide,
-        bullets_box,
-        build_bullet_specs(step.points, space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT),
+def _build_sub_heading_cell(step: ProcessStep) -> TableCell:
+    """Build a sub-heading table cell with optional step-colored bottom underline."""
+    if not step.sub_heading:
+        return TableCell((), SPACER_CELL_STYLE)
+    headline_color: ColorKey = "accent" if step.is_highlighted else "primary"
+    style = TableCellStyle(
+        bg_color=None,
+        border_bottom=TableBorderSpec(headline_color, SlideMaster.RULE_THICKNESS.pt),
+        pad_x=Length(0),
+        pad_y=SUB_HEADING_RULE_GAP,
+        vertical_anchor=MSO_ANCHOR.BOTTOM,
     )
+    spec = ParagraphSpec(
+        step.sub_heading,
+        SlideMaster.FONT_PT_CARD_TITLE,
+        headline_color,
+        bold=True,
+        alignment=PP_ALIGN.LEFT,
+        is_heading=True,
+    )
+    return TableCell((spec,), style)
+
+
+def _build_detail_row(cells: list[TableCell]) -> list[TableCell]:
+    """Interleave step cells with transparent gap spacer columns."""
+    spacer = TableCell((), SPACER_CELL_STYLE)
+    row: list[TableCell] = []
+    for idx, cell in enumerate(cells):
+        if idx > 0:
+            row.append(spacer)
+        row.append(cell)
+    return row
 
 
 def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
-    """Render full-width horizontal pentagon/chevron flow with open detail columns."""
+    """Render full-width horizontal pentagon/chevron flow with a unified native detail table."""
     arrow_lane, content_box = box.split_vertical_top(CHEVRON_HEIGHT, CHEVRON_CONTENT_GAP)
     num_steps = len(payload.steps)
     arrow_grid = arrow_lane.sub_grid(1, num_steps, STEP_GAP_X)
-    content_grid = content_box.sub_grid(1, num_steps, STEP_GAP_X)
-    has_sub_heading = any(step.sub_heading for step in payload.steps)
-
-    for idx, (step, a_box, c_box) in enumerate(
-        zip(payload.steps, arrow_grid, content_grid, strict=True)
-    ):
+    for idx, (step, a_box) in enumerate(zip(payload.steps, arrow_grid, strict=True)):
         _render_step_chevron(slide, idx, step, a_box)
-        _render_step_details(slide, step, c_box, reserve_heading_lane=has_sub_heading)
+
+    col_widths: list[Length] = []
+    for idx, a_box in enumerate(arrow_grid):
+        if idx > 0:
+            col_widths.append(STEP_GAP_X)
+        col_widths.append(a_box.width)
+    table_box = BoundingBox(
+        content_box.left,
+        content_box.top,
+        Length(sum(int(w) for w in col_widths)),
+        content_box.height,
+    )
+
+    bullet_row = _build_detail_row(
+        [
+            TableCell(
+                build_bullet_specs(step.points, space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT),
+                BULLET_CELL_STYLE,
+            )
+            for step in payload.steps
+        ]
+    )
+    if any(step.sub_heading for step in payload.steps):
+        sub_row = _build_detail_row([_build_sub_heading_cell(step) for step in payload.steps])
+        table_rows = [sub_row, bullet_row]
+        row_heights: tuple[Length, ...] = (
+            SUB_HEADING_ROW_HEIGHT,
+            Length(int(table_box.height) - int(SUB_HEADING_ROW_HEIGHT)),
+        )
+    else:
+        table_rows = [bullet_row]
+        row_heights = (table_box.height,)
+
+    ShapeBuilder.add_table(
+        slide,
+        table_box,
+        table_rows,
+        col_widths=col_widths,
+        row_heights=row_heights,
+    )

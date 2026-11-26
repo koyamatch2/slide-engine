@@ -19,6 +19,9 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
     clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
@@ -256,10 +259,11 @@ SPEC = TemplateSpec(
 )
 
 TRACK_LABEL_WIDTH: Final[Length] = Inches(2.200)
-SLOT_GAP_X: Final[Length] = Inches(0.080)
+BAR_MARGIN_X: Final[Length] = Inches(0.040)
 BAR_TEXT_PAD_X: Final[Length] = Inches(0.080)
-BAR_HEIGHT_RATIO: Final[float] = 0.72
+BAR_HEIGHT_RATIO: Final[float] = 0.70
 MIN_BAR_HEIGHT: Final[Length] = Inches(0.490)
+TRACK_ROW_MAX_HEIGHT: Final[Length] = Inches(0.920)
 MILESTONE_ROW_HEIGHT: Final[Length] = Inches(0.480)
 LEGEND_HEIGHT: Final[Length] = Inches(0.240)
 LEGEND_LABEL_WIDTH: Final[Length] = Inches(3.600)
@@ -279,41 +283,39 @@ class _BarStyle:
     bold: bool
 
 
-TRACK_CARD_STYLE: Final[CardStyle] = CardStyle(
+HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "bg_white", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+)
+GRID_BORDER: Final[TableBorderSpec] = TableBorderSpec("border", SlideMaster.BORDER_WIDTH_THIN_PT)
+TRACK_ACCENT_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "primary", SlideMaster.ACCENT_BAR_WIDTH.pt
+)
+MILESTONE_ACCENT_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "accent", SlideMaster.ACCENT_BAR_WIDTH.pt
+)
+MILESTONE_CELL_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "accent", SlideMaster.BORDER_WIDTH_THIN_PT
+)
+
+TRACK_LABEL_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color=None,
-    border_color=None,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    border_top=GRID_BORDER,
+    border_bottom=GRID_BORDER,
+    border_left=TRACK_ACCENT_BORDER,
+    border_right=GRID_BORDER,
     pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=Length(0),
-)
-CORNER_CELL_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="bg_light",
-    border_color=None,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
-    pad_x=BAR_TEXT_PAD_X,
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-)
-PERIOD_HEADER_STYLE: Final[CardStyle] = CardStyle(
-    bg_color="primary",
-    border_color=None,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
-    pad_x=BAR_TEXT_PAD_X,
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
 )
-MILESTONE_LABEL_STYLE: Final[CardStyle] = CardStyle(
-    bg_color=None,
-    border_color=None,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
-    pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=Length(0),
-)
-MILESTONE_CELL_STYLE: Final[CardStyle] = CardStyle(
+MILESTONE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color="accent_bg",
-    border_color="accent",
-    border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    border_top=MILESTONE_CELL_BORDER,
+    border_bottom=MILESTONE_CELL_BORDER,
+    border_left=MILESTONE_CELL_BORDER,
+    border_right=MILESTONE_CELL_BORDER,
     pad_x=BAR_TEXT_PAD_X,
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 BAR_STYLES: Final[Mapping[bool, _BarStyle]] = MappingProxyType(
     {
@@ -378,78 +380,68 @@ def _render_highlight_legend(slide: Slide, legend_box: BoundingBox, legend_text:
     )
 
 
-def _render_header_row(
-    slide: Slide,
-    corner_box: BoundingBox,
-    track_header: str | None,
-    periods: Sequence[str],
-    slot_cols: Sequence[BoundingBox],
-) -> None:
-    """Render optional muted top-left corner header and primary period header slots."""
-    if track_header is not None:
-        ShapeBuilder.add_styled_card(
-            slide,
-            corner_box,
-            (
-                ParagraphSpec(
-                    track_header,
-                    SlideMaster.FONT_PT_LABEL,
-                    "text_muted",
-                    bold=True,
-                    alignment=PP_ALIGN.CENTER,
-                    is_heading=True,
-                ),
+def _build_header_row(track_header: str | None, periods: Sequence[str]) -> list[TableCell]:
+    """Build native table header row with optional corner title and period columns."""
+    num_periods = len(periods)
+    corner_style = TableCellStyle(
+        bg_color="bg_light" if track_header is not None else None,
+        border_bottom=GRID_BORDER,
+        border_right=HEADER_SEP_BORDER,
+        pad_x=BAR_TEXT_PAD_X,
+        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    corner_specs: tuple[ParagraphSpec, ...] = (
+        (
+            ParagraphSpec(
+                track_header,
+                SlideMaster.FONT_PT_LABEL,
+                "text_muted",
+                bold=True,
+                alignment=PP_ALIGN.CENTER,
+                is_heading=True,
             ),
-            style=CORNER_CELL_STYLE,
         )
-    for label, col in zip(periods, slot_cols, strict=True):
-        cell_box = BoundingBox(col.left, corner_box.top, col.width, corner_box.height)
-        ShapeBuilder.add_styled_card(
-            slide,
-            cell_box,
-            (
-                ParagraphSpec(
-                    label,
-                    SlideMaster.FONT_PT_LABEL,
-                    "text_light",
-                    bold=True,
-                    alignment=PP_ALIGN.CENTER,
-                    is_heading=True,
+        if track_header is not None
+        else ()
+    )
+    cells: list[TableCell] = [TableCell(corner_specs, corner_style)]
+    for idx, label in enumerate(periods):
+        period_style = TableCellStyle(
+            bg_color="primary",
+            border_bottom=GRID_BORDER,
+            border_left=HEADER_SEP_BORDER,
+            border_right=HEADER_SEP_BORDER if idx < num_periods - 1 else None,
+            pad_x=BAR_TEXT_PAD_X,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        )
+        cells.append(
+            TableCell(
+                (
+                    ParagraphSpec(
+                        label,
+                        SlideMaster.FONT_PT_LABEL,
+                        "text_light",
+                        bold=True,
+                        alignment=PP_ALIGN.CENTER,
+                        is_heading=True,
+                    ),
                 ),
-            ),
-            style=PERIOD_HEADER_STYLE,
+                period_style,
+            )
         )
+    return cells
 
 
-def _render_vertical_guides(
-    slide: Slide,
-    row_box: BoundingBox,
-    items: Sequence[RoadmapItem],
-    slot_cols: Sequence[BoundingBox],
-) -> None:
-    """Render hairline vertical period guides inside gaps not crossed by any bar."""
-    for idx, (left_col, right_col) in enumerate(pairwise(slot_cols), start=1):
-        if any(item.start_period <= idx < item.end_period for item in items):
-            continue
-        gap_w = int(right_col.left) - int(left_col.right)
-        guide_left = Length(
-            int(left_col.right) + (gap_w - int(SlideMaster.RULE_THICKNESS)) // _HALF_DIVISOR
-        )
-        guide_box = BoundingBox(guide_left, row_box.top, SlideMaster.RULE_THICKNESS, row_box.height)
-        ShapeBuilder.add_rect(slide, guide_box, "border")
-
-
-def _render_track_row(
-    slide: Slide,
-    row_box: BoundingBox,
+def _build_track_row(
     track: RoadmapTrack,
-    slot_cols: Sequence[BoundingBox],
-) -> None:
-    """Render one workstream label card, vertical period guides, and schedule bars."""
-    label_area, _ = row_box.split_horizontal_left(TRACK_LABEL_WIDTH, SlideMaster.CARD_PADDING_Y)
-    accent_box, card_box = label_area.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
-    ShapeBuilder.add_rect(slide, accent_box, "primary")
-    label_specs = [
+    num_periods: int,
+    *,
+    ms_periods_below: frozenset[int],
+) -> list[TableCell]:
+    """Build one workstream label cell followed by empty gridded period cells."""
+    label_specs: list[ParagraphSpec] = [
         ParagraphSpec(
             track.name,
             SlideMaster.FONT_PT_LABEL,
@@ -469,147 +461,192 @@ def _render_track_row(
                 max_lines=1,
             )
         )
-    ShapeBuilder.add_styled_card(slide, card_box, label_specs, style=TRACK_CARD_STYLE)
-
-    _render_vertical_guides(slide, row_box, track.items, slot_cols)
-
-    bar_h = clamp_length(
-        int(row_box.height * BAR_HEIGHT_RATIO),
-        min_val=MIN_BAR_HEIGHT,
-        max_val=row_box.height,
-    )
-    bar_top = Length(int(row_box.top) + (int(row_box.height) - int(bar_h)) // _HALF_DIVISOR)
-    for item in track.items:
-        start_col = slot_cols[item.start_period - 1]
-        end_col = slot_cols[item.end_period - 1]
-        bar_box = BoundingBox(
-            start_col.left,
-            bar_top,
-            Length(int(end_col.right - start_col.left)),
-            bar_h,
+    cells: list[TableCell] = [TableCell(label_specs, TRACK_LABEL_CELL_STYLE)]
+    for period_idx in range(1, num_periods + 1):
+        grid_style = TableCellStyle(
+            bg_color=None,
+            border_top=GRID_BORDER,
+            border_bottom=None if period_idx in ms_periods_below else GRID_BORDER,
+            border_left=GRID_BORDER,
+            border_right=GRID_BORDER if period_idx < num_periods else None,
+            pad_x=Length(0),
+            pad_y=Length(0),
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
         )
-        bar_style = BAR_STYLES[item.is_highlighted]
-        ShapeBuilder.add_styled_card(
-            slide,
-            bar_box,
+        cells.append(TableCell((), grid_style))
+    return cells
+
+
+def _build_milestone_row(
+    milestones: Sequence[RoadmapMilestone], num_periods: int
+) -> list[TableCell]:
+    """Build bottom milestone gate row aligned to discrete period columns."""
+    ms_by_period = {ms.period: ms for ms in milestones}
+    label_style = TableCellStyle(
+        bg_color=None,
+        border_top=GRID_BORDER,
+        border_left=MILESTONE_ACCENT_BORDER,
+        border_right=None if 1 in ms_by_period else GRID_BORDER,
+        pad_x=SlideMaster.CARD_PADDING_X,
+        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    cells: list[TableCell] = [
+        TableCell(
             (
                 ParagraphSpec(
-                    item.label,
-                    SlideMaster.FONT_PT_LABEL,
-                    bar_style.text_color,
-                    bold=bar_style.bold,
-                    alignment=PP_ALIGN.CENTER,
-                    max_lines=BAR_MAX_LINES,
-                ),
-            ),
-            style=bar_style.card_style,
-        )
-
-
-def _render_milestone_row(
-    slide: Slide,
-    row_box: BoundingBox,
-    milestones: Sequence[RoadmapMilestone],
-    slot_cols: Sequence[BoundingBox],
-) -> None:
-    """Render bottom milestone gate lane aligned to discrete period columns."""
-    label_area, _ = row_box.split_horizontal_left(TRACK_LABEL_WIDTH, SlideMaster.CARD_PADDING_Y)
-    accent_box, card_box = label_area.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
-    ShapeBuilder.add_rect(slide, accent_box, "accent")
-    ShapeBuilder.add_styled_card(
-        slide,
-        card_box,
-        (
-            ParagraphSpec(
-                "マイルストーン",
-                SlideMaster.FONT_PT_CAPTION,
-                "accent_dark",
-                bold=True,
-                is_heading=True,
-            ),
-        ),
-        style=MILESTONE_LABEL_STYLE,
-    )
-    for ms in milestones:
-        col = slot_cols[ms.period - 1]
-        ms_box = BoundingBox(col.left, row_box.top, col.width, row_box.height)
-        ShapeBuilder.add_styled_card(
-            slide,
-            ms_box,
-            (
-                ParagraphSpec(
-                    f"◆ {ms.label}",
+                    "マイルストーン",
                     SlideMaster.FONT_PT_CAPTION,
                     "accent_dark",
                     bold=True,
-                    alignment=PP_ALIGN.CENTER,
-                    max_lines=MILESTONE_MAX_LINES,
+                    is_heading=True,
                 ),
             ),
-            style=MILESTONE_CELL_STYLE,
+            label_style,
         )
+    ]
+    for period_idx in range(1, num_periods + 1):
+        if (ms := ms_by_period.get(period_idx)) is not None:
+            cells.append(
+                TableCell(
+                    (
+                        ParagraphSpec(
+                            f"◆ {ms.label}",
+                            SlideMaster.FONT_PT_CAPTION,
+                            "accent_dark",
+                            bold=True,
+                            alignment=PP_ALIGN.CENTER,
+                            max_lines=MILESTONE_MAX_LINES,
+                        ),
+                    ),
+                    MILESTONE_CELL_STYLE,
+                )
+            )
+        else:
+            empty_style = TableCellStyle(
+                bg_color=None,
+                border_top=GRID_BORDER,
+                border_left=None if (period_idx - 1) in ms_by_period else GRID_BORDER,
+                border_right=(
+                    None
+                    if period_idx == num_periods or (period_idx + 1) in ms_by_period
+                    else GRID_BORDER
+                ),
+                pad_x=Length(0),
+                pad_y=Length(0),
+                vertical_anchor=MSO_ANCHOR.MIDDLE,
+            )
+            cells.append(TableCell((), empty_style))
+    return cells
 
 
-def _render_horizontal_divider(slide: Slide, top_box: BoundingBox, gap: Length) -> None:
-    """Render a horizontal hairline divider centered inside the vertical gap below top_box."""
-    offset_y = (int(gap) - int(SlideMaster.RULE_THICKNESS)) // _HALF_DIVISOR
-    rule_box = BoundingBox(
-        top_box.left,
-        Length(int(top_box.bottom) + offset_y),
-        top_box.width,
-        SlideMaster.RULE_THICKNESS,
-    )
-    ShapeBuilder.add_rect(slide, rule_box, "border")
+def _render_schedule_bars(
+    slide: Slide,
+    tracks: Sequence[RoadmapTrack],
+    period_cols: Sequence[BoundingBox],
+    track_row_spans: Sequence[tuple[int, int]],
+) -> None:
+    """Render foreground schedule bar cards overlaid above empty grid table cells."""
+    for track, (row_top, row_h) in zip(tracks, track_row_spans, strict=True):
+        max_bar_h = Length(row_h - int(SlideMaster.HEADER_BAND_PAD_Y) * _HALF_DIVISOR)
+        bar_h = clamp_length(
+            int(row_h * BAR_HEIGHT_RATIO),
+            min_val=MIN_BAR_HEIGHT,
+            max_val=max_bar_h,
+        )
+        bar_top = Length(row_top + (row_h - int(bar_h)) // _HALF_DIVISOR)
+        for item in track.items:
+            start_col = period_cols[item.start_period - 1]
+            end_col = period_cols[item.end_period - 1]
+            bar_left = Length(int(start_col.left) + int(BAR_MARGIN_X))
+            bar_width = Length(
+                int(end_col.right) - int(start_col.left) - int(BAR_MARGIN_X) * _HALF_DIVISOR
+            )
+            bar_style = BAR_STYLES[item.is_highlighted]
+            ShapeBuilder.add_styled_card(
+                slide,
+                BoundingBox(bar_left, bar_top, bar_width, bar_h),
+                (
+                    ParagraphSpec(
+                        item.label,
+                        SlideMaster.FONT_PT_LABEL,
+                        bar_style.text_color,
+                        bold=bar_style.bold,
+                        alignment=PP_ALIGN.CENTER,
+                        max_lines=BAR_MAX_LINES,
+                    ),
+                ),
+                style=bar_style.card_style,
+            )
 
 
 def render_core_25(slide: Slide, payload: Core25Payload, box: BoundingBox) -> None:
-    """Render horizontal multi-track roadmap aligned to discrete period columns."""
+    """Render roadmap with a native background grid table and foreground schedule bars."""
     num_tracks = len(payload.tracks)
+    num_periods = len(payload.periods)
     legend_block_h = (
         int(LEGEND_HEIGHT) + int(SlideMaster.HEADER_BAND_PAD_Y)
         if payload.highlight_legend is not None
         else 0
     )
-    header_block_h = int(SlideMaster.HEADER_BAND_HEIGHT) + int(SlideMaster.CARD_PADDING_Y)
-    milestone_block_h = (
-        int(MILESTONE_ROW_HEIGHT) + int(SlideMaster.CARD_PADDING_Y)
-        if payload.milestones is not None
-        else 0
+    milestone_h = int(MILESTONE_ROW_HEIGHT) if payload.milestones is not None else 0
+    total_desired_h = Length(
+        legend_block_h
+        + int(SlideMaster.HEADER_BAND_HEIGHT)
+        + int(TRACK_ROW_MAX_HEIGHT) * num_tracks
+        + milestone_h
     )
-    max_tracks_h = int(SlideMaster.TABLE_ROW_MAX_HEIGHT) * num_tracks + int(
-        SlideMaster.CARD_PADDING_Y
-    ) * (num_tracks - 1)
-    total_desired_h = Length(legend_block_h + header_block_h + max_tracks_h + milestone_block_h)
     work_box = box.center_vertical(total_desired_h)
 
     if payload.highlight_legend is not None:
-        legend_box, work_box = work_box.split_vertical_top(
+        legend_box, table_box = work_box.split_vertical_top(
             LEGEND_HEIGHT, SlideMaster.HEADER_BAND_PAD_Y
         )
         _render_highlight_legend(slide, legend_box, payload.highlight_legend)
+    else:
+        table_box = work_box
 
-    header_box, tracks_area = work_box.split_vertical_top(
-        SlideMaster.HEADER_BAND_HEIGHT, SlideMaster.CARD_PADDING_Y
-    )
-    corner_box, header_timeline = header_box.split_horizontal_left(
-        TRACK_LABEL_WIDTH, SlideMaster.CARD_PADDING_Y
-    )
-    slot_cols = header_timeline.sub_grid(1, len(payload.periods), SLOT_GAP_X)
-    _render_header_row(slide, corner_box, payload.track_header, payload.periods, slot_cols)
+    _, timeline_area = table_box.split_horizontal_left(TRACK_LABEL_WIDTH, Length(0))
+    period_cols = timeline_area.split_horizontal_weights((1,) * num_periods, Length(0))
+    col_widths = (TRACK_LABEL_WIDTH, *(col.width for col in period_cols))
 
-    milestone_box: BoundingBox | None = None
+    header_h = SlideMaster.HEADER_BAND_HEIGHT
+    avail_tracks_h = int(table_box.height) - int(header_h) - milestone_h
+    base_track_h = avail_tracks_h // num_tracks
+    last_track_h = avail_tracks_h - base_track_h * (num_tracks - 1)
+    track_heights = (*(Length(base_track_h) for _ in range(num_tracks - 1)), Length(last_track_h))
+    row_heights: tuple[Length, ...] = (
+        (header_h, *track_heights, MILESTONE_ROW_HEIGHT)
+        if payload.milestones is not None
+        else (header_h, *track_heights)
+    )
+
+    ms_periods = frozenset(ms.period for ms in (payload.milestones or ()))
+    table_rows: list[list[TableCell]] = [
+        _build_header_row(payload.track_header, payload.periods),
+        *[
+            _build_track_row(
+                track,
+                num_periods,
+                ms_periods_below=ms_periods if idx == num_tracks - 1 else frozenset(),
+            )
+            for idx, track in enumerate(payload.tracks)
+        ],
+    ]
     if payload.milestones is not None:
-        tracks_area, milestone_box = tracks_area.split_vertical_bottom(
-            MILESTONE_ROW_HEIGHT, SlideMaster.CARD_PADDING_Y
-        )
+        table_rows.append(_build_milestone_row(payload.milestones, num_periods))
 
-    row_gap = SlideMaster.CARD_PADDING_Y
-    track_rows = tracks_area.sub_grid(num_tracks, 1, Length(0), row_gap)
-    for idx, (track, row_box) in enumerate(zip(payload.tracks, track_rows, strict=True)):
-        _render_track_row(slide, row_box, track, slot_cols)
-        if idx < num_tracks - 1:
-            _render_horizontal_divider(slide, row_box, row_gap)
+    ShapeBuilder.add_table(
+        slide,
+        table_box,
+        table_rows,
+        col_widths=col_widths,
+        row_heights=row_heights,
+    )
 
-    if milestone_box is not None and payload.milestones is not None:
-        _render_horizontal_divider(slide, tracks_area, SlideMaster.CARD_PADDING_Y)
-        _render_milestone_row(slide, milestone_box, payload.milestones, slot_cols)
+    y_cur = int(table_box.top) + int(header_h)
+    track_row_spans: list[tuple[int, int]] = []
+    for rh in track_heights:
+        track_row_spans.append((y_cur, int(rh)))
+        y_cur += int(rh)
+    _render_schedule_bars(slide, payload.tracks, period_cols, track_row_spans)

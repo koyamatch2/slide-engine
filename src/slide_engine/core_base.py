@@ -932,10 +932,8 @@ def _style_chart_axes(
 
 
 def _apply_category_highlight(series: Any, highlight_idx: int) -> None:
-    """Color each category point so only highlight_idx uses accent and others are muted."""
-    for pt_idx, point in enumerate(series.points):
-        pt_color: ColorKey = "accent" if pt_idx == highlight_idx else "chart_muted_1"
-        _set_solid_fill(point.format.fill, pt_color)
+    """Color only the highlighted category point with accent; others inherit series fill."""
+    _set_solid_fill(series.points[highlight_idx].format.fill, "accent")
 
 
 def _style_chart_series(
@@ -1629,23 +1627,57 @@ class ShapeBuilder:
         *,
         style: CardStyle = _DEFAULT_CARD_STYLE,
     ) -> None:
-        """Render a rectangular card topped by a non-overlapping solid header band."""
+        """Render a headed card as a unified 2x1 native OpenXML table."""
+        _require(bool(header_specs) and bool(body_specs), "Paragraph stack specs cannot be empty.")
+        _require(not style.border_dashed, "add_headed_card does not support dashed borders.")
         header_box, body_box = box.split_vertical_top(style.header_height, Length(0))
-        header_border = (
+        header_border_key = (
             style.header_border_color
             if style.header_border_color is not None
             else (style.header_bg if style.border_color is not None else None)
         )
-        header_style = CardStyle(
+        header_border = (
+            TableBorderSpec(header_border_key, style.border_width_pt)
+            if header_border_key is not None
+            else None
+        )
+        body_border = (
+            TableBorderSpec(style.border_color, style.border_width_pt)
+            if style.border_color is not None
+            else None
+        )
+        header_cell_style = TableCellStyle(
             bg_color=style.header_bg,
-            border_color=header_border,
-            border_width_pt=style.border_width_pt,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
+            border_top=header_border,
+            border_bottom=header_border,
+            border_left=header_border,
+            border_right=header_border,
             pad_x=SlideMaster.CARD_PADDING_X,
             pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
         )
-        cls.add_styled_card(slide, header_box, header_specs, style=header_style)
-        cls.add_styled_card(slide, body_box, body_specs, style=style)
+        body_cell_style = TableCellStyle(
+            bg_color=style.bg_color,
+            border_top=None,
+            border_bottom=body_border,
+            border_left=body_border,
+            border_right=body_border,
+            pad_x=style.pad_x,
+            pad_y=style.pad_y,
+            vertical_anchor=(
+                MSO_ANCHOR.TOP if style.vertical_anchor is None else style.vertical_anchor
+            ),
+        )
+        cls.add_table(
+            slide,
+            box,
+            (
+                (TableCell(header_specs, header_cell_style),),
+                (TableCell(body_specs, body_cell_style),),
+            ),
+            col_widths=(box.width,),
+            row_heights=(header_box.height, body_box.height),
+        )
 
     @classmethod
     def add_chart(
