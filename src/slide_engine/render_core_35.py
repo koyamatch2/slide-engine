@@ -18,6 +18,7 @@ from slide_engine.core_base import (
     DataLabelMode,
     ShapeBuilder,
     resolve_chart_series_colors,
+    validate_chart_inputs,
 )
 from slide_engine.models import (
     BasePayload,
@@ -65,16 +66,16 @@ class Core35Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等。上限は最大6項目基準・少数時は拡張可。母数は原則footnoteへ記載、単体全幅・短名時のみ 'FY22 (80億)' 形式で1行併記可)",
+        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等。上限は最大6項目基準・少数時は拡張可)",
     )
     series: ImmutableSeq[CompositionSeries] = Field(
         min_length=MIN_SERIES,
         max_length=MAX_SERIES,
-        description="構成要素系列リスト (2〜4系列。5%未満の極小セグメントは「その他」へ統合するか data_label_mode='highlight_only' を選択)",
+        description="構成要素系列リスト (2〜4系列)",
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
-        description="強調表示する注力構成要素の系列インデックス (単一系列論点時のみ指定、原則0=最下段/最左端、両端のみ可・中段不可、2系列以上の論点時はNone)",
+        description="強調表示する注力構成要素の系列インデックス (0始まり・両端のみ可・中段不可)",
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
@@ -85,33 +86,42 @@ class Core35Payload(BasePayload):
         description="パーセント表示の小数桁数 (0: '0%', 1: '0.0%')",
     )
 
+    def build_chart_style(self) -> ChartStyle:
+        """Construct validated ChartStyle tokens for this payload."""
+        return ChartStyle(
+            series_colors=resolve_chart_series_colors(
+                len(self.series),
+                highlight_series_index=self.highlight_series_index,
+            ),
+            data_label_mode=self.data_label_mode,
+            highlight_series_index=self.highlight_series_index,
+            percent_decimals=self.decimal_places,
+        )
+
     @model_validator(mode="after")
     def validate_composition_integrity(self) -> Self:
-        """Validate series lengths, positive category totals, highlight index, and label mode."""
+        """Validate shared chart contracts, positive category totals, and edge-only highlight."""
         cat_count = len(self.categories)
-        for s in self.series:
-            if len(s.values) != cat_count:
-                raise ValueError(
-                    f"Series '{s.name}' length ({len(s.values)}) != categories ({cat_count})."
-                )
+        validate_chart_inputs(
+            CHART_TYPE_MAP[self.chart_type],
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+        )
         for cat_idx in range(cat_count):
             col_total = sum(s.values[cat_idx] for s in self.series)
             if col_total <= _TOTAL_EPSILON or not math.isfinite(col_total):
                 raise ValueError(
                     f"Category '{self.categories[cat_idx]}' total ({col_total:g}) must be > 0."
                 )
-        if self.highlight_series_index is not None:
-            if self.highlight_series_index >= len(self.series):
-                raise ValueError(
-                    f"highlight_series_index ({self.highlight_series_index}) out of bounds."
-                )
-            if self.highlight_series_index not in (0, len(self.series) - 1):
-                raise ValueError(
-                    f"highlight_series_index ({self.highlight_series_index}) must be 0 or "
-                    f"{len(self.series) - 1} (baseline-aligned edge series only)."
-                )
-        if self.data_label_mode == "highlight_only" and self.highlight_series_index is None:
-            raise ValueError("data_label_mode='highlight_only' requires highlight_series_index.")
+        if self.highlight_series_index is not None and self.highlight_series_index not in (
+            0,
+            len(self.series) - 1,
+        ):
+            raise ValueError(
+                f"highlight_series_index ({self.highlight_series_index}) must be 0 or "
+                f"{len(self.series) - 1} (baseline-aligned edge series only)."
+            )
         return self
 
 
@@ -129,12 +139,42 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
     "decimal_places": 0,
 }
 
+_VARIANT_STACKED_BAR_ZERO: dict[str, Any] = {
+    "chart_type": "stacked_bar_100",
+    "categories": ["第一", "第二", "第三"],
+    "series": [
+        {"name": "クラウド", "values": [45.6, 58.2, 39.1]},
+        {"name": "社内人件", "values": [33.8, 41.8, 30.9]},
+        {"name": "外部委託", "values": [20.6, 0.0, 30.0]},
+    ],
+    "highlight_series_index": 2,
+    "data_label_mode": "all",
+    "decimal_places": 1,
+}
+
+_VARIANT_COLUMN_GRADIENT_NONE: dict[str, Any] = {
+    "chart_type": "stacked_column_100",
+    "categories": ["大企業", "中堅"],
+    "series": [
+        {"name": "新規獲得", "values": [38.0, 18.0]},
+        {"name": "既存更新", "values": [72.0, 52.0]},
+    ],
+    "data_label_mode": "none",
+    "decimal_places": 0,
+}
+
 SPEC = TemplateSpec(
     payload_type=Core35Payload,
     supports_takeaway=True,
     description="100% Stacked Composition Chart",
     summary_ja="100%積み上げ縦棒・横帯グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記必須)",
     sample_payload=_PRIMARY_SAMPLE,
+    prompt_rules=(
+        "**母数（総数・実数）の明記:** 構成比グラフ単独では分母の増減が隠蔽されるため、原則 `footnote` に各カテゴリの母数（総数・実数）を明記せよ（単体全幅かつ短名時のみカテゴリラベルへ `FY22 (80億)` 形式で1行併記可）。総額推移と構成比の両方が主役の場合は、実数グラフまたは左右分割を選択せよ。",
+        "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（最下段または最左端・両端のみ可）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
+        "**極小セグメントの衝突回避:** 5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。",
+    ),
+    variant_payloads=(_VARIANT_STACKED_BAR_ZERO, _VARIANT_COLUMN_GRADIENT_NONE),
 )
 
 CHART_TYPE_MAP: Final[Mapping[CompositionChartType, XL_CHART_TYPE]] = MappingProxyType(
@@ -183,13 +223,5 @@ def render_core_35(slide: Slide, payload: Core35Payload, box: BoundingBox) -> No
         box=box,
         categories=payload.categories,
         series=normalized_series,
-        style=ChartStyle(
-            series_colors=resolve_chart_series_colors(
-                len(payload.series),
-                highlight_series_index=payload.highlight_series_index,
-            ),
-            data_label_mode=payload.data_label_mode,
-            highlight_series_index=payload.highlight_series_index,
-            percent_decimals=payload.decimal_places,
-        ),
+        style=payload.build_chart_style(),
     )

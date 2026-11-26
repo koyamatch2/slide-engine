@@ -54,8 +54,9 @@ jobs:
 
       - name: Verify Slide Generation via Docker
         run: |
-          mkdir -p output && chmod 777 output
+          mkdir -p output
           docker run --rm \
+            -u "$(id -u):$(id -g)" \
             -v ${{ github.workspace }}/output:/app/output \
             slide-engine:test \
             --input /app/examples/sample_deck.json \

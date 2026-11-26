@@ -212,7 +212,9 @@ def _render_slide(
     if slide_def.right_template_id is None or slide_def.right_payload is None:
         primary_fn(slide, slide_def.payload, body_box)
         return
-    left_box, right_box = body_box.split_horizontal(*SPLIT_RATIO_WEIGHTS[slide_def.split_ratio])
+    left_box, right_box = body_box.split_horizontal(
+        *SPLIT_RATIO_WEIGHTS[slide_def.effective_split_ratio]
+    )
     primary_fn(slide, slide_def.payload, left_box)
     dispatch_table[slide_def.right_template_id](slide, slide_def.right_payload, right_box)
 

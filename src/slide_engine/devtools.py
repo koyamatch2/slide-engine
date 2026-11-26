@@ -55,6 +55,8 @@ __all__ = [
 ]
 
 _FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"__FIELD:([0-9A-F]+)__", re.IGNORECASE)
+_SPEC_SUMMARY_START: Final[str] = "<!-- BEGIN_SPEC_SUMMARY -->"
+_SPEC_SUMMARY_END: Final[str] = "<!-- END_SPEC_SUMMARY -->"
 _CATALOG_START: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
 _CATALOG_END: Final[str] = "<!-- END_TEMPLATE_CATALOG -->"
 _HEIGHT_TOL_PT: Final[float] = 1e-6
@@ -465,26 +467,78 @@ def _catalog_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
     ]
 
 
-def _sync_markdown_catalog(markdown_text: str, registry: Mapping[str, TemplateSpec]) -> str:
-    start_idx = markdown_text.find(_CATALOG_START)
-    end_idx = markdown_text.find(_CATALOG_END)
+def _replace_marked_block(markdown_text: str, start_marker: str, end_marker: str, body: str) -> str:
+    start_idx = markdown_text.find(start_marker)
+    end_idx = markdown_text.find(end_marker)
     if start_idx == -1 or end_idx < start_idx:
-        raise ValueError(
-            f"Markdown catalog markers '{_CATALOG_START}' .. '{_CATALOG_END}' not found."
+        raise ValueError(f"Markdown markers '{start_marker}' .. '{end_marker}' not found.")
+    replacement = f"{start_marker}\n{body}\n{end_marker}"
+    return f"{markdown_text[:start_idx]}{replacement}{markdown_text[end_idx + len(end_marker) :]}"
+
+
+def _spec_summary_line(all_limits: Sequence[FieldLimit]) -> str:
+    hdr = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
+    t_lim, l_lim, f_lim, tk_lim = hdr["title"], hdr["lead"], hdr["footnote"], hdr["takeaway"]
+    body_h_in = SlideMaster.CONTENT_BOX.height.inches
+    tk_body_h_in = SlideMaster.CONTENT_BOX.split_vertical_bottom(
+        SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
+    )[0].height.inches
+    hierarchy = " → ".join(
+        f"{pt:g}"
+        for pt in (
+            SlideMaster.FONT_PT_SLIDE_TITLE,
+            SlideMaster.FONT_PT_LEAD,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            SlideMaster.FONT_PT_BODY,
+            SlideMaster.FONT_PT_LABEL,
+            SlideMaster.FONT_PT_CAPTION,
         )
-    catalog_block = "\n".join(
+    )
+    return (
+        f"*(※現行凍結仕様：上余白 `{SlideMaster.MARGIN_TOP.inches:.3f}in`・"
+        f"下余白 `{SlideMaster.MARGIN_BOTTOM.inches:.3f}in`・"
+        f"実効ボディ高 `{body_h_in:.3f}in`（`takeaway` 併用時は `{tk_body_h_in:.3f}in`）、"
+        f"共通タイトル `{t_lim.font_pt:g}pt`（1行厳守・上限{t_lim.rec_chars}字・必須）／"
+        f"リード `{l_lim.font_pt:g}pt`（2行以内・上限{l_lim.rec_chars}字・必須）／"
+        f"下段帯 `takeaway` `{tk_lim.font_pt:g}pt`（2行以内・上限{tk_lim.rec_chars}字・任意／対応テンプレート限定）／"
+        f"フッター・ページ番号 `{f_lim.font_pt:g}pt`、"
+        f"フォント階層 `{hierarchy}pt`（表紙タイトル `{SlideMaster.FONT_PT_COVER_TITLE:g}pt`・"
+        f"KPI数値 `{SlideMaster.FONT_PT_KPI_VALUE:g}pt`/`{SlideMaster.FONT_PT_KPI_SPLIT:g}pt`）、"
+        f"和欧フォント分離（和文 `{SlideMaster.FONT_FAMILY_PRIMARY}` / 欧文 `{SlideMaster.FONT_FAMILY_SECONDARY}`）、"
+        "16:9 白紙プレゼンテーション固定生成。)*"
+    )
+
+
+def _sync_readme(
+    markdown_text: str, registry: Mapping[str, TemplateSpec], all_limits: Sequence[FieldLimit]
+) -> str:
+    catalog_body = "\n".join(
         [
-            _CATALOG_START,
             f"登録テンプレート数: **{len(registry)}種**（`src/slide_engine/render_core_*.py` から自動同期）\n",
             "| ID | テンプレート名 | 左右分割 | 下段帯 | 用途・構造制約 |",
             "| :--- | :--- | :---: | :---: | :--- |",
             *_catalog_rows(registry),
-            _CATALOG_END,
         ]
     )
-    return (
-        f"{markdown_text[:start_idx]}{catalog_block}{markdown_text[end_idx + len(_CATALOG_END) :]}"
+    synced = _replace_marked_block(
+        markdown_text, _SPEC_SUMMARY_START, _SPEC_SUMMARY_END, _spec_summary_line(all_limits)
     )
+    return _replace_marked_block(synced, _CATALOG_START, _CATALOG_END, catalog_body)
+
+
+def _template_prompt_rule_lines(registry: Mapping[str, TemplateSpec]) -> list[str]:
+    entries = [
+        (tid, registry[tid])
+        for tid in sorted(registry, key=natural_sort_key)
+        if registry[tid].prompt_rules
+    ]
+    if not entries:
+        return []
+    lines = ["6. **テンプレート別・追加執筆規律:**"]
+    for tid, spec in entries:
+        lines.append(f"   - **`{tid}`（{spec.description}）:**")
+        lines.extend(f"     - {rule}" for rule in spec.prompt_rules)
+    return lines
 
 
 def _generate_rules_markdown(
@@ -549,16 +603,7 @@ def _generate_rules_markdown(
         "   全社標準デザインに基づき、フォントサイズは全カード・全スライドで完全に固定されている。文字数に応じてフォントが縮小することはないため、文字数の調整によって美観を担保せよ。",
         "5. **文字数超過時のフェイルセーフ運用:**",
         f"   {MAX_TEXT_LEN:,}文字以内の超過であればエンジン側でエラー停止せず素通し出力されるが、テキスト枠の溢れを防ぐため原則として上限文字数以内を維持すること。",
-        "6. **チャート・構成比グラフの表現規律:**",
-        (
-            "   - **母数（総数・実数）の明記:** 構成比グラフ単独では分母の増減が隠蔽されるため、原則 `footnote` に各カテゴリの母数（総数・実数）を明記せよ（単体全幅かつ短名時のみカテゴリラベルへ `FY22 (80億)` 形式で1行併記可）。総額推移と構成比の両方が主役の場合は、実数グラフまたは左右分割を選択せよ。"
-        ),
-        (
-            "   - **系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（最下段または最左端）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。"
-        ),
-        (
-            "   - **極小セグメントの衝突回避:** 5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。"
-        ),
+        *_template_prompt_rule_lines(registry),
         "\n---\n",
         f"## 2. テンプレート一覧カタログ（厳選{len(registry)}種）\n",
         "| ID | テンプレート名 | 左右分割 | 下段帯 | 概要・用途 |",
@@ -664,17 +709,49 @@ def _fill_to_limit(lim: FieldLimit) -> str:
     return (seed * ((lim.rec_chars // len(seed)) + 1))[: lim.rec_chars]
 
 
+def _fill_payload_to_limits(
+    tid: str,
+    spec: TemplateSpec,
+    raw_payload: Mapping[str, Any],
+    mode: LayoutMode,
+    limits_map: Mapping[tuple[str, LayoutMode, str], FieldLimit],
+) -> Any:
+    def _fill(cpath: str, _val: str) -> str:
+        return _fill_to_limit(limits_map[(tid, mode, cpath)])
+
+    return transform_payload_strings(raw_payload, extract_field_metadata(spec.payload_type), _fill)
+
+
+def _build_variant_audit_slides(
+    registry: Mapping[str, TemplateSpec],
+    limits_map: Mapping[tuple[str, LayoutMode, str], FieldLimit],
+    hdr_updates: Mapping[str, str],
+    tk_audit: str,
+) -> list[SlideDefinition]:
+    slides: list[SlideDefinition] = []
+    for tid in sorted(registry, key=natural_sort_key):
+        spec = registry[tid]
+        for variant in spec.variant_payloads:
+            payload = _fill_payload_to_limits(tid, spec, variant, "single", limits_map)
+            slides.append(
+                SlideDefinition(
+                    template_id=tid,
+                    title=hdr_updates["title"] if spec.renders_header else None,
+                    lead=hdr_updates["lead"] if spec.renders_header else None,
+                    footnote=hdr_updates["footnote"] if spec.renders_header else None,
+                    takeaway=tk_audit if spec.supports_takeaway else None,
+                    payload=payload,
+                )
+            )
+    return slides
+
+
 def _build_visual_audit_deck() -> PresentationDeck:
     registry = get_template_registry()
     limits_map = {(r.template_id, r.layout_mode, r.field_path): r for r in collect_all_rules()}
 
     def _audit_payload(tid: str, spec: TemplateSpec, mode: LayoutMode) -> Any:
-        def _fill(cpath: str, _val: str) -> str:
-            return _fill_to_limit(limits_map[(tid, mode, cpath)])
-
-        return transform_payload_strings(
-            _sample_for_mode(spec, mode), extract_field_metadata(spec.payload_type), _fill
-        )
+        return _fill_payload_to_limits(tid, spec, _sample_for_mode(spec, mode), mode, limits_map)
 
     deck = _build_deck(registry, _audit_payload, "単体境界検証")
     hdr_updates = {
@@ -691,16 +768,18 @@ def _build_visual_audit_deck() -> PresentationDeck:
         else s
         for s in deck.slides
     ]
+    audit_slides.extend(_build_variant_audit_slides(registry, limits_map, hdr_updates, tk_audit))
     return PresentationDeck(slides=audit_slides)
 
 
 def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
     registry = get_template_registry()
+    all_limits = collect_all_rules()
     sample_deck = _build_deck(registry, lambda _t, s, m: _sample_for_mode(s, m), "標準サンプル")
     readme_path = repo_root / "README.md"
     return {
         repo_root / "artifacts" / "AI_SLIDE_RULES.md": _generate_rules_markdown(
-            registry, collect_all_rules()
+            registry, all_limits
         ),
         repo_root / "examples" / "sample_deck.json": (
             json.dumps(
@@ -711,7 +790,7 @@ def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
             + "\n"
         ),
         readme_path: (
-            _sync_markdown_catalog(readme_path.read_text(encoding="utf-8"), registry)
+            _sync_readme(readme_path.read_text(encoding="utf-8"), registry, all_limits)
             if readme_path.is_file()
             else None
         ),

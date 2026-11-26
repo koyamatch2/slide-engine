@@ -250,12 +250,46 @@ _SAMPLE_CORE25: dict[str, Any] = {
     ],
 }
 
+_VARIANT_MILESTONE_BOUNDARIES: dict[str, Any] = {
+    "periods": ["Q1", "Q2", "Q3", "Q4"],
+    "tracks": [
+        {
+            "name": "基盤整備",
+            "subtitle": "IT基盤部",
+            "items": [
+                {"label": "要件定義", "start_period": 1, "end_period": 1},
+                {"label": "構築移行", "start_period": 2, "end_period": 4, "is_highlighted": True},
+            ],
+        },
+        {
+            "name": "業務標準化",
+            "items": [
+                {"label": "業務整理", "start_period": 1, "end_period": 2},
+                {"label": "運用展開", "start_period": 3, "end_period": 4},
+            ],
+        },
+        {
+            "name": "人材育成",
+            "items": [
+                {"label": "研修設計", "start_period": 2, "end_period": 2},
+                {"label": "全社教育", "start_period": 3, "end_period": 4},
+            ],
+        },
+    ],
+    "milestones": [
+        {"label": "計画承認", "period": 1},
+        {"label": "設計確定", "period": 2},
+        {"label": "本番稼働", "period": 4},
+    ],
+}
+
 SPEC = TemplateSpec(
     payload_type=Core25Payload,
     supports_split=False,
     description="Timeline / Roadmap",
     summary_ja="横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行、任意のマイルストーン行・領域補足・強調凡例対応)",
     sample_payload=_SAMPLE_CORE25,
+    variant_payloads=(_VARIANT_MILESTONE_BOUNDARIES,),
 )
 
 TRACK_LABEL_WIDTH: Final[Length] = Inches(2.200)

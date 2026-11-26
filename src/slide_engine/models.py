@@ -97,6 +97,23 @@ class BasePayload(StrictModel):
         """Enforce optional split-pane constraints when rendered in a horizontal split."""
 
 
+def _validate_variant_payloads(
+    variants: Sequence[Mapping[str, Any]],
+    sample: Mapping[str, Any],
+    secondary: Mapping[str, Any] | None,
+) -> None:
+    """Reject variant payloads that duplicate sample, secondary, or earlier variant payloads."""
+    seen: list[Mapping[str, Any]] = []
+    for idx, variant in enumerate(variants):
+        if variant == sample or (secondary is not None and variant == secondary):
+            raise ValueError(
+                f"variant_payloads[{idx}] must differ from sample_payload and secondary_sample_payload."
+            )
+        if any(variant == prev for prev in seen):
+            raise ValueError(f"variant_payloads[{idx}] duplicates an earlier variant.")
+        seen.append(variant)
+
+
 class TemplateSpec(StrictModel):
     """Declarative specification and verification metadata for a template plugin."""
 
@@ -110,6 +127,8 @@ class TemplateSpec(StrictModel):
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
+    prompt_rules: ImmutableSeq[SafeText] = ()
+    variant_payloads: ImmutableSeq[Mapping[str, Any]] = ()
 
     @property
     def effective_secondary_payload(self) -> Mapping[str, Any]:
@@ -133,6 +152,9 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
             raise ValueError("supports_takeaway requires renders_header=True.")
+        _validate_variant_payloads(
+            self.variant_payloads, self.sample_payload, self.secondary_sample_payload
+        )
         return self
 
 
@@ -159,7 +181,12 @@ class SlideDefinition(StrictModel):
     payload: SerializeAsAny[BasePayload]
     right_template_id: TemplateId | None = None
     right_payload: SerializeAsAny[BasePayload] | None = None
-    split_ratio: SplitRatio = "50:50"
+    split_ratio: SplitRatio | None = None
+
+    @property
+    def effective_split_ratio(self) -> SplitRatio:
+        """Return explicit split_ratio or default '50:50' for split slides."""
+        return "50:50" if self.split_ratio is None else self.split_ratio
 
     @field_validator("payload", "right_payload", mode="wrap")
     @classmethod
@@ -192,19 +219,16 @@ class SlideDefinition(StrictModel):
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
         if self.right_template_id is None or self.right_payload is None:
-            if self.split_ratio != "50:50":
-                raise ValueError("Single-pane slide requires default split_ratio='50:50'.")
+            if self.split_ratio is not None:
+                raise ValueError("Single-pane slide forbids 'split_ratio'.")
             return self
         for tid in (self.template_id, self.right_template_id):
             if not registry[tid].supports_split:
                 raise ValueError(f"Template '{tid}' does not support horizontal split.")
-        narrow_tid = {"60:40": self.right_template_id, "40:60": self.template_id}.get(
-            self.split_ratio
-        )
+        ratio = self.effective_split_ratio
+        narrow_tid = {"60:40": self.right_template_id, "40:60": self.template_id}.get(ratio)
         if narrow_tid is not None and not registry[narrow_tid].supports_narrow_pane:
-            raise ValueError(
-                f"Template '{narrow_tid}' does not support narrow 40% pane ({self.split_ratio})."
-            )
+            raise ValueError(f"Template '{narrow_tid}' does not support narrow 40% pane ({ratio}).")
         self.payload.validate_split_payload()
         self.right_payload.validate_split_payload()
         return self

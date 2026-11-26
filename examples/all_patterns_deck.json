@@ -8,8 +8,7 @@
         "presenter": "デジタル変革推進本部・経営企画部",
         "date_str": "2026年11月23日  Ver.1.0",
         "confidentiality": "社外秘 / CONFIDENTIAL"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-02",
@@ -54,8 +53,7 @@
             "impact_label": "決裁・着手時期"
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-02",
@@ -81,8 +79,7 @@
             "impact": "即時凍結"
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-03",
@@ -128,8 +125,7 @@
             "is_highlighted": false
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-03",
@@ -154,8 +150,7 @@
             "is_highlighted": false
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-10",
@@ -181,8 +176,7 @@
         "has_row_header": true,
         "highlight_col_index": 3,
         "col_alignments": ["left", "center", "center", "center", "center"]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-10",
@@ -207,8 +201,7 @@
         "highlight_row_index": 2,
         "col_alignments": ["left", "right", "right", "left"],
         "col_widths": [3, 2, 2, 3]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-10",
@@ -228,8 +221,7 @@
         "has_row_header": true,
         "col_alignments": ["left", "center", "left"],
         "col_widths": [1, 1, 2]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-20",
@@ -299,8 +291,7 @@
             ]
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-20",
@@ -339,8 +330,7 @@
             ]
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-25",
@@ -391,8 +381,7 @@
             ]
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-25",
@@ -416,8 +405,7 @@
             ]
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -436,8 +424,7 @@
         ],
         "highlight_category_index": 0,
         "data_label_mode": "all"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -456,8 +443,7 @@
         ],
         "highlight_category_index": 3,
         "data_label_mode": "all"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -475,8 +461,7 @@
           {"name": "保守運用", "values": [35.3, 29.7, 22.8]}
         ],
         "data_label_mode": "all"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -495,8 +480,7 @@
         ],
         "highlight_series_index": 0,
         "data_label_mode": "highlight_only"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -514,8 +498,7 @@
         ],
         "highlight_series_index": 0,
         "data_label_mode": "highlight_only"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -529,8 +512,7 @@
           {"name": "障害発生指数", "values": [100.0, 88.0, 74.0, 55.0, 42.0, 31.0]}
         ],
         "data_label_mode": "none"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-35",
@@ -548,8 +530,7 @@
         ],
         "data_label_mode": "all",
         "decimal_places": 0
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-35",
@@ -568,8 +549,7 @@
         "highlight_series_index": 0,
         "data_label_mode": "highlight_only",
         "decimal_places": 0
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-35",
@@ -587,8 +567,7 @@
         "highlight_series_index": 2,
         "data_label_mode": "all",
         "decimal_places": 1
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-35",
@@ -604,8 +583,7 @@
         ],
         "data_label_mode": "none",
         "decimal_places": 1
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-40",
@@ -659,8 +637,7 @@
             "研修展開：現場向けセルフBI活用ハンズオン実施"
           ]
         }
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-40",
@@ -705,8 +682,7 @@
             "離反予兆：利用低下顧客への先回りフォロー通知"
           ]
         }
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-50",
@@ -717,8 +693,7 @@
         "placeholder_label": "ハイブリッドクラウド冗長化・統合データ基盤構成図",
         "brief": "左側に基幹系6システム、中央に統合データレイク（東西リージョン同期）、右側にBI/AI活用層を配置し、矢印で単方向データ連携と自動フェイルオーバー経路を明示すること。",
         "caption": "図1：統合クラウドデータ基盤 論理・物理アーキテクチャ"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-60",
@@ -752,8 +727,7 @@
             "note": "AI連携セキュリティ強化分を増額"
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-60",
@@ -785,8 +759,7 @@
             "note": "上位プラン移行はQ3より本格化"
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-70",
@@ -825,8 +798,7 @@
           }
         ],
         "comparison_mode": "before_after"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-70",
@@ -854,8 +826,7 @@
           }
         ],
         "comparison_mode": "highlight_left"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-70",
@@ -878,8 +849,7 @@
           }
         ],
         "comparison_mode": "neutral"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-80",
@@ -899,8 +869,7 @@
           {"label": "当期着地予測", "value": 1450.0, "is_total": true}
         ],
         "invert_polarity": false
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-80",
@@ -919,8 +888,7 @@
           {"label": "刷新後年間費", "value": 2.1, "is_total": true}
         ],
         "invert_polarity": true
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-90",
@@ -954,8 +922,7 @@
             "is_highlighted": false
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-90",
@@ -980,8 +947,7 @@
             "is_highlighted": false
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-35",
@@ -1326,8 +1292,7 @@
       "template_id": "CORE-01",
       "payload": {
         "title": "Appendix：補足資料"
-      },
-      "split_ratio": "50:50"
+      }
     }
   ]
 }

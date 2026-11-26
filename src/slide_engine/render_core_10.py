@@ -123,6 +123,30 @@ SPEC = TemplateSpec(
         "highlight_col_index": 3,
         "col_alignments": ["center", "center", "center", "center", "center"],
     },
+    variant_payloads=(
+        {
+            "unit": "億円",
+            "headers": ["項目", "現行", "目標", "評価"],
+            "rows": [
+                ["売上高", "120.5", "185.0", "◎ 達成見込"],
+                ["営業利益", "18.2", "32.0", "○ 順調"],
+                ["投資額", "4.0", "8.5", "△ 要精査"],
+            ],
+            "has_row_header": False,
+            "highlight_row_index": 1,
+            "col_alignments": ["left", "right", "right", "center"],
+            "col_widths": [1, 1, 2, 1],
+        },
+        {
+            "headers": ["重点アクション項目"],
+            "rows": [
+                ["基盤統合：全社データレイクの構築完了"],
+                ["業務標準化：主要プロセスの統一運用開始"],
+                ["人材育成：社内データアナリストの配置"],
+            ],
+            "has_row_header": True,
+        },
+    ),
 )
 
 HEADER_MAX_LINES: Final[int] = 2

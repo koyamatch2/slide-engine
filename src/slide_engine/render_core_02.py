@@ -115,24 +115,18 @@ ACCENT_BAR_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
 )
 
 NUMBER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color=None,
+    bg_color="bg_light",
     pad_x=SlideMaster.CARD_PADDING_X,
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
 CENTER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color=None,
+    bg_color="bg_light",
     pad_x=Length(0),
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
-)
-
-SPACER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color=None,
-    pad_x=Length(0),
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+    pad_right=CENTER_IMPACT_GAP,
 )
 
 IMPACT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
@@ -144,13 +138,9 @@ IMPACT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
 
 
 def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -> None:
-    """Render a single executive summary row as a 1x5 native table."""
+    """Render a single executive summary row as a 1x4 native table."""
     center_w = Length(
-        int(row_box.width)
-        - int(ACCENT_BAR_WIDTH)
-        - int(NUMBER_COL_WIDTH)
-        - int(CENTER_IMPACT_GAP)
-        - int(IMPACT_WIDTH)
+        int(row_box.width) - int(ACCENT_BAR_WIDTH) - int(NUMBER_COL_WIDTH) - int(IMPACT_WIDTH)
     )
     num_spec = ParagraphSpec(
         item.number,
@@ -199,14 +189,13 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
         TableCell((), ACCENT_BAR_CELL_STYLE),
         TableCell((num_spec,), NUMBER_CELL_STYLE),
         TableCell(center_specs, CENTER_CELL_STYLE),
-        TableCell((), SPACER_CELL_STYLE),
         TableCell(impact_specs, IMPACT_CELL_STYLE),
     )
     ShapeBuilder.add_table(
         slide,
         row_box,
         (row_cells,),
-        col_widths=(ACCENT_BAR_WIDTH, NUMBER_COL_WIDTH, center_w, CENTER_IMPACT_GAP, IMPACT_WIDTH),
+        col_widths=(ACCENT_BAR_WIDTH, NUMBER_COL_WIDTH, center_w, IMPACT_WIDTH),
         row_heights=(row_box.height,),
     )
 
@@ -219,15 +208,6 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
         Length(int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1))
     )
     row_boxes = list_box.sub_grid(num_items, 1, Length(0), gap)
-    rule_offset_y = Length((int(gap) - int(SlideMaster.RULE_THICKNESS)) // 2)
 
-    for idx, (item, row_box) in enumerate(zip(payload.items, row_boxes, strict=True)):
+    for item, row_box in zip(payload.items, row_boxes, strict=True):
         _render_summary_row(slide, item, row_box)
-        if idx < num_items - 1:
-            rule_box = BoundingBox(
-                row_box.left,
-                Length(row_box.bottom + rule_offset_y),
-                row_box.width,
-                SlideMaster.RULE_THICKNESS,
-            )
-            ShapeBuilder.add_rect(slide, rule_box, "border")

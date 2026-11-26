@@ -15,6 +15,7 @@ from slide_engine.core_base import (
     DataLabelMode,
     ShapeBuilder,
     resolve_chart_series_colors,
+    validate_chart_inputs,
 )
 from slide_engine.models import (
     BasePayload,
@@ -82,52 +83,29 @@ class Core30Payload(BasePayload):
         description="データラベル表示モード (all: 全表示 (複数系列時は総データ点数12以下のみ可), highlight_only: 強調対象のみ, none: 非表示。複数系列や7カテゴリ以上ではhighlight_only/none推奨)",
     )
 
+    def build_chart_style(self) -> ChartStyle:
+        """Construct validated ChartStyle tokens for this payload."""
+        return ChartStyle(
+            series_colors=resolve_chart_series_colors(
+                len(self.series),
+                highlight_series_index=self.highlight_series_index,
+                highlight_category_index=self.highlight_category_index,
+            ),
+            data_label_mode=self.data_label_mode,
+            highlight_series_index=self.highlight_series_index,
+            highlight_category_index=self.highlight_category_index,
+            unit=self.unit,
+        )
+
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
-        """Validate category bounds, series lengths, and highlight targets."""
+        """Validate template-specific bounds and shared chart contracts."""
         cat_count = len(self.categories)
         if self.chart_type == "bar" and cat_count > MAX_BAR_CATEGORIES:
             raise ValueError(
                 f"Horizontal bar chart allows at most {MAX_BAR_CATEGORIES} categories, got {cat_count}."
             )
-        for s in self.series:
-            if len(s.values) != cat_count:
-                raise ValueError(
-                    f"Series '{s.name}' length ({len(s.values)}) != categories ({cat_count})."
-                )
-        if self.highlight_series_index is not None and self.highlight_series_index >= len(
-            self.series
-        ):
-            raise ValueError(
-                f"highlight_series_index ({self.highlight_series_index}) out of bounds."
-            )
-        if self.highlight_category_index is not None:
-            if self.highlight_series_index is not None:
-                raise ValueError(
-                    "Cannot specify both highlight_series_index and highlight_category_index."
-                )
-            if len(self.series) != SINGLE_SERIES_COUNT or self.chart_type == "line":
-                raise ValueError(
-                    "highlight_category_index requires a single-series 'column' or 'bar' chart."
-                )
-            if self.highlight_category_index >= cat_count:
-                raise ValueError(
-                    f"highlight_category_index ({self.highlight_category_index}) out of bounds."
-                )
-        return self
-
-    @model_validator(mode="after")
-    def validate_data_label_mode(self) -> Self:
-        """Validate data label mode against highlight selection and multi-series density."""
-        if (
-            self.data_label_mode == "highlight_only"
-            and self.highlight_series_index is None
-            and self.highlight_category_index is None
-        ):
-            raise ValueError(
-                "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index."
-            )
-        total_points = len(self.categories) * len(self.series)
+        total_points = cat_count * len(self.series)
         if (
             self.data_label_mode == "all"
             and len(self.series) > SINGLE_SERIES_COUNT
@@ -136,6 +114,12 @@ class Core30Payload(BasePayload):
             raise ValueError(
                 f"data_label_mode='all' on multi-series charts allows at most {MAX_ALL_LABELS_POINTS} total points, got {total_points}."
             )
+        validate_chart_inputs(
+            CHART_TYPE_MAP[self.chart_type],
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+        )
         return self
 
 
@@ -191,6 +175,24 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
     "data_label_mode": "highlight_only",
 }
 
+_VARIANT_BAR_HIGHLIGHT_ONLY: dict[str, Any] = {
+    "chart_type": "bar",
+    "unit": "%",
+    "categories": ["A案", "B案", "C案", "D案", "E案"],
+    "series": [{"name": "増減率", "values": [-3.5, 1.2, 4.8, 8.4, 12.6]}],
+    "highlight_category_index": 0,
+    "data_label_mode": "highlight_only",
+}
+
+_VARIANT_SPARSE_COLUMN: dict[str, Any] = {
+    "chart_type": "column",
+    "unit": "件",
+    "categories": ["Q1", "Q2", "Q3", "Q4"],
+    "series": [{"name": "導入数", "values": [120, 185, 240, 310]}],
+    "highlight_category_index": 3,
+    "data_label_mode": "all",
+}
+
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_takeaway=True,
@@ -198,6 +200,10 @@ SPEC = TemplateSpec(
     summary_ja="OpenXML 縦棒・横棒・折れ線グラフ (縦棒/折れ線1〜12カテゴリ・横棒1〜6カテゴリ・1〜4系列・系列または単一系列カテゴリ強調)",
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
+    prompt_rules=(
+        "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（index 0）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
+    ),
+    variant_payloads=(_VARIANT_BAR_HIGHLIGHT_ONLY, _VARIANT_SPARSE_COLUMN),
 )
 
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(
@@ -217,15 +223,5 @@ def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> No
         box=box,
         categories=payload.categories,
         series=[(s.name, s.values) for s in payload.series],
-        style=ChartStyle(
-            series_colors=resolve_chart_series_colors(
-                len(payload.series),
-                highlight_series_index=payload.highlight_series_index,
-                highlight_category_index=payload.highlight_category_index,
-            ),
-            data_label_mode=payload.data_label_mode,
-            highlight_series_index=payload.highlight_series_index,
-            highlight_category_index=payload.highlight_category_index,
-            unit=payload.unit,
-        ),
+        style=payload.build_chart_style(),
     )

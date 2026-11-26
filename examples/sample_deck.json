@@ -8,8 +8,7 @@
         "presenter": "デジタル変革推進本部",
         "date_str": "2026年11月1日  Ver.1.2",
         "confidentiality": "社外秘 / CONFIDENTIAL"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-02",
@@ -54,8 +53,7 @@
             "impact_label": "意思決定事項"
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-03",
@@ -101,8 +99,7 @@
             "is_highlighted": false
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-10",
@@ -165,8 +162,7 @@
           "center",
           "center"
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-20",
@@ -176,7 +172,6 @@
       "payload": {
         "steps": [
           {
-            "step_number": 1,
             "title": "準備・現状分析",
             "period": "1〜2ヶ月目",
             "sub_heading": "業務可視化書",
@@ -188,7 +183,6 @@
             ]
           },
           {
-            "step_number": 2,
             "title": "要件定義・設計",
             "period": "3〜4ヶ月目",
             "sub_heading": "要件定義書",
@@ -200,7 +194,6 @@
             ]
           },
           {
-            "step_number": 3,
             "title": "システム移行",
             "period": "5〜7ヶ月目",
             "sub_heading": "移行完了報告書",
@@ -212,7 +205,6 @@
             ]
           },
           {
-            "step_number": 4,
             "title": "トレーニング・導入",
             "period": "8〜9ヶ月目",
             "sub_heading": "導入完了報告書",
@@ -224,7 +216,6 @@
             ]
           },
           {
-            "step_number": 5,
             "title": "定着・高度化",
             "period": "10〜12ヶ月目",
             "sub_heading": "評価報告書",
@@ -236,8 +227,7 @@
             ]
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-25",
@@ -385,8 +375,7 @@
             "period": 6
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",
@@ -483,8 +472,7 @@
         ],
         "highlight_series_index": 0,
         "data_label_mode": "none"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-35",
@@ -551,8 +539,7 @@
         "highlight_series_index": 0,
         "data_label_mode": "all",
         "decimal_places": 0
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-40",
@@ -606,8 +593,7 @@
           "badge": "P2",
           "is_highlighted": false
         }
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-50",
@@ -619,8 +605,7 @@
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
         "brief": "東西リージョン間の同期矢印と障害時の自動切替経路、主要コンポーネントの配置を明示",
         "caption": "図1：東西リージョン間アクティブ・アクティブ構成"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-60",
@@ -653,8 +638,7 @@
             "note": "専任支援定着：大企業向けサポート体制の強化で低解約率を安定維持"
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-70",
@@ -693,8 +677,7 @@
           }
         ],
         "comparison_mode": "before_after"
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-80",
@@ -747,8 +730,7 @@
           }
         ],
         "invert_polarity": false
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-90",
@@ -782,8 +764,7 @@
             "is_highlighted": false
           }
         ]
-      },
-      "split_ratio": "50:50"
+      }
     },
     {
       "template_id": "CORE-30",

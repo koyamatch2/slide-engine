@@ -143,6 +143,17 @@ SPEC = TemplateSpec(
             {"label": "改革後コスト", "value": 550.0, "is_total": True},
         ],
     },
+    variant_payloads=(
+        {
+            "unit": "億円",
+            "steps": [
+                {"label": "期首利益", "value": 10.0, "is_total": True},
+                {"label": "単価改善", "value": 2.35, "is_total": False},
+                {"label": "為替影響", "value": 0.0, "is_total": False},
+                {"label": "期末着地", "value": 12.35, "is_total": True},
+            ],
+        },
+    ),
 )
 
 HEADER_H: Final[Length] = Inches(0.240)

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, PositiveInt, model_validator
+from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
-MAX_STEP_NUMBER: Final[int] = 10
 MIN_STEPS: Final[int] = 2
 MAX_STEPS: Final[int] = 5
 MAX_POINTS_PER_STEP: Final[int] = 3
@@ -35,7 +34,6 @@ MAX_HIGHLIGHTED_STEPS: Final[int] = 1
 class ProcessStep(StrictModel):
     """Step definition for Process Flow."""
 
-    step_number: PositiveInt = Field(le=MAX_STEP_NUMBER, description="ステップ番号 (1〜10)")
     title: SafeText = Field(
         description="プロセスステップ見出し (矢羽根内メイン見出し)",
     )
@@ -81,7 +79,6 @@ class Core20Payload(BasePayload):
 
 _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
     {
-        "step_number": 1,
         "title": "準備・現状分析",
         "period": "1〜2ヶ月目",
         "sub_heading": "業務可視化書",
@@ -92,7 +89,6 @@ _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
         ],
     },
     {
-        "step_number": 2,
         "title": "要件定義・設計",
         "period": "3〜4ヶ月目",
         "sub_heading": "要件定義書",
@@ -103,7 +99,6 @@ _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
         ],
     },
     {
-        "step_number": 3,
         "title": "システム移行",
         "period": "5〜7ヶ月目",
         "sub_heading": "移行完了報告書",
@@ -115,7 +110,6 @@ _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
         ],
     },
     {
-        "step_number": 4,
         "title": "トレーニング・導入",
         "period": "8〜9ヶ月目",
         "sub_heading": "導入完了報告書",
@@ -126,7 +120,6 @@ _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
         ],
     },
     {
-        "step_number": 5,
         "title": "定着・高度化",
         "period": "10〜12ヶ月目",
         "sub_heading": "評価報告書",
@@ -138,12 +131,42 @@ _SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
     },
 )
 
+_VARIANT_PARTIAL_STEPS: Final[dict[str, Any]] = {
+    "steps": [
+        {
+            "title": "現状調査",
+            "period": "1〜2ヶ月目",
+            "sub_heading": "調査報告書",
+            "points": [
+                "業務棚卸：現行プロセスの可視化",
+                "課題抽出：ボトルネックの特定",
+            ],
+        },
+        {
+            "title": "設計・構築",
+            "points": [
+                "要件定義：新業務フローの確定",
+                "基盤構築：クラウド環境への移行",
+            ],
+        },
+        {
+            "title": "定着・運用",
+            "sub_heading": "運用手順書",
+            "points": [
+                "展開研修：現場担当者への教育",
+                "定常監視：KPI達成状況の追跡",
+            ],
+        },
+    ],
+}
+
 SPEC = TemplateSpec(
     payload_type=Core20Payload,
     supports_split=False,
     description="Process Flow",
     summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列)",
     sample_payload={"steps": list(_SAMPLE_STEPS)},
+    variant_payloads=(_VARIANT_PARTIAL_STEPS,),
 )
 
 STEP_GAP_X: Final[Length] = Inches(0.140)

@@ -62,6 +62,7 @@ __all__ = [
     "natural_sort_key",
     "observe_layout",
     "resolve_chart_series_colors",
+    "validate_chart_inputs",
 ]
 
 
@@ -1098,7 +1099,7 @@ def _style_chart_data_labels(
         )
 
 
-def _validate_chart_inputs(
+def validate_chart_inputs(
     chart_type: XL_CHART_TYPE,
     categories: Sequence[str],
     series: Sequence[tuple[str, Sequence[float]]],
@@ -1194,10 +1195,24 @@ class TableCellStyle:
     pad_x: Length = SlideMaster.CARD_PADDING_X
     pad_y: Length = SlideMaster.CARD_PADDING_Y
     vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE
+    pad_left: Length | None = None
+    pad_right: Length | None = None
 
     def __post_init__(self) -> None:
         _emu(self.pad_x, min_val=0)
         _emu(self.pad_y, min_val=0)
+        if self.pad_left is not None:
+            _emu(self.pad_left, min_val=0)
+        if self.pad_right is not None:
+            _emu(self.pad_right, min_val=0)
+
+
+def _resolve_table_pad_x(style: TableCellStyle) -> tuple[Length, Length]:
+    """Resolve effective left and right table cell padding with fallback to pad_x."""
+    return (
+        style.pad_x if style.pad_left is None else style.pad_left,
+        style.pad_x if style.pad_right is None else style.pad_right,
+    )
 
 
 _DEFAULT_TABLE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle()
@@ -1238,8 +1253,9 @@ def _border_xml(tag: str, spec: TableBorderSpec | None) -> str:
 
 def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
     """Apply padding, vertical anchor, ECMA-376 borders, and fill to a table cell."""
-    cell.margin_left = style.pad_x
-    cell.margin_right = style.pad_x
+    pad_left, pad_right = _resolve_table_pad_x(style)
+    cell.margin_left = pad_left
+    cell.margin_right = pad_right
     cell.margin_top = style.pad_y
     cell.margin_bottom = style.pad_y
     cell.vertical_anchor = style.vertical_anchor
@@ -1340,11 +1356,12 @@ def _validate_table_inputs(
         x_cur = int(box.left)
         for cell_spec, cw in zip(row_cells, col_emus, strict=True):
             cell_box = BoundingBox(Length(x_cur), Length(y_cur), Length(cw), Length(rh))
+            pad_left, pad_right = _resolve_table_pad_x(cell_spec.style)
             row_boxes.append(
                 _inset_strict(
                     cell_box,
-                    cell_spec.style.pad_x,
-                    cell_spec.style.pad_x,
+                    pad_left,
+                    pad_right,
                     cell_spec.style.pad_y,
                     "Table cell",
                 )
@@ -1690,7 +1707,7 @@ class ShapeBuilder:
         style: ChartStyle,
     ) -> None:
         """Add styled OpenXML chart and notify label observers."""
-        _validate_chart_inputs(chart_type, categories, series, style)
+        validate_chart_inputs(chart_type, categories, series, style)
         has_negative = any(v < 0 for _, values in series for v in values)
         hides_val_axis = _hides_value_axis(chart_type, style, has_negative=has_negative)
         shows_left_val_axis = chart_type not in _HORIZONTAL_BAR_CHART_TYPES and not hides_val_axis

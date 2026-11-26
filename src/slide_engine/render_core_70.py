@@ -91,6 +91,48 @@ SPEC = TemplateSpec(
         ],
         "comparison_mode": "before_after",
     },
+    variant_payloads=(
+        {
+            "axis_header": "比較軸",
+            "left_header": "推奨案 (内製)",
+            "right_header": "比較案 (外注)",
+            "rows": [
+                {
+                    "axis": "改修速度",
+                    "left_text": "週次：2週間で反映",
+                    "right_text": "四半期：2ヶ月要す",
+                },
+                {
+                    "axis": "知見蓄積",
+                    "left_text": "資産化：社内に定着",
+                    "right_text": "依存：外部固定化",
+                },
+                {
+                    "axis": "総コスト",
+                    "left_text": "8億円：3年目以降減",
+                    "right_text": "11億円：保守費増加",
+                },
+            ],
+            "comparison_mode": "highlight_left",
+        },
+        {
+            "left_header": "マルチAZ構成",
+            "right_header": "マルチリージョン",
+            "rows": [
+                {
+                    "axis": "目標復旧時間",
+                    "left_text": "15分：同一都市圏切替",
+                    "right_text": "1分未満：東西常時稼働",
+                },
+                {
+                    "axis": "月額運用費",
+                    "left_text": "標準：転送料を抑制",
+                    "right_text": "1.6倍：同期費用追加",
+                },
+            ],
+            "comparison_mode": "neutral",
+        },
+    ),
 )
 
 AXIS_COL_WIDTH: Final[Length] = Inches(2.000)

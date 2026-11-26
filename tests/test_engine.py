@@ -36,6 +36,7 @@ from slide_engine.core_base import (
     decimal_places,
     natural_sort_key,
     resolve_chart_series_colors,
+    validate_chart_inputs,
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
@@ -433,8 +434,40 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: ChartStyle(series_colors=()),
         lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
         lambda: ChartStyle(series_colors=("primary",), highlight_series_index=-1),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(series_colors=("primary",), highlight_series_index=1),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A",),
+            (("S1", (1.0,)), ("S2", (2.0,))),
+            ChartStyle(series_colors=("primary", "secondary"), highlight_category_index=0),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.LINE_MARKERS,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(series_colors=("primary",), highlight_category_index=0),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_STACKED_100,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(series_colors=("primary",), highlight_category_index=0),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(series_colors=("primary",), highlight_category_index=1),
+        ),
         lambda: TableBorderSpec("border", width_pt=0.0),
         lambda: TableCellStyle(pad_x=Length(-1)),
+        lambda: TableCellStyle(pad_left=Length(-1)),
+        lambda: TableCellStyle(pad_right=Length(-1)),
         lambda: ShapeBuilder.add_table(
             slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
         ),
@@ -479,6 +512,21 @@ def test_core_base_fail_fast_contracts() -> None:
             slide,
             cbox,
             ((TableCell((), TableCellStyle(pad_x=Inches(0.3))), TableCell()),),
+            col_widths=(Inches(0.5), Length(int(cbox.width) - int(Inches(0.5)))),
+            row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            (
+                (
+                    TableCell(
+                        (),
+                        TableCellStyle(pad_x=Inches(0.2), pad_left=Inches(0.3)),
+                    ),
+                    TableCell(),
+                ),
+            ),
             col_widths=(Inches(0.5), Length(int(cbox.width) - int(Inches(0.5)))),
             row_heights=(cbox.height,),
         ),
@@ -611,6 +659,13 @@ def test_slide_definition_and_deck_rejections() -> None:
             "split_ratio": "60:40",
         },
         {
+            "template_id": hdr_tid,
+            "title": "T",
+            "lead": "L",
+            "payload": hdr_payload,
+            "split_ratio": "50:50",
+        },
+        {
             **base_split,
             "right_template_id": wide_only_tid,
             "right_payload": wide_only_payload,
@@ -652,6 +707,27 @@ def test_slide_definition_and_deck_rejections() -> None:
             renders_header=False,
             supports_takeaway=True,
         )
+
+    sec_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.secondary_sample_payload is not None)
+    for bad_variants in (
+        (sec_spec.sample_payload,),
+        (sec_spec.effective_secondary_payload,),
+        (sec_spec.effective_secondary_payload, sec_spec.effective_secondary_payload),
+    ):
+        with pytest.raises(ValidationError):
+            TemplateSpec(
+                payload_type=sec_spec.payload_type,
+                description="BadVariants",
+                summary_ja="不正バリアント",
+                sample_payload=sec_spec.sample_payload,
+                secondary_sample_payload=sec_spec.secondary_sample_payload,
+                supports_split=sec_spec.supports_split,
+                supports_narrow_pane=sec_spec.supports_narrow_pane,
+                supports_takeaway=sec_spec.supports_takeaway,
+                renders_header=sec_spec.renders_header,
+                layout_type=sec_spec.layout_type,
+                variant_payloads=bad_variants,
+            )
 
     with pytest.raises(ValidationError):
         PresentationDeck.model_validate({"slides": []})
@@ -817,6 +893,43 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             std_obj = spec.payload_type.model_validate(raw_base)
             if (opt_none := _clear_optionals(raw_base, std_obj)) != raw_base:
                 _render_check(opt_none, box, f"{mode_name}:opt_none")
+
+    for v_idx, raw_variant in enumerate(spec.variant_payloads):
+        v_box = devtools.layout_box(spec, "single")
+        _render_check(raw_variant, v_box, f"variant[{v_idx}]:single")
+        char_1 = devtools.transform_payload_strings(raw_variant, metas, lambda _p, _: "A")
+        if sizes_1 := _render_font_sizes(char_1, v_box):
+            char_300 = devtools.transform_payload_strings(
+                char_1, metas, lambda _p, ch: ch * METAMORPHIC_LONG_TEXT_LEN
+            )
+            assert sizes_1 == _render_font_sizes(char_300, v_box), f"Font drift in {tid}"
+        if spec.supports_takeaway:
+            _render_check(
+                raw_variant,
+                devtools.layout_box(spec, "single", with_takeaway=True),
+                f"variant[{v_idx}]:single:takeaway",
+            )
+        if spec.supports_split:
+            v_obj = spec.payload_type.model_validate(raw_variant)
+            try:
+                v_obj.validate_split_payload()
+            except ValueError:
+                continue
+            split_modes: list[devtools.LayoutMode] = ["split_half"]
+            if spec.supports_narrow_pane:
+                split_modes.append("split_narrow")
+            for s_mode in split_modes:
+                _render_check(
+                    raw_variant,
+                    devtools.layout_box(spec, s_mode),
+                    f"variant[{v_idx}]:{s_mode}",
+                )
+                if spec.supports_takeaway:
+                    _render_check(
+                        raw_variant,
+                        devtools.layout_box(spec, s_mode, with_takeaway=True),
+                        f"variant[{v_idx}]:{s_mode}:takeaway",
+                    )
 
     _assert_pptx_openxml_invariants(prs, tid)
 
