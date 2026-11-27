@@ -33,9 +33,6 @@ from slide_engine.core_base import (
     TableBorderSpec,
     TableCell,
     TableCellStyle,
-    decimal_places,
-    natural_sort_key,
-    resolve_chart_series_colors,
     validate_chart_inputs,
 )
 from slide_engine.models import (
@@ -45,6 +42,7 @@ from slide_engine.models import (
     SlideDefinition,
     TemplateSpec,
     get_template_registry,
+    natural_sort_key,
 )
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
@@ -374,38 +372,41 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
         lambda: cbox.sub_grid(0, 1, Inches(0)),
         lambda: cbox.center_vertical(Length(0)),
-        lambda: cbox.split_horizontal(0, 1),
-        lambda: cbox.split_horizontal(1, 0),
+        lambda: cbox.inset(cbox.width, Length(0)),
+        lambda: cbox.inset(Length(0), cbox.height),
+        lambda: cbox.inset((Length(-1), Length(0)), Length(0)),
         lambda: cbox.split_horizontal_weights((), Inches(0)),
         lambda: cbox.split_horizontal_weights((1, 0), Inches(0)),
         lambda: cbox.split_horizontal_weights((1, 1), cbox.width),
         lambda: ParagraphSpec("x", font_pt=11.5),
-        lambda: CardStyle(bg_color=None, border_color="border"),
-        lambda: CardStyle(border_color=None, border_dashed=True),
-        lambda: ShapeBuilder.add_styled_paragraph_stack(slide, cbox, ()),
-        lambda: ShapeBuilder.add_chevron_card(slide, cbox, (), bg_color="primary"),
-        lambda: ShapeBuilder.add_chevron_card(
+        lambda: ShapeBuilder.add_textbox(slide, cbox, ()),
+        lambda: ShapeBuilder.add_styled_card(slide, cbox, (), style=CardStyle()),
+        lambda: ShapeBuilder.add_styled_card(
+            slide,
+            cbox,
+            (ParagraphSpec("x"),),
+            style=CardStyle(pad_x=(Length(-1), Length(0))),
+        ),
+        lambda: ShapeBuilder.add_styled_card(
+            slide,
+            cbox,
+            (ParagraphSpec("x"),),
+            style=CardStyle(pad_y=Length(-1)),
+        ),
+        lambda: ShapeBuilder.add_styled_card(
             slide,
             BoundingBox(Length(0), Length(0), Inches(0.2), Inches(0.2)),
             (ParagraphSpec("x"),),
-            bg_color="primary",
+            style=CardStyle(),
         ),
         lambda: ShapeBuilder.set_first_slide_number(prs, -1),
-        lambda: resolve_chart_series_colors(0),
-        lambda: resolve_chart_series_colors(2, highlight_series_index=2),
-        lambda: resolve_chart_series_colors(
-            2, highlight_series_index=0, highlight_category_index=0
-        ),
-        lambda: resolve_chart_series_colors(2, highlight_category_index=0),
-        lambda: decimal_places(float("nan")),
-        lambda: decimal_places(1.5, zero_tol=-1.0),
         lambda: ShapeBuilder.add_chart(
             slide,
             XL_CHART_TYPE.PIE,
             cbox,
             ("A",),
             (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",)),
+            ChartStyle(),
         ),
         lambda: ShapeBuilder.add_chart(
             slide,
@@ -413,7 +414,7 @@ def test_core_base_fail_fast_contracts() -> None:
             cbox,
             (),
             (("S1", ()),),
-            ChartStyle(series_colors=("primary",)),
+            ChartStyle(),
         ),
         lambda: ShapeBuilder.add_chart(
             slide,
@@ -421,7 +422,7 @@ def test_core_base_fail_fast_contracts() -> None:
             cbox,
             ("A",),
             (),
-            ChartStyle(series_colors=("primary",)),
+            ChartStyle(),
         ),
         lambda: ShapeBuilder.add_chart(
             slide,
@@ -429,7 +430,7 @@ def test_core_base_fail_fast_contracts() -> None:
             cbox,
             ("A", "B"),
             (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",)),
+            ChartStyle(),
         ),
         lambda: ShapeBuilder.add_chart(
             slide,
@@ -437,45 +438,49 @@ def test_core_base_fail_fast_contracts() -> None:
             cbox,
             ("A",),
             (("S1", (float("nan"),)),),
-            ChartStyle(series_colors=("primary",)),
+            ChartStyle(),
         ),
-        lambda: ChartStyle(series_colors=()),
-        lambda: ChartStyle(series_colors=("primary",), data_label_mode="highlight_only"),
-        lambda: ChartStyle(series_colors=("primary",), highlight_series_index=-1),
+        lambda: ChartStyle(data_label_mode="highlight_only"),
+        lambda: ChartStyle(highlight_series_index=-1),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             ("A",),
             (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",), highlight_series_index=1),
+            ChartStyle(highlight_series_index=1),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A",),
+            (("S1", (1.0,)), ("S2", (2.0,)), ("S3", (3.0,)), ("S4", (4.0,)), ("S5", (5.0,))),
+            ChartStyle(highlight_series_index=0),
         ),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             ("A",),
             (("S1", (1.0,)), ("S2", (2.0,))),
-            ChartStyle(series_colors=("primary", "secondary"), highlight_category_index=0),
+            ChartStyle(highlight_category_index=0),
         ),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.LINE_MARKERS,
             ("A",),
             (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",), highlight_category_index=0),
+            ChartStyle(highlight_category_index=0),
         ),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_STACKED_100,
             ("A",),
             (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",), highlight_category_index=0),
+            ChartStyle(highlight_category_index=0),
         ),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             ("A",),
             (("S1", (1.0,)),),
-            ChartStyle(series_colors=("primary",), highlight_category_index=1),
+            ChartStyle(highlight_category_index=1),
         ),
-        lambda: TableBorderSpec("border", width_pt=0.0),
         lambda: TableCellStyle(pad_x=Length(-1)),
-        lambda: TableCellStyle(pad_left=Length(-1)),
-        lambda: TableCellStyle(pad_right=Length(-1)),
+        lambda: TableCellStyle(pad_x=(Length(-1), Length(0))),
+        lambda: TableCellStyle(pad_x=(Length(0), Length(-1))),
         lambda: ShapeBuilder.add_table(
             slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
         ),
@@ -530,7 +535,7 @@ def test_core_base_fail_fast_contracts() -> None:
                 (
                     TableCell(
                         (),
-                        TableCellStyle(pad_x=Inches(0.2), pad_left=Inches(0.3)),
+                        TableCellStyle(pad_x=(Inches(0.3), Inches(0.2))),
                     ),
                     TableCell(),
                 ),
@@ -552,15 +557,6 @@ def test_core_base_fail_fast_contracts() -> None:
                 Length(int(cbox.width) - int(cbox.width) // 2),
             ),
             row_heights=(cbox.height,),
-        ),
-        lambda: ShapeBuilder.add_headed_card(slide, cbox, (), (ParagraphSpec("B"),)),
-        lambda: ShapeBuilder.add_headed_card(slide, cbox, (ParagraphSpec("H"),), ()),
-        lambda: ShapeBuilder.add_headed_card(
-            slide,
-            cbox,
-            (ParagraphSpec("H"),),
-            (ParagraphSpec("B"),),
-            style=CardStyle(border_dashed=True),
         ),
     ):
         with pytest.raises(ValueError):

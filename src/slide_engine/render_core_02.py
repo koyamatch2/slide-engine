@@ -15,7 +15,6 @@ from slide_engine.core_base import (
     SlideMaster,
     TableCell,
     TableCellStyle,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -105,7 +104,6 @@ IMPACT_WIDTH: Final[Length] = Inches(2.600)
 CENTER_IMPACT_GAP: Final[Length] = Inches(0.320)
 
 MAX_ROW_HEIGHT: Final[Length] = Inches(0.950)
-MAX_ROW_GAP_RATIO: Final[float] = 0.025
 
 ACCENT_BAR_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color="primary",
@@ -123,10 +121,9 @@ NUMBER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
 
 CENTER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color="bg_light",
-    pad_x=Length(0),
+    pad_x=(Length(0), CENTER_IMPACT_GAP),
     pad_y=SlideMaster.HEADER_BAND_PAD_Y,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
-    pad_right=CENTER_IMPACT_GAP,
 )
 
 IMPACT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
@@ -148,7 +145,6 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
         "primary",
         bold=True,
         alignment=PP_ALIGN.CENTER,
-        font_family=SlideMaster.FONT_FAMILY_SECONDARY,
         max_lines=1,
     )
     center_specs = (
@@ -203,7 +199,7 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
     """Render vertical executive summary storyline with right-aligned impact anchors."""
     num_items = len(payload.items)
-    gap = clamp_length(SlideMaster.CARD_PADDING_Y, max_val=box.height * MAX_ROW_GAP_RATIO)
+    gap = SlideMaster.CARD_PADDING_Y
     list_box = box.center_vertical(
         Length(int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1))
     )

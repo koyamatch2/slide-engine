@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Self
@@ -19,8 +20,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
-    decimal_places,
 )
 from slide_engine.models import (
     BasePayload,
@@ -156,9 +155,8 @@ SPEC = TemplateSpec(
     ),
 )
 
-HEADER_H: Final[Length] = Inches(0.240)
-HEADER_GAP: Final[Length] = Inches(0.040)
 UNIT_W: Final[Length] = Inches(1.800)
+MAX_GAP_X_RATIO: Final[float] = 0.03
 SWATCH_SIZE: Final[Length] = Inches(0.110)
 SWATCH_GAP_X: Final[Length] = Inches(0.050)
 LEGEND_ITEM_GAP_X: Final[Length] = Inches(0.140)
@@ -238,10 +236,24 @@ def _classify_step_kind(step: WaterfallStep) -> _StepKind:
     return _StepKind.POSITIVE if step.value > 0 else _StepKind.NEGATIVE
 
 
+def _clamp(
+    value: int | float | Length, *, min_val: int | float | Length, max_val: int | float | Length
+) -> Length:
+    return Length(min(max(int(value), int(min_val)), int(max_val)))
+
+
+def _decimal_places(value: float) -> int:
+    exp = Decimal(str(float(value))).normalize().as_tuple().exponent
+    return max(0, -exp) if isinstance(exp, int) else 0
+
+
 def _resolve_decimal_places(steps: Sequence[WaterfallStep]) -> int:
     """Resolve unified fractional decimal places (0-2) across all waterfall steps."""
     return min(
-        _MAX_DECIMALS, max(decimal_places(step.value, zero_tol=_TOTAL_TOL) for step in steps)
+        _MAX_DECIMALS,
+        max(
+            _decimal_places(0.0 if abs(step.value) <= _TOTAL_TOL else step.value) for step in steps
+        ),
     )
 
 
@@ -288,7 +300,7 @@ def _value_to_y(
 ) -> Length:
     """Project a logical step value onto clamped vertical chart coordinates."""
     lo, hi = bounds
-    return clamp_length(
+    return _clamp(
         origin_y + int(round((max_v - val) * scale)),
         min_val=lo,
         max_val=hi,
@@ -321,8 +333,8 @@ def _resolve_step_geometry(
     else:
         bar_h = Length(max(int(MIN_BAR_H), abs(int(end_y - start_y))))
         anchor_top = int(start_y - bar_h) if step.is_upward else int(start_y)
-    bar_top = clamp_length(anchor_top, min_val=lo, max_val=hi - bar_h)
-    conn_y = clamp_length(end_y, min_val=lo, max_val=hi - CONNECTOR_THICKNESS)
+    bar_top = _clamp(anchor_top, min_val=lo, max_val=hi - bar_h)
+    conn_y = _clamp(end_y, min_val=lo, max_val=hi - CONNECTOR_THICKNESS)
     return _StepGeometry(bar_top, bar_h, conn_y)
 
 
@@ -334,7 +346,9 @@ def _render_chart_header(
     invert_polarity: bool,
 ) -> BoundingBox:
     """Render polarity legend on the left and optional unit label on the right."""
-    header_box, remaining = box.split_vertical_top(HEADER_H, HEADER_GAP)
+    header_box, remaining = box.split_vertical_top(
+        SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+    )
     x_cur = int(header_box.left)
     swatch_top = Length(
         int(header_box.top) + (int(header_box.height) - int(SWATCH_SIZE)) // _HALF_DIVISOR
@@ -344,7 +358,7 @@ def _render_chart_header(
         ShapeBuilder.add_rect(slide, swatch_box, color_key)
         lbl_left = Length(x_cur + int(SWATCH_SIZE) + int(SWATCH_GAP_X))
         lbl_box = BoundingBox(lbl_left, header_box.top, label_w, header_box.height)
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_textbox(
             slide,
             lbl_box,
             ParagraphSpec(
@@ -363,7 +377,7 @@ def _render_chart_header(
             UNIT_W,
             header_box.height,
         )
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_textbox(
             slide,
             unit_box,
             ParagraphSpec(
@@ -458,7 +472,7 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
     origin_y = chart_top if val_range > 0.0 else Length(chart_top + int(usable_h / _HALF_DIVISOR))
     bounds = (chart_top, plot_bottom)
     zero_y = (
-        clamp_length(
+        _clamp(
             _value_to_y(0.0, max_v, scale, origin_y, bounds),
             min_val=chart_top,
             max_val=Length(plot_bottom - SlideMaster.RULE_THICKNESS),
@@ -467,7 +481,7 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
         else None
     )
 
-    gap_x = clamp_length(SlideMaster.GRID_GAP, max_val=plot_box.width * SlideMaster.MAX_GAP_X_RATIO)
+    gap_x = _clamp(SlideMaster.GRID_GAP, min_val=0, max_val=plot_box.width * MAX_GAP_X_RATIO)
     active_box = _resolve_active_box(plot_box, len(steps), gap_x)
     cols = active_box.sub_grid(1, len(steps), gap_x)
     obstacles: list[BoundingBox] = []
@@ -490,10 +504,9 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             step.bar_color,
             bold=True,
             alignment=PP_ALIGN.CENTER,
-            font_family=SlideMaster.FONT_FAMILY_SECONDARY,
             max_lines=1,
         )
-        ShapeBuilder.add_styled_textbox(slide, val_box, val_spec)
+        ShapeBuilder.add_textbox(slide, val_box, val_spec)
         obstacles.append(val_box)
 
         lbl_spec = ParagraphSpec(
@@ -504,7 +517,7 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             alignment=PP_ALIGN.CENTER,
             max_lines=2,
         )
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_textbox(
             slide, BoundingBox(col.left, lbl_top, col.width, LABEL_H), lbl_spec
         )
         if idx < len(cols) - 1:

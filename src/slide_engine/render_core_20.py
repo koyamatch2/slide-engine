@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final, Self
 
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
+    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
@@ -17,7 +19,6 @@ from slide_engine.core_base import (
     TableBorderSpec,
     TableCell,
     TableCellStyle,
-    build_bullet_specs,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -173,6 +174,10 @@ STEP_GAP_X: Final[Length] = Inches(0.140)
 
 CHEVRON_HEIGHT: Final[Length] = Inches(1.050)
 CHEVRON_CONTENT_GAP: Final[Length] = Inches(0.220)
+CHEVRON_ADJUSTMENT: Final[float] = 0.22
+CHEVRON_PAD_Y: Final[Length] = Inches(0.080)
+PENTAGON_PAD_LEFT: Final[Length] = Inches(0.120)
+CHEVRON_PAD_SIDE: Final[Length] = Inches(0.280)
 STEP_TITLE_MAX_LINES: Final[int] = 2
 
 SUB_HEADING_HEIGHT: Final[Length] = Inches(0.320)
@@ -225,7 +230,15 @@ def _render_step_chevron(
                 is_heading=True,
             )
         )
-    ShapeBuilder.add_chevron_card(slide, box, specs, bg_color=bg_color, is_first=(idx == 0))
+    style = CardStyle(
+        bg_color=bg_color,
+        border_color=None,
+        pad_x=(PENTAGON_PAD_LEFT if idx == 0 else CHEVRON_PAD_SIDE, CHEVRON_PAD_SIDE),
+        pad_y=CHEVRON_PAD_Y,
+        shape_type=MSO_SHAPE.PENTAGON if idx == 0 else MSO_SHAPE.CHEVRON,
+        adjustment=CHEVRON_ADJUSTMENT,
+    )
+    ShapeBuilder.add_styled_card(slide, box, specs, style=style)
 
 
 def _build_sub_heading_cell(step: ProcessStep) -> TableCell:
@@ -261,7 +274,7 @@ def _render_step_detail_table(
 ) -> None:
     """Render an independent single-column detail table for a process step."""
     bullet_cell = TableCell(
-        build_bullet_specs(step.points, space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT),
+        [ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in step.points],
         BULLET_CELL_STYLE,
     )
     table_rows = (

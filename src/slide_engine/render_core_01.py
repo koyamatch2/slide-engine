@@ -13,7 +13,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
@@ -72,6 +71,7 @@ COVER_ACCENT_GAP: Final[Length] = Inches(0.350)
 TITLE_HEIGHT: Final[Length] = Inches(1.900)
 META_HEIGHT: Final[Length] = Inches(0.600)
 DIVIDER_WIDTH: Final[Length] = Inches(5.500)
+SPACE_AFTER_COVER_PT: Final[float] = 14.0
 COVER_BLOCK_HEIGHT: Final[Length] = Length(
     TITLE_HEIGHT
     + SlideMaster.GRID_GAP
@@ -85,7 +85,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
     """Render presentation cover slide elements within the target bounding box."""
     if payload.confidentiality:
         conf_box = BoundingBox(box.left, box.top, box.width, SlideMaster.FOOTNOTE_HEIGHT)
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_textbox(
             slide,
             conf_box,
             ParagraphSpec(
@@ -104,7 +104,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
         accent_bar.left, title_box.top, accent_bar.width, title_box.height
     )
     ShapeBuilder.add_rect(slide, title_accent_bar, "primary")
-    ShapeBuilder.add_styled_paragraph_stack(
+    ShapeBuilder.add_textbox(
         slide,
         title_box,
         [
@@ -113,7 +113,7 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 SlideMaster.FONT_PT_COVER_TITLE,
                 "primary",
                 bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_COVER_PT if payload.subtitle else None,
+                space_after_pt=SPACE_AFTER_COVER_PT if payload.subtitle else None,
                 max_lines=2,
                 is_heading=True,
             ),
@@ -134,11 +134,11 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
         divider_box = BoundingBox(
             div_row.left,
             div_row.top,
-            clamp_length(DIVIDER_WIDTH, max_val=div_row.width),
+            DIVIDER_WIDTH,
             SlideMaster.RULE_THICKNESS,
         )
         ShapeBuilder.add_rect(slide, divider_box, "border")
-        ShapeBuilder.add_styled_paragraph_stack(
+        ShapeBuilder.add_textbox(
             slide,
             meta_area,
             [

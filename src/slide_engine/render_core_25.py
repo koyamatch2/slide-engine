@@ -22,7 +22,6 @@ from slide_engine.core_base import (
     TableBorderSpec,
     TableCell,
     TableCellStyle,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -358,8 +357,6 @@ BAR_STYLES: Final[Mapping[bool, _BarStyle]] = MappingProxyType(
             card_style=CardStyle(
                 bg_color="accent",
                 border_color="accent",
-                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
                 pad_x=BAR_TEXT_PAD_X,
                 pad_y=SlideMaster.HEADER_BAND_PAD_Y,
             ),
@@ -370,8 +367,6 @@ BAR_STYLES: Final[Mapping[bool, _BarStyle]] = MappingProxyType(
             card_style=CardStyle(
                 bg_color="highlight_bg",
                 border_color="secondary_light",
-                border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
                 pad_x=BAR_TEXT_PAD_X,
                 pad_y=SlideMaster.HEADER_BAND_PAD_Y,
             ),
@@ -401,7 +396,7 @@ def _render_highlight_legend(slide: Slide, legend_box: BoundingBox, legend_text:
         LEGEND_LABEL_WIDTH,
         legend_box.height,
     )
-    ShapeBuilder.add_styled_textbox(
+    ShapeBuilder.add_textbox(
         slide,
         label_box,
         ParagraphSpec(
@@ -532,7 +527,7 @@ def _build_milestone_row(
                 ParagraphSpec(
                     "マイルストーン",
                     SlideMaster.FONT_PT_CAPTION,
-                    "accent_dark",
+                    "accent",
                     bold=True,
                     is_heading=True,
                 ),
@@ -548,7 +543,7 @@ def _build_milestone_row(
                         ParagraphSpec(
                             f"◆ {ms.label}",
                             SlideMaster.FONT_PT_CAPTION,
-                            "accent_dark",
+                            "accent",
                             bold=True,
                             alignment=PP_ALIGN.CENTER,
                             max_lines=MILESTONE_MAX_LINES,
@@ -583,12 +578,8 @@ def _render_schedule_bars(
 ) -> None:
     """Render foreground schedule bar cards overlaid above empty grid table cells."""
     for track, (row_top, row_h) in zip(tracks, track_row_spans, strict=True):
-        max_bar_h = Length(row_h - int(SlideMaster.HEADER_BAND_PAD_Y) * _HALF_DIVISOR)
-        bar_h = clamp_length(
-            int(row_h * BAR_HEIGHT_RATIO),
-            min_val=MIN_BAR_HEIGHT,
-            max_val=max_bar_h,
-        )
+        max_bar_h = int(row_h) - int(SlideMaster.HEADER_BAND_PAD_Y) * _HALF_DIVISOR
+        bar_h = Length(min(max(int(row_h * BAR_HEIGHT_RATIO), int(MIN_BAR_HEIGHT)), max_bar_h))
         bar_top = Length(row_top + (row_h - int(bar_h)) // _HALF_DIVISOR)
         for item in track.items:
             start_col = period_cols[item.start_period - 1]

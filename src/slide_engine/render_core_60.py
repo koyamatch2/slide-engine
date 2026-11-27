@@ -19,7 +19,6 @@ from slide_engine.core_base import (
     TableBorderSpec,
     TableCell,
     TableCellStyle,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -141,7 +140,7 @@ TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
 def _build_quant_specs(metric: KpiMetric, *, is_split: bool) -> list[ParagraphSpec]:
     """Build left-aligned typography stack for metric label(+unit), value, and trend."""
     heading_text = f"{metric.label}（{metric.unit}）" if metric.unit else metric.label
-    value_pt = SlideMaster.FONT_PT_KPI_SPLIT if is_split else SlideMaster.FONT_PT_KPI_VALUE
+    value_pt = SlideMaster.FONT_PT_KPI_SPLIT if is_split else SlideMaster.FONT_PT_COVER_TITLE
     return [
         ParagraphSpec(
             heading_text,
@@ -159,7 +158,6 @@ def _build_quant_specs(metric: KpiMetric, *, is_split: bool) -> list[ParagraphSp
             "text_dark",
             bold=True,
             alignment=PP_ALIGN.LEFT,
-            font_family=SlideMaster.FONT_FAMILY_SECONDARY,
             space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT if metric.trend else None,
             max_lines=1,
             is_heading=True,
@@ -214,7 +212,6 @@ def _render_kpi_card(
 def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
     """Render vertically stacked horizontal KPI cards with full-height alignment."""
     is_split = box.width < SlideMaster.CONTENT_BOX.width
-    eff_gy = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * SlideMaster.MAX_GAP_Y_RATIO)
-    grid = box.sub_grid(len(payload.metrics), 1, Length(0), eff_gy)
+    grid = box.sub_grid(len(payload.metrics), 1, Length(0), SlideMaster.GRID_GAP)
     for metric, card_box in zip(payload.metrics, grid, strict=True):
         _render_kpi_card(slide, metric, card_box, is_split=is_split)

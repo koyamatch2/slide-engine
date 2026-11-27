@@ -17,7 +17,6 @@ from slide_engine.core_base import (
     ChartStyle,
     DataLabelMode,
     ShapeBuilder,
-    resolve_chart_series_colors,
     validate_chart_inputs,
 )
 from slide_engine.models import (
@@ -89,10 +88,6 @@ class Core35Payload(BasePayload):
     def build_chart_style(self) -> ChartStyle:
         """Construct validated ChartStyle tokens for this payload."""
         return ChartStyle(
-            series_colors=resolve_chart_series_colors(
-                len(self.series),
-                highlight_series_index=self.highlight_series_index,
-            ),
             data_label_mode=self.data_label_mode,
             highlight_series_index=self.highlight_series_index,
             percent_decimals=self.decimal_places,

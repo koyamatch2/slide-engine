@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Self
 
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.util import Inches, Length
 from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    build_bullet_specs,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -110,44 +114,87 @@ SPEC = TemplateSpec(
     sample_payload=_pillar_sample(4),
 )
 
-PILLAR_CARD_STYLES: Final[Mapping[bool, CardStyle]] = MappingProxyType(
-    {
-        True: CardStyle(
-            bg_color="accent_bg",
-            border_color="accent",
-            border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
-            header_bg="accent",
-            header_height=SlideMaster.TABLE_HEADER_MAX_HEIGHT,
+
+@dataclass(frozen=True, slots=True)
+class _PillarStyle:
+    """Table cell style tokens for standard vs. highlighted parallel pillar cards."""
+
+    header_style: TableCellStyle
+    body_style: TableCellStyle
+
+
+def _make_pillar_style(
+    header_bg: ColorKey,
+    body_bg: ColorKey,
+    border_color: ColorKey,
+    border_width_pt: float,
+) -> _PillarStyle:
+    header_border = TableBorderSpec(header_bg, border_width_pt)
+    body_border = TableBorderSpec(border_color, border_width_pt)
+    return _PillarStyle(
+        header_style=TableCellStyle(
+            bg_color=header_bg,
+            border_top=header_border,
+            border_bottom=header_border,
+            border_left=header_border,
+            border_right=header_border,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
         ),
-        False: CardStyle(
-            bg_color="bg_white",
-            border_color="border",
-            border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
-            header_bg="primary",
-            header_height=SlideMaster.TABLE_HEADER_MAX_HEIGHT,
+        body_style=TableCellStyle(
+            bg_color=body_bg,
+            border_top=None,
+            border_bottom=body_border,
+            border_left=body_border,
+            border_right=body_border,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.CARD_PADDING_Y,
+            vertical_anchor=MSO_ANCHOR.TOP,
+        ),
+    )
+
+
+PILLAR_CARD_STYLES: Final[Mapping[bool, _PillarStyle]] = MappingProxyType(
+    {
+        True: _make_pillar_style(
+            "accent", "accent_bg", "accent", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+        ),
+        False: _make_pillar_style(
+            "primary", "bg_white", "border", SlideMaster.BORDER_WIDTH_THIN_PT
         ),
     }
 )
+
+
+HEADER_HEIGHT: Final[Length] = Inches(0.720)
 
 
 def render_core_03(slide: Slide, payload: Core03Payload, box: BoundingBox) -> None:
     """Render horizontal MECE parallel pillar cards without numbers or badges."""
     grid = box.sub_grid(1, len(payload.pillars), SlideMaster.GRID_GAP)
     for pillar, col_box in zip(payload.pillars, grid, strict=True):
-        ShapeBuilder.add_headed_card(
+        p_style = PILLAR_CARD_STYLES[pillar.is_highlighted]
+        header_spec = ParagraphSpec(
+            pillar.title,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            "text_light",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=2,
+            is_heading=True,
+        )
+        bullet_specs = [
+            ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in pillar.points
+        ]
+        body_h = Length(int(col_box.height) - int(HEADER_HEIGHT))
+        ShapeBuilder.add_table(
             slide,
             col_box,
-            [
-                ParagraphSpec(
-                    pillar.title,
-                    SlideMaster.FONT_PT_CARD_TITLE,
-                    "text_light",
-                    bold=True,
-                    alignment=PP_ALIGN.CENTER,
-                    max_lines=2,
-                    is_heading=True,
-                ),
-            ],
-            build_bullet_specs(pillar.points),
-            style=PILLAR_CARD_STYLES[pillar.is_highlighted],
+            (
+                (TableCell((header_spec,), p_style.header_style),),
+                (TableCell(bullet_specs, p_style.body_style),),
+            ),
+            col_widths=(col_box.width,),
+            row_heights=(HEADER_HEIGHT, body_h),
         )

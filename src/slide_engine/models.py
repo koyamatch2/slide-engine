@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
@@ -24,8 +25,6 @@ from pydantic import (
 )
 from pydantic import FiniteFloat as _PydanticFiniteFloat
 
-from slide_engine.core_base import natural_sort_key
-
 __all__ = [
     "MAX_SLIDES_PER_DECK",
     "MAX_TEXT_LEN",
@@ -42,7 +41,20 @@ __all__ = [
     "TemplateId",
     "TemplateSpec",
     "get_template_registry",
+    "natural_sort_key",
 ]
+
+_DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
+
+
+def natural_sort_key(value: object) -> tuple[tuple[int, int, str], ...]:
+    """Return natural sort key ordering numeric segments numerically (e.g., CORE-2 < CORE-10)."""
+    return tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
+        for part in _DIGITS_RE.split(str(value))
+        if part
+    )
+
 
 MAX_SLIDES_PER_DECK: Final[int] = 100
 MAX_TEXT_LEN: Final[int] = 1000
@@ -153,6 +165,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
             raise ValueError("supports_takeaway requires renders_header=True.")
+        if self.allows_table_overlay and self.supports_split:
+            raise ValueError("allows_table_overlay requires supports_split=False.")
         _validate_variant_payloads(
             self.variant_payloads, self.sample_payload, self.secondary_sample_payload
         )

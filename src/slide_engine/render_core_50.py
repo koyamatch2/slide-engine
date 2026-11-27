@@ -10,10 +10,12 @@ from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
 )
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
@@ -50,11 +52,15 @@ SPEC = TemplateSpec(
 
 CAPTION_HEIGHT: Final[Length] = Inches(0.300)
 BRIEF_MAX_LINES: Final[int] = 3
-WIP_CARD_STYLE: Final[CardStyle] = CardStyle(
+WIP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "text_muted", SlideMaster.BORDER_WIDTH_DEFAULT_PT
+)
+WIP_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color="bg_light",
-    border_color="text_muted",
-    border_width_pt=SlideMaster.BORDER_WIDTH_DEFAULT_PT,
-    border_dashed=True,
+    border_top=WIP_BORDER,
+    border_bottom=WIP_BORDER,
+    border_left=WIP_BORDER,
+    border_right=WIP_BORDER,
     vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
@@ -70,7 +76,7 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
         ParagraphSpec(
             "[ 未完成 / 画像・図解配置エリア ]",
             SlideMaster.FONT_PT_CAPTION,
-            "accent_dark",
+            "accent",
             bold=True,
             alignment=PP_ALIGN.CENTER,
             space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
@@ -97,9 +103,15 @@ def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> No
                 max_lines=BRIEF_MAX_LINES,
             )
         )
-    ShapeBuilder.add_styled_card(slide, frame_box, specs, style=WIP_CARD_STYLE)
+    ShapeBuilder.add_table(
+        slide,
+        frame_box,
+        ((TableCell(specs, WIP_CELL_STYLE),),),
+        col_widths=(frame_box.width,),
+        row_heights=(frame_box.height,),
+    )
     if caption_box is not None and payload.caption:
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_textbox(
             slide,
             caption_box,
             ParagraphSpec(

@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Length
+from pptx.util import Inches, Length
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
@@ -151,6 +151,8 @@ SPEC = TemplateSpec(
 
 HEADER_MAX_LINES: Final[int] = 2
 DATA_MAX_LINES: Final[int] = 2
+TABLE_HEADER_MAX_HEIGHT: Final[Length] = Inches(0.720)
+TABLE_ROW_MAX_HEIGHT: Final[Length] = Inches(0.820)
 ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
     {
         "left": PP_ALIGN.LEFT,
@@ -158,7 +160,7 @@ ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
         "right": PP_ALIGN.RIGHT,
     }
 )
-COL_HIGHLIGHT_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("accent_dark", "accent_bg")
+COL_HIGHLIGHT_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("accent", "accent_bg")
 ROW_HIGHLIGHT_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("primary", "highlight_bg")
 ROW_HEADER_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("primary", "bg_light")
 PLAIN_CELL_COLORS: Final[tuple[ColorKey, ColorKey | None]] = ("text_dark", None)
@@ -217,7 +219,7 @@ def _build_header_cells(payload: Core10Payload) -> list[TableCell]:
         )
         spec = ParagraphSpec(
             heading,
-            SlideMaster.FONT_PT_TABLE_HEADER,
+            SlideMaster.FONT_PT_BODY,
             "text_light",
             bold=True,
             alignment=PP_ALIGN.CENTER,
@@ -255,7 +257,7 @@ def _build_data_cell(
     )
     spec = ParagraphSpec(
         val,
-        SlideMaster.FONT_PT_TABLE_CELL,
+        SlideMaster.FONT_PT_LABEL,
         fg,
         bold=is_bold,
         bold_lead_in=True,
@@ -267,18 +269,34 @@ def _build_data_cell(
 
 def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
     """Render structured data table as a native OpenXML table within bounding box."""
-    table_box = ShapeBuilder.add_unit_header(slide, box, payload.unit)
+    if payload.unit:
+        unit_box, table_box = box.split_vertical_top(
+            SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+        )
+        ShapeBuilder.add_textbox(
+            slide,
+            unit_box,
+            ParagraphSpec(
+                f"(単位: {payload.unit})",
+                SlideMaster.FONT_PT_CAPTION,
+                "text_muted",
+                alignment=PP_ALIGN.RIGHT,
+                max_lines=1,
+            ),
+        )
+    else:
+        table_box = box
     num_cols = len(payload.headers)
     num_data_rows = len(payload.rows)
     weights = payload.col_widths or (1,) * num_cols
     col_widths = tuple(b.width for b in table_box.split_horizontal_weights(weights, Length(0)))
     header_h = Length(
-        min(int(table_box.height) // (num_data_rows + 1), int(SlideMaster.TABLE_HEADER_MAX_HEIGHT))
+        min(int(table_box.height) // (num_data_rows + 1), int(TABLE_HEADER_MAX_HEIGHT))
     )
     data_h = Length(
         min(
             (int(table_box.height) - int(header_h)) // num_data_rows,
-            int(SlideMaster.TABLE_ROW_MAX_HEIGHT),
+            int(TABLE_ROW_MAX_HEIGHT),
         )
     )
     row_heights = (header_h, *(data_h for _ in range(num_data_rows)))

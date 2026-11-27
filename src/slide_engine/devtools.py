@@ -14,7 +14,7 @@ from functools import cache
 from itertools import batched
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args
 
 from pydantic import BaseModel
 
@@ -29,7 +29,6 @@ from slide_engine.core_base import (
     BoundingBox,
     ParagraphSpec,
     SlideMaster,
-    natural_sort_key,
     observe_layout,
 )
 from slide_engine.models import (
@@ -40,6 +39,7 @@ from slide_engine.models import (
     SplitRatio,
     TemplateSpec,
     get_template_registry,
+    natural_sort_key,
 )
 
 __all__ = [
@@ -108,6 +108,7 @@ class FieldMeta:
     description: str = ""
     quota: tuple[int, int] | None = None
     is_text: bool = False
+    ascii_only: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -156,8 +157,30 @@ def _resolve_schema_leaf(node: Mapping[str, Any], defs: Mapping[str, Any]) -> Ma
             return current
 
 
+def _collect_ascii_paths(model_cls: type[BaseModel], prefix: str = "") -> set[str]:
+    paths: set[str] = set()
+    pfx = f"{prefix}." if prefix else ""
+
+    def _walk_ann(ann: Any, path: str) -> None:
+        if isinstance(ann, type) and issubclass(ann, BaseModel):
+            paths.update(_collect_ascii_paths(ann, path))
+            return
+        for arg in get_args(ann):
+            _walk_ann(arg, path)
+
+    for name, finfo in model_cls.model_fields.items():
+        path = f"{pfx}{name}"
+        if any(getattr(m, "pattern", None) == r"^[\x20-\x7e]+$" for m in finfo.metadata):
+            paths.add(path)
+        _walk_ann(finfo.annotation, path)
+    return paths
+
+
 def _collect_schema_metadata(
-    props: Mapping[str, Any], defs: Mapping[str, Any], prefix: str = ""
+    props: Mapping[str, Any],
+    defs: Mapping[str, Any],
+    ascii_paths: frozenset[str],
+    prefix: str = "",
 ) -> dict[str, FieldMeta]:
     results: dict[str, FieldMeta] = {}
     pfx = f"{prefix}." if prefix else ""
@@ -169,7 +192,7 @@ def _collect_schema_metadata(
         if isinstance(sub_props := leaf.get("properties"), Mapping):
             if "quota" in prop:
                 raise ValueError(f"Sub-model field '{path}' cannot declare 'quota'.")
-            results.update(_collect_schema_metadata(sub_props, defs, path))
+            results.update(_collect_schema_metadata(sub_props, defs, ascii_paths, path))
             continue
         is_text = leaf.get("type") == "string" and "enum" not in leaf and "const" not in leaf
         if not is_text and "quota" in prop:
@@ -178,6 +201,7 @@ def _collect_schema_metadata(
             description=str(prop.get("description") or ""),
             quota=_parse_quota(prop.get("quota"), path),
             is_text=is_text,
+            ascii_only=path in ascii_paths,
         )
     return results
 
@@ -186,8 +210,9 @@ def _collect_schema_metadata(
 def extract_field_metadata(model_cls: type[BaseModel]) -> Mapping[str, FieldMeta]:
     """Extract immutable field metadata and quota constraints from a Pydantic model."""
     schema = model_cls.model_json_schema()
+    ascii_paths = frozenset(_collect_ascii_paths(model_cls))
     return MappingProxyType(
-        _collect_schema_metadata(schema.get("properties", {}), schema.get("$defs", {}))
+        _collect_schema_metadata(schema.get("properties", {}), schema.get("$defs", {}), ascii_paths)
     )
 
 
@@ -225,14 +250,15 @@ def _encode_marker(field_path: str) -> str:
 
 
 def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> float:
+    last_idx = len(specs) - 1
     fixed_h_pt = sum(
         (
             s.effective_max_lines * s.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
             if s.effective_max_lines is not None
             else 0.0
         )
-        + (s.space_after_pt or 0.0)
-        for s in specs
+        + (s.effective_space_after_pt(is_last=idx == last_idx) or 0.0)
+        for idx, s in enumerate(specs)
     )
     if fixed_h_pt > box.height.pt + _HEIGHT_TOL_PT:
         raise ValueError(
@@ -242,13 +268,11 @@ def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> fl
     return max(0.0, box.height.pt - fixed_h_pt) / body_count if body_count else 0.0
 
 
-def _compute_spec_max_chars(box: BoundingBox, spec: ParagraphSpec, body_h_pt: float) -> int:
-    char_w = (
-        spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY
-        if spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY
-        else spec.font_pt
-    )
-    eff_w = box.width.pt - (spec.hanging_indent_pt or 0.0)
+def _compute_spec_max_chars(
+    box: BoundingBox, spec: ParagraphSpec, body_h_pt: float, *, ascii_only: bool = False
+) -> int:
+    char_w = spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY if ascii_only else spec.font_pt
+    eff_w = box.width.pt - (SlideMaster.BULLET_HANGING_INDENT_PT if spec.is_bullet else 0.0)
     if (chars_per_line := math.floor(eff_w / char_w)) < 1:
         raise ValueError(f"Box width ({eff_w:.1f}pt) cannot fit 1 char at {spec.font_pt}pt.")
     line_h = spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
@@ -319,7 +343,11 @@ def _calculate_stack_limits(
     body_h_pt = _compute_body_budget(box, active)
     results: list[FieldLimit] = []
     for spec in active:
-        max_c = _compute_spec_max_chars(box, spec, body_h_pt)
+        raw_tokens = _FIELD_MARKER_RE.findall(spec.text or "")
+        is_ascii = bool(raw_tokens) and all(
+            metas[bytes.fromhex(tok).decode("utf-8")].ascii_only for tok in raw_tokens
+        )
+        max_c = _compute_spec_max_chars(box, spec, body_h_pt, ascii_only=is_ascii)
         safety = _HEADING_SAFETY if spec.is_heading else _BODY_SAFETY
         for path, m_max, m_rec in _extract_marker_limits(spec.text or "", max_c, safety, metas):
             results.append(
@@ -332,7 +360,7 @@ def _calculate_stack_limits(
                     rec_chars=m_rec,
                     is_heading=spec.is_heading,
                     notes=metas[path].description or path,
-                    ascii_only=spec.font_family == SlideMaster.FONT_FAMILY_SECONDARY,
+                    ascii_only=metas[path].ascii_only,
                 )
             )
     return results
@@ -383,7 +411,7 @@ def layout_box(
         )[0]
     if (split_cfg := _MODE_SPLITS[layout_mode]) is not None:
         weights, pane_idx = split_cfg
-        return base_box.split_horizontal(*weights)[pane_idx]
+        return base_box.split_horizontal_weights(weights, SlideMaster.SPLIT_GAP)[pane_idx]
     return base_box
 
 
@@ -503,7 +531,7 @@ def _spec_summary_line(all_limits: Sequence[FieldLimit]) -> str:
         f"下段帯 `takeaway` `{tk_lim.font_pt:g}pt`（2行以内・上限{tk_lim.rec_chars}字・任意／対応テンプレート限定）／"
         f"フッター・ページ番号 `{f_lim.font_pt:g}pt`、"
         f"フォント階層 `{hierarchy}pt`（表紙タイトル `{SlideMaster.FONT_PT_COVER_TITLE:g}pt`・"
-        f"KPI数値 `{SlideMaster.FONT_PT_KPI_VALUE:g}pt`/`{SlideMaster.FONT_PT_KPI_SPLIT:g}pt`）、"
+        f"KPI数値 `{SlideMaster.FONT_PT_COVER_TITLE:g}pt`/`{SlideMaster.FONT_PT_KPI_SPLIT:g}pt`）、"
         f"和欧フォント分離（和文 `{SlideMaster.FONT_FAMILY_PRIMARY}` / 欧文 `{SlideMaster.FONT_FAMILY_SECONDARY}`）、"
         "16:9 白紙プレゼンテーション固定生成。)*"
     )
@@ -585,6 +613,7 @@ def _generate_rules_markdown(
         f"   - **`lead`（スライド結論・リード文 / {l_lim.font_pt:g}pt・必須）:** 上限 **{l_lim.rec_chars}** 字（**2行以内**）。So What（結論）＋定量根拠を2行以内で明確に提示せよ。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         f"   - **`takeaway`（下段示唆・次アクション帯 / {tk_lim.font_pt:g}pt・任意 / {takeaway_note}）:** 上限 **{tk_lim.rec_chars}** 字（**2行以内**）。上部 `lead` の単なる言い換えは禁止とし、図表から導かれる次アクション・示唆・意思決定事項を「要点見出し：具体的行動」形式で記載せよ（左右分割時は両ペインとも対応時のみ使用可）。",
+        "   - **`split_ratio`（左右分割比率・左右分割時のみ任意）:** 単体スライドでは指定禁止（省略必須）。左右分割時（`right_template_id`・`right_payload` 併用時）のみ `50:50`（既定）／`60:40`／`40:60` を指定可（40% 狭幅ペインは狭幅対応テンプレートのみ）。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (
             f"   各フィールドには見出し安全率{_HEADING_SAFETY:.0%}、"

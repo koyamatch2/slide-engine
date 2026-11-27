@@ -13,13 +13,13 @@ from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    build_bullet_specs,
-    clamp_length,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -163,37 +163,57 @@ AXIS_LINE_THICKNESS: Final[Length] = Inches(0.025)
 AXIS_LINE_GAP: Final[Length] = Inches(0.060)
 X_AXIS_WEIGHTS: Final[tuple[int, int, int]] = (1, 3, 1)
 Y_AXIS_MAX_LINES: Final[int] = 3
+QUAD_GAP_Y_RATIO: Final[float] = 0.04
 
 
 @dataclass(frozen=True, slots=True)
 class _QuadrantStyle:
-    """Visual style tokens for standard vs. highlighted matrix quadrant cards."""
+    """Visual style tokens for standard vs. highlighted matrix quadrant tables."""
 
-    card_style: CardStyle
+    header_style: TableCellStyle
+    body_style: TableCellStyle
     header_text_color: ColorKey
+
+
+def _make_quadrant_style(
+    header_bg: ColorKey,
+    border_color: ColorKey,
+    border_width_pt: float,
+    header_text_color: ColorKey,
+) -> _QuadrantStyle:
+    border = TableBorderSpec(border_color, border_width_pt)
+    return _QuadrantStyle(
+        header_style=TableCellStyle(
+            bg_color=header_bg,
+            border_top=border,
+            border_bottom=border,
+            border_left=border,
+            border_right=border,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
+        body_style=TableCellStyle(
+            bg_color="bg_white",
+            border_top=None,
+            border_bottom=border,
+            border_left=border,
+            border_right=border,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.CARD_PADDING_Y,
+            vertical_anchor=MSO_ANCHOR.TOP,
+        ),
+        header_text_color=header_text_color,
+    )
 
 
 QUADRANT_STYLES: Final[Mapping[bool, _QuadrantStyle]] = MappingProxyType(
     {
-        True: _QuadrantStyle(
-            card_style=CardStyle(
-                bg_color="bg_white",
-                border_color="accent",
-                border_width_pt=SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT,
-                header_bg="accent",
-                header_border_color="accent",
-            ),
-            header_text_color="text_light",
+        True: _make_quadrant_style(
+            "accent", "accent", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT, "text_light"
         ),
-        False: _QuadrantStyle(
-            card_style=CardStyle(
-                bg_color="bg_white",
-                border_color="border",
-                border_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
-                header_bg="bg_light",
-                header_border_color="border",
-            ),
-            header_text_color="primary",
+        False: _make_quadrant_style(
+            "bg_light", "border", SlideMaster.BORDER_WIDTH_THIN_PT, "primary"
         ),
     }
 )
@@ -221,19 +241,17 @@ def _render_y_axis(
         (y_bot_cap, payload.y_axis_low, MSO_ANCHOR.BOTTOM, None),
     )
     for box, text, anchor, max_lines in y_items:
-        ShapeBuilder.add_styled_paragraph_stack(
+        ShapeBuilder.add_textbox(
             slide,
             box,
-            (
-                ParagraphSpec(
-                    text,
-                    SlideMaster.FONT_PT_LABEL,
-                    "secondary",
-                    bold=True,
-                    alignment=PP_ALIGN.RIGHT,
-                    max_lines=max_lines,
-                    is_heading=True,
-                ),
+            ParagraphSpec(
+                text,
+                SlideMaster.FONT_PT_LABEL,
+                "secondary",
+                bold=True,
+                alignment=PP_ALIGN.RIGHT,
+                max_lines=max_lines,
+                is_heading=True,
             ),
             vertical_anchor=anchor,
         )
@@ -262,7 +280,7 @@ def _render_x_axis(
         (x_high_box, payload.x_axis_high, PP_ALIGN.RIGHT),
     )
     for box, text, align in x_items:
-        ShapeBuilder.add_styled_textbox(
+        ShapeBuilder.add_textbox(
             slide,
             box,
             ParagraphSpec(
@@ -280,20 +298,25 @@ def _render_quadrant(slide: Slide, quad: MatrixQuadrant, cell_box: BoundingBox) 
     """Render a single matrix quadrant card with symmetrical header and top-aligned body."""
     q_style = QUADRANT_STYLES[quad.is_highlighted]
     header_text = f"【{quad.badge}】{quad.title}" if quad.badge else quad.title
-    ShapeBuilder.add_headed_card(
+    header_h = SlideMaster.HEADER_BAND_HEIGHT
+    body_h = Length(int(cell_box.height) - int(header_h))
+    header_spec = ParagraphSpec(
+        header_text,
+        SlideMaster.FONT_PT_CARD_TITLE,
+        q_style.header_text_color,
+        bold=True,
+        is_heading=True,
+    )
+    bullet_specs = [ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in quad.points]
+    ShapeBuilder.add_table(
         slide,
         cell_box,
         (
-            ParagraphSpec(
-                header_text,
-                SlideMaster.FONT_PT_CARD_TITLE,
-                q_style.header_text_color,
-                bold=True,
-                is_heading=True,
-            ),
+            (TableCell((header_spec,), q_style.header_style),),
+            (TableCell(bullet_specs, q_style.body_style),),
         ),
-        build_bullet_specs(quad.points),
-        style=q_style.card_style,
+        col_widths=(cell_box.width,),
+        row_heights=(header_h, body_h),
     )
 
 
@@ -307,11 +330,12 @@ def render_core_40(slide: Slide, payload: Core40Payload, box: BoundingBox) -> No
     junction_x = _render_y_axis(slide, payload, y_area, x_line_bottom)
     _render_x_axis(slide, payload, x_axis_area, junction_x)
 
-    gap_y = clamp_length(
-        SlideMaster.GRID_GAP, max_val=quad_area.height * SlideMaster.MAX_GAP_Y_RATIO
-    )
     quadrants = (payload.top_left, payload.top_right, payload.bottom_left, payload.bottom_right)
     for quad, cell_box in zip(
-        quadrants, quad_area.sub_grid(2, 2, SlideMaster.GRID_GAP, gap_y), strict=True
+        quadrants,
+        quad_area.sub_grid(
+            2, 2, SlideMaster.GRID_GAP, Length(int(int(quad_area.height) * QUAD_GAP_Y_RATIO))
+        ),
+        strict=True,
     ):
         _render_quadrant(slide, quad, cell_box)

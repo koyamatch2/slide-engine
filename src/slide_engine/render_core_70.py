@@ -154,9 +154,8 @@ BOOKTABS_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "border", SlideMaster.BORDER_WIDTH_THIN_PT
 )
 MUTED_HDR_BOTTOM: Final[TableBorderSpec] = TableBorderSpec("primary", SlideMaster.RULE_THICKNESS.pt)
-HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
-    "bg_white", SlideMaster.BORDER_WIDTH_LINE_EMPHASIS_PT
-)
+HEADER_SEP_WIDTH_PT: Final[float] = 2.25
+HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec("bg_white", HEADER_SEP_WIDTH_PT)
 HEADER_ROLE_TOKENS: Final[
     Mapping[HeaderRole, tuple[ColorKey, ColorKey, TableBorderSpec | None]]
 ] = MappingProxyType(

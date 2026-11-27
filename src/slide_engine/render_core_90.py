@@ -19,8 +19,6 @@ from slide_engine.core_base import (
     SlideMaster,
     TableCell,
     TableCellStyle,
-    build_bullet_specs,
-    clamp_length,
 )
 from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
@@ -181,6 +179,7 @@ def _render_block_table(
 ) -> None:
     """Render a single takeaway block as a 1x3 (full-width) or 1x2 (split) native table."""
     accent_box, body_box = row_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    bullet_specs = [ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in block.points]
     if is_full_width:
         heading_spec = ParagraphSpec(
             block.heading,
@@ -197,7 +196,7 @@ def _render_block_table(
         row_cells: tuple[TableCell, ...] = (
             TableCell((), style.accent_cell_style),
             TableCell((heading_spec,), style.content_cell_style),
-            TableCell(build_bullet_specs(block.points), style.content_cell_style),
+            TableCell(bullet_specs, style.content_cell_style),
         )
     else:
         col_widths = (accent_box.width, body_box.width)
@@ -210,7 +209,7 @@ def _render_block_table(
                 space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
                 is_heading=True,
             ),
-            *build_bullet_specs(block.points),
+            *bullet_specs,
         )
         row_cells = (
             TableCell((), style.accent_cell_style),
@@ -228,8 +227,7 @@ def _render_block_table(
 
 def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> None:
     """Render vertically stacked key message blocks as independent native tables."""
-    gap_y = clamp_length(SlideMaster.GRID_GAP, max_val=box.height * SlideMaster.MAX_GAP_Y_RATIO)
-    rows = box.sub_grid(len(payload.blocks), 1, Length(0), gap_y)
+    rows = box.sub_grid(len(payload.blocks), 1, Length(0), SlideMaster.GRID_GAP)
     is_full_width = box.width >= SlideMaster.CONTENT_BOX.width
 
     for block, row_box in zip(payload.blocks, rows, strict=True):
