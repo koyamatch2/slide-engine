@@ -231,7 +231,6 @@
       "payload": {
         "steps": [
           {
-            "step_number": 1,
             "title": "現状分析・棚卸",
             "period": "1〜2ヶ月目",
             "sub_heading": "業務棚卸書",
@@ -243,7 +242,6 @@
             ]
           },
           {
-            "step_number": 2,
             "title": "要件定義・設計",
             "period": "3〜5ヶ月目",
             "sub_heading": "統合設計書",
@@ -255,7 +253,6 @@
             ]
           },
           {
-            "step_number": 3,
             "title": "基盤構築・移行",
             "period": "6〜11ヶ月目",
             "sub_heading": "移行判定書",
@@ -267,7 +264,6 @@
             ]
           },
           {
-            "step_number": 4,
             "title": "教育・全社展開",
             "period": "12〜15ヶ月目",
             "sub_heading": "展開完了報告",
@@ -279,7 +275,6 @@
             ]
           },
           {
-            "step_number": 5,
             "title": "高度化・AI実装",
             "period": "16〜18ヶ月目",
             "sub_heading": "効果測定報告",
@@ -300,7 +295,6 @@
       "payload": {
         "steps": [
           {
-            "step_number": 1,
             "title": "実績集計・課題抽出",
             "period": "各期 第1月",
             "is_highlighted": false,
@@ -310,7 +304,6 @@
             ]
           },
           {
-            "step_number": 2,
             "title": "是正策・再配分立案",
             "period": "各期 第2月",
             "is_highlighted": false,
@@ -320,7 +313,6 @@
             ]
           },
           {
-            "step_number": 3,
             "title": "経営会議レビュー",
             "period": "各期 第3月",
             "is_highlighted": false,
