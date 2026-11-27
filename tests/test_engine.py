@@ -372,6 +372,7 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
         lambda: cbox.sub_grid(0, 1, Inches(0)),
         lambda: cbox.center_vertical(Length(0)),
+        lambda: cbox.align_right(Length(0)),
         lambda: cbox.inset(cbox.width, Length(0)),
         lambda: cbox.inset(Length(0), cbox.height),
         lambda: cbox.inset((Length(-1), Length(0)), Length(0)),
@@ -710,6 +711,15 @@ def test_slide_definition_and_deck_rejections() -> None:
             sample_payload=TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
             renders_header=False,
             supports_takeaway=True,
+        )
+    with pytest.raises(ValidationError):
+        TemplateSpec(
+            payload_type=TEMPLATE_REGISTRY[no_hdr_tid].payload_type,
+            description="BadFootnote",
+            summary_ja="不正注記スペック",
+            sample_payload=TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
+            renders_header=False,
+            sample_footnote="出典: テスト",
         )
 
     sec_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.secondary_sample_payload is not None)

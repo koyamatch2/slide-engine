@@ -32,21 +32,18 @@ class KpiMetric(StrictModel):
     value: SafeText = Field(
         pattern=r"^[\x20-\x7e]+$",
         description="KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)",
-        json_schema_extra={"quota": [8, 7]},
     )
     unit: SafeText | None = Field(
         default=None,
         description="数値単位表記 (億円, %等・指標名へ括弧書きで統合)",
-        json_schema_extra={"quota": [4, 3]},
+        json_schema_extra={"quota": 4},
     )
     label: SafeText = Field(
         description="KPI指標名ラベル (2行以内)",
-        json_schema_extra={"quota": [16, 14]},
     )
     trend: SafeText | None = Field(
         default=None,
         description="トレンド比較ラベル (前年比等)",
-        json_schema_extra={"quota": [15, 12]},
     )
     is_positive: bool | None = Field(
         default=None,
@@ -108,8 +105,8 @@ SPEC = TemplateSpec(
     sample_payload={"metrics": _KPI_METRICS},
 )
 
-WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 3)
-SPLIT_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (8, 9)
+WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 2)
+SPLIT_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (2, 3)
 LABEL_MAX_LINES: Final[int] = 2
 NOTE_MAX_LINES: Final[int] = 3
 

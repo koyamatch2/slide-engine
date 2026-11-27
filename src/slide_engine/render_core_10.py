@@ -38,7 +38,6 @@ class Core10Payload(BasePayload):
     unit: SafeText | None = Field(
         default=None,
         description="テーブル右上の単位表記 (例: 億円、%)",
-        json_schema_extra={"quota": [18, 14]},
     )
     headers: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=5, description="テーブル列ヘッダー"
@@ -151,6 +150,7 @@ SPEC = TemplateSpec(
 
 HEADER_MAX_LINES: Final[int] = 2
 DATA_MAX_LINES: Final[int] = 2
+UNIT_WIDTH: Final[Length] = Inches(3.400)
 TABLE_HEADER_MAX_HEIGHT: Final[Length] = Inches(0.720)
 TABLE_ROW_MAX_HEIGHT: Final[Length] = Inches(0.820)
 ALIGNMENT_MAP: Final[Mapping[TableAlignment, PP_ALIGN]] = MappingProxyType(
@@ -270,12 +270,12 @@ def _build_data_cell(
 def render_core_10(slide: Slide, payload: Core10Payload, box: BoundingBox) -> None:
     """Render structured data table as a native OpenXML table within bounding box."""
     if payload.unit:
-        unit_box, table_box = box.split_vertical_top(
+        unit_row, table_box = box.split_vertical_top(
             SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
         )
         ShapeBuilder.add_textbox(
             slide,
-            unit_box,
+            unit_row.align_right(UNIT_WIDTH),
             ParagraphSpec(
                 f"(単位: {payload.unit})",
                 SlideMaster.FONT_PT_CAPTION,

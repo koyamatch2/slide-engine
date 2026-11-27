@@ -12,8 +12,8 @@
     },
     {
       "template_id": "CORE-02",
-      "title": "Executive Summary（標準サンプル）",
-      "lead": "Executive Summary を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-02 標準サンプル",
+      "lead": "Executive Summary を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-02 サンプル)",
       "payload": {
         "items": [
@@ -57,8 +57,8 @@
     },
     {
       "template_id": "CORE-03",
-      "title": "Parallel Pillars（標準サンプル）",
-      "lead": "Parallel Pillars を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-03 標準サンプル",
+      "lead": "Parallel Pillars を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-03 サンプル)",
       "payload": {
         "pillars": [
@@ -103,8 +103,8 @@
     },
     {
       "template_id": "CORE-10",
-      "title": "Data Table（標準サンプル）",
-      "lead": "Data Table を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-10 標準サンプル",
+      "lead": "Data Table を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-10 サンプル)",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
@@ -166,8 +166,8 @@
     },
     {
       "template_id": "CORE-20",
-      "title": "Process Flow（標準サンプル）",
-      "lead": "Process Flow を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-20 標準サンプル",
+      "lead": "Process Flow を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-20 サンプル)",
       "payload": {
         "steps": [
@@ -231,8 +231,8 @@
     },
     {
       "template_id": "CORE-25",
-      "title": "Timeline / Roadmap（標準サンプル）",
-      "lead": "Timeline / Roadmap を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-25 標準サンプル",
+      "lead": "Timeline / Roadmap を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-25 サンプル)",
       "payload": {
         "track_header": "領域 / テーマ",
@@ -379,8 +379,8 @@
     },
     {
       "template_id": "CORE-30",
-      "title": "Native Comparison & Trend Chart（標準サンプル）",
-      "lead": "Native Comparison & Trend Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-30 標準サンプル",
+      "lead": "Native Comparison & Trend Chart を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
@@ -476,9 +476,9 @@
     },
     {
       "template_id": "CORE-35",
-      "title": "100% Stacked Composition Chart（標準サンプル）",
-      "lead": "100% Stacked Composition Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
-      "footnote": "出典: 社内データ基盤統括部 (CORE-35 サンプル)",
+      "title": "CORE-35 標準サンプル",
+      "lead": "100% Stacked Composition Chart を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "footnote": "出典: 社内データ基盤統括部（総売上 億円：FY21 80・22 90・23 100・24 115・25 130・26 150）",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
         "chart_type": "stacked_column_100",
@@ -543,8 +543,8 @@
     },
     {
       "template_id": "CORE-40",
-      "title": "2x2 Matrix（標準サンプル）",
-      "lead": "2x2 Matrix を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-40 標準サンプル",
+      "lead": "2x2 Matrix を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-40 サンプル)",
       "payload": {
         "x_axis_label": "実現容易性",
@@ -597,8 +597,8 @@
     },
     {
       "template_id": "CORE-50",
-      "title": "Visual Guide Frame（標準サンプル）",
-      "lead": "Visual Guide Frame を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-50 標準サンプル",
+      "lead": "Visual Guide Frame を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-50 サンプル)",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
@@ -609,8 +609,8 @@
     },
     {
       "template_id": "CORE-60",
-      "title": "KPI Summary Cards（標準サンプル）",
-      "lead": "KPI Summary Cards を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-60 標準サンプル",
+      "lead": "KPI Summary Cards を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-60 サンプル)",
       "payload": {
         "metrics": [
@@ -642,8 +642,8 @@
     },
     {
       "template_id": "CORE-70",
-      "title": "Comparison Box（標準サンプル）",
-      "lead": "Comparison Box を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-70 標準サンプル",
+      "lead": "Comparison Box を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-70 サンプル)",
       "payload": {
         "axis_header": "比較観点",
@@ -681,8 +681,8 @@
     },
     {
       "template_id": "CORE-80",
-      "title": "Waterfall Chart（標準サンプル）",
-      "lead": "Waterfall Chart を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-80 標準サンプル",
+      "lead": "Waterfall Chart を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-80 サンプル)",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
@@ -734,8 +734,8 @@
     },
     {
       "template_id": "CORE-90",
-      "title": "Structured Takeaways（標準サンプル）",
-      "lead": "Structured Takeaways を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。",
+      "title": "CORE-90 標準サンプル",
+      "lead": "Structured Takeaways を用いた構成により、主要論点と定量根拠を一目で把握可能にする。",
       "footnote": "出典: 社内データ基盤統括部 (CORE-90 サンプル)",
       "payload": {
         "blocks": [
@@ -769,8 +769,8 @@
     {
       "template_id": "CORE-30",
       "title": "左右分割: CORE-30 × CORE-35",
-      "lead": "Native Comparison & Trend Chart と 100% Stacked Composition Chart を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 左右分割レイアウト (CORE-30 × CORE-35)",
+      "lead": "CORE-30 と CORE-35 を 50:50 で並列配置し、定量根拠と示唆の比較効率を高める。",
+      "footnote": "出典: 社内データ基盤統括部（総売上 億円：FY21 80・22 90・23 100・24 115・25 130・26 150）",
       "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
         "chart_type": "line",
@@ -928,7 +928,7 @@
     {
       "template_id": "CORE-50",
       "title": "左右分割: CORE-50 × CORE-60",
-      "lead": "Visual Guide Frame と KPI Summary Cards を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "lead": "CORE-50 と CORE-60 を 50:50 で並列配置し、定量根拠と示唆の比較効率を高める。",
       "footnote": "出典: 左右分割レイアウト (CORE-50 × CORE-60)",
       "payload": {
         "placeholder_label": "ハイブリッドクラウド冗長化構成図",
@@ -968,7 +968,7 @@
     {
       "template_id": "CORE-80",
       "title": "左右分割: CORE-80 × CORE-90",
-      "lead": "Waterfall Chart と Structured Takeaways を並列配置し、50:50 比率で比較・示唆の伝達効率を高める。",
+      "lead": "CORE-80 と CORE-90 を 50:50 で並列配置し、定量根拠と示唆の比較効率を高める。",
       "footnote": "出典: 左右分割レイアウト (CORE-80 × CORE-90)",
       "payload": {
         "unit": "百万円",
@@ -1040,7 +1040,7 @@
     {
       "template_id": "CORE-30",
       "title": "60:40分割: CORE-30 × CORE-50",
-      "lead": "Native Comparison & Trend Chart と Visual Guide Frame を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
+      "lead": "CORE-30 と CORE-50 を 60:40 で並列配置し、定量根拠と示唆の比較効率を高める。",
       "footnote": "出典: 60:40分割レイアウト (CORE-30 × CORE-50)",
       "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
@@ -1144,8 +1144,8 @@
     {
       "template_id": "CORE-35",
       "title": "60:40分割: CORE-35 × CORE-90",
-      "lead": "100% Stacked Composition Chart と Structured Takeaways を並列配置し、60:40 比率で比較・示唆の伝達効率を高める。",
-      "footnote": "出典: 60:40分割レイアウト (CORE-35 × CORE-90)",
+      "lead": "CORE-35 と CORE-90 を 60:40 で並列配置し、定量根拠と示唆の比較効率を高める。",
+      "footnote": "出典: 社内データ基盤統括部（総売上 億円：FY21 80・22 90・23 100・24 115・25 130・26 150）",
       "payload": {
         "chart_type": "stacked_column_100",
         "categories": [

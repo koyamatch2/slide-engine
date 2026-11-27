@@ -28,7 +28,6 @@ class SummaryItem(StrictModel):
     number: SafeText = Field(
         pattern=r"^[\x20-\x7e]+$",
         description="章番号 (例: '01'〜'05'、半角英数記号のみ)",
-        json_schema_extra={"quota": [3, 2]},
     )
     title: SafeText = Field(description="主張見出し ('ラベル：結論' 形式、1行厳守)")
     description: SafeText | None = Field(

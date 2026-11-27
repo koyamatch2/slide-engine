@@ -99,7 +99,6 @@ class Core25Payload(BasePayload):
     highlight_legend: SafeText | None = Field(
         default=None,
         description="強調バー（オレンジ）の意味を示す任意凡例ラベル",
-        json_schema_extra={"quota": [24, 20]},
     )
     periods: ImmutableSeq[SafeText] = Field(
         min_length=MIN_PERIODS,

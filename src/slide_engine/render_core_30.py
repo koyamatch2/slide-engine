@@ -59,7 +59,6 @@ class Core30Payload(BasePayload):
     unit: SafeText | None = Field(
         default=None,
         description="チャート共通単位表記 (億円, %等)",
-        json_schema_extra={"quota": [8, 6]},
     )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=1,

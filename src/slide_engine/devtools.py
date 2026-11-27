@@ -106,7 +106,7 @@ class FieldMeta:
     """Field metadata extracted from Pydantic models for build-time calculations."""
 
     description: str = ""
-    quota: tuple[int, int] | None = None
+    quota: int | None = None
     is_text: bool = False
     ascii_only: bool = False
 
@@ -126,19 +126,12 @@ class FieldLimit:
     ascii_only: bool = False
 
 
-def _parse_quota(raw: Any, path: str) -> tuple[int, int] | None:
+def _parse_quota(raw: Any, path: str) -> int | None:
     if raw is None:
         return None
-    if (
-        not isinstance(raw, list | tuple)
-        or len(raw) != _PAIR_LEN
-        or any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in raw)
-        or raw[0] < raw[1]
-    ):
-        raise ValueError(
-            f"Invalid quota for '{path}': {raw!r} (require [max, rec] with max >= rec >= 1)."
-        )
-    return (int(raw[0]), int(raw[1]))
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise ValueError(f"Invalid quota for '{path}': {raw!r} (require positive int >= 1).")
+    return int(raw)
 
 
 def _resolve_schema_leaf(node: Mapping[str, Any], defs: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -313,22 +306,21 @@ def _extract_marker_limits(
             f"Decor ({decor_len} chars) leaves insufficient room for {len(markers)} marker(s)."
         )
     quotas = [metas[k].quota for k in markers]
-    max_allocs = _allocate_marker_budget(avail_max, [q[0] if q else None for q in quotas])
+    if all(q is not None for q in quotas):
+        raise ValueError(
+            f"Paragraph markers {markers!r} cannot all declare 'quota'; "
+            "at least one field must derive capacity from geometry."
+        )
+    max_allocs = _allocate_marker_budget(avail_max, quotas)
     results: list[tuple[str, int, int]] = []
     for marker, m_max, quota in zip(markers, max_allocs, quotas, strict=True):
-        if quota is not None and m_max < quota[0]:
-            raise ValueError(
-                f"Field '{marker}' physical capacity ({m_max}) below quota max ({quota[0]})."
-            )
+        if quota is not None and m_max < quota:
+            raise ValueError(f"Field '{marker}' physical capacity ({m_max}) below quota ({quota}).")
         if (safe_rec := math.floor(m_max * safety_factor)) < 1:
             raise ValueError(
                 f"Field '{marker}' capacity ({m_max} chars) too small for safety {safety_factor:.2f}."
             )
-        if quota is not None and safe_rec < quota[1]:
-            raise ValueError(
-                f"Field '{marker}' safe capacity ({safe_rec}) below quota floor ({quota[1]})."
-            )
-        results.append((marker, m_max, quota[1] if quota is not None else safe_rec))
+        results.append((marker, m_max, safe_rec))
     return results
 
 
@@ -446,6 +438,17 @@ def _calculate_field_limits(
             f"Template '{template_id}' ({layout_mode}) marker mismatch: "
             f"missing={sorted(expected_paths - captured)}, unexpected={sorted(captured - expected_paths)}."
         )
+    rec_by_path = {lim.field_path: lim.rec_chars for lim in limits}
+
+    def _assert_within_rec(path: str, val: str) -> str:
+        if len(val) > rec_by_path[path]:
+            raise ValueError(
+                f"Sample '{template_id}' ({layout_mode}) field '{path}' "
+                f"exceeds limit: {len(val)} > {rec_by_path[path]}."
+            )
+        return val
+
+    transform_payload_strings(base_obj, metas, _assert_within_rec)
     return tuple(limits)
 
 
@@ -666,15 +669,17 @@ def _build_deck(
         slides.append(
             SlideDefinition(
                 template_id=tid,
-                title=f"{spec.description}（{single_suffix}）" if spec.renders_header else None,
+                title=f"{tid} {single_suffix}" if spec.renders_header else None,
                 lead=(
-                    f"{spec.description} を用いた標準レイアウト構成により、主要論点と定量根拠を一目で把握可能にする。"
+                    f"{spec.description} を用いた構成により、主要論点と定量根拠を一目で把握可能にする。"
                     if spec.renders_header
                     else None
                 ),
-                footnote=f"出典: 社内データ基盤統括部 ({tid} サンプル)"
-                if spec.renders_header
-                else None,
+                footnote=(
+                    (spec.sample_footnote or f"出典: 社内データ基盤統括部 ({tid} サンプル)")
+                    if spec.renders_header
+                    else None
+                ),
                 takeaway=(
                     "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。"
                     if spec.supports_takeaway
@@ -717,8 +722,13 @@ def _build_deck(
             SlideDefinition(
                 template_id=left_tid,
                 title=f"{tag}: {left_tid} × {right_tid}",
-                lead=f"{left_spec.description} と {right_spec.description} を並列配置し、{ratio} 比率で比較・示唆の伝達効率を高める。",
-                footnote=f"出典: {tag}レイアウト ({left_tid} × {right_tid})",
+                lead=f"{left_tid} と {right_tid} を {ratio} で並列配置し、定量根拠と示唆の比較効率を高める。",
+                footnote=(
+                    " / ".join(
+                        f for f in (left_spec.sample_footnote, right_spec.sample_footnote) if f
+                    )
+                    or f"出典: {tag}レイアウト ({left_tid} × {right_tid})"
+                ),
                 takeaway=(
                     "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。"
                     if left_spec.supports_takeaway and right_spec.supports_takeaway
@@ -801,10 +811,24 @@ def _build_visual_audit_deck() -> PresentationDeck:
     return PresentationDeck(slides=audit_slides)
 
 
+def _validate_common_frame_limits(
+    sample_deck: PresentationDeck, all_limits: Sequence[FieldLimit]
+) -> None:
+    common_rec = {r.field_path: r.rec_chars for r in all_limits if r.template_id == "CORE-COMMON"}
+    for idx, slide in enumerate(sample_deck.slides, start=1):
+        for fld, rec in common_rec.items():
+            if isinstance(val := getattr(slide, fld), str) and len(val) > rec:
+                raise ValueError(
+                    f"Sample slide[{idx}] ({slide.template_id}) '{fld}' "
+                    f"exceeds limit: {len(val)} > {rec}."
+                )
+
+
 def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
     registry = get_template_registry()
     all_limits = collect_all_rules()
     sample_deck = _build_deck(registry, lambda _t, s, m: _sample_for_mode(s, m), "標準サンプル")
+    _validate_common_frame_limits(sample_deck, all_limits)
     readme_path = repo_root / "README.md"
     return {
         repo_root / "artifacts" / "AI_SLIDE_RULES.md": _generate_rules_markdown(

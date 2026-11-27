@@ -33,17 +33,14 @@ class Core01Payload(BasePayload):
     presenter: SafeText | None = Field(
         default=None,
         description="発表者・所属部署名 (1行厳守)",
-        json_schema_extra={"quota": [36, 28]},
     )
     date_str: SafeText | None = Field(
         default=None,
         description="発表日付・版数表記 (1行厳守)",
-        json_schema_extra={"quota": [30, 24]},
     )
     confidentiality: SafeText | None = Field(
         default=None,
         description="機密区分・配布制限表記 (社外秘等・1行厳守)",
-        json_schema_extra={"quota": [25, 20]},
     )
 
 
@@ -71,6 +68,7 @@ COVER_ACCENT_GAP: Final[Length] = Inches(0.350)
 TITLE_HEIGHT: Final[Length] = Inches(1.900)
 META_HEIGHT: Final[Length] = Inches(0.600)
 DIVIDER_WIDTH: Final[Length] = Inches(5.500)
+CONFIDENTIALITY_WIDTH: Final[Length] = Inches(3.500)
 SPACE_AFTER_COVER_PT: Final[float] = 14.0
 COVER_BLOCK_HEIGHT: Final[Length] = Length(
     TITLE_HEIGHT
@@ -84,7 +82,9 @@ COVER_BLOCK_HEIGHT: Final[Length] = Length(
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
     """Render presentation cover slide elements within the target bounding box."""
     if payload.confidentiality:
-        conf_box = BoundingBox(box.left, box.top, box.width, SlideMaster.FOOTNOTE_HEIGHT)
+        conf_box = box.split_vertical_top(SlideMaster.FOOTNOTE_HEIGHT, Length(0))[0].align_right(
+            CONFIDENTIALITY_WIDTH
+        )
         ShapeBuilder.add_textbox(
             slide,
             conf_box,

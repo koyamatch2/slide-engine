@@ -39,7 +39,7 @@ class MatrixQuadrant(StrictModel):
     badge: SafeText | None = Field(
         default=None,
         description="象限識別バッジ (P0等・設定する場合は全4象限で統一必須)",
-        json_schema_extra={"quota": [6, 4]},
+        json_schema_extra={"quota": 5},
     )
     is_highlighted: bool = Field(
         default=False,
@@ -52,31 +52,25 @@ class Core40Payload(BasePayload):
 
     x_axis_label: SafeText = Field(
         description="横軸（X軸）評価軸ラベル",
-        json_schema_extra={"quota": [20, 18]},
     )
     x_axis_low: SafeText = Field(
         default="低",
         description="横軸（X軸）左端の極性ラベル (例: 低, 短期, 守り)",
-        json_schema_extra={"quota": [6, 5]},
     )
     x_axis_high: SafeText = Field(
         default="高",
         description="横軸（X軸）右端の極性ラベル (例: 高, 中長期, 攻め)",
-        json_schema_extra={"quota": [6, 5]},
     )
     y_axis_label: SafeText = Field(
         description="縦軸（Y軸）評価軸ラベル",
-        json_schema_extra={"quota": [20, 18]},
     )
     y_axis_low: SafeText = Field(
         default="低",
         description="縦軸（Y軸）下端の極性ラベル (例: 低, 短期, 守り)",
-        json_schema_extra={"quota": [6, 5]},
     )
     y_axis_high: SafeText = Field(
         default="高",
         description="縦軸（Y軸）上端の極性ラベル (例: 高, 中長期, 攻め)",
-        json_schema_extra={"quota": [6, 5]},
     )
     top_left: MatrixQuadrant = Field(description="左上象限データ")
     top_right: MatrixQuadrant = Field(description="右上象限データ")

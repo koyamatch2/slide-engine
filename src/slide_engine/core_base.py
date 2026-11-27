@@ -176,6 +176,11 @@ class BoundingBox:
         h = Length(min(_emu(max_height, min_val=1), int(self.height)))
         return BoundingBox(self.left, Length(int(self.top + (self.height - h) / 2)), self.width, h)
 
+    def align_right(self, max_width: Length) -> BoundingBox:
+        """Return a right-aligned sub-box clamped to at most max_width."""
+        w = Length(min(_emu(max_width, min_val=1), int(self.width)))
+        return BoundingBox(Length(int(self.right) - int(w)), self.top, w, self.height)
+
 
 # ======================================================================
 # Design Tokens (SSOT)
@@ -548,6 +553,7 @@ _DARK_CHART_COLORS: Final[frozenset[RGBColor]] = frozenset(
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
 _CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
 _CHART_SER_WIDTH_RATIO: Final[float] = 0.80
+_CHART_UNIT_WIDTH: Final[Length] = Inches(2.000)
 _STACKED_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
     {XL_CHART_TYPE.COLUMN_STACKED_100, XL_CHART_TYPE.BAR_STACKED_100}
 )
@@ -1095,12 +1101,12 @@ class ShapeBuilder:
         series_colors = _resolve_chart_series_colors(len(series), style)
         has_negative = any(v < 0 for _, values in series for v in values)
         if style.unit:
-            unit_box, chart_box = box.split_vertical_top(
+            unit_row, chart_box = box.split_vertical_top(
                 SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
             )
             cls.add_textbox(
                 slide,
-                unit_box,
+                unit_row.align_right(_CHART_UNIT_WIDTH),
                 ParagraphSpec(
                     f"(単位: {style.unit})",
                     SlideMaster.FONT_PT_CAPTION,

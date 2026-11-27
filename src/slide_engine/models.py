@@ -142,6 +142,7 @@ class TemplateSpec(StrictModel):
     secondary_sample_payload: Mapping[str, Any] | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()
     variant_payloads: ImmutableSeq[Mapping[str, Any]] = ()
+    sample_footnote: SafeText | None = None
 
     @property
     def effective_secondary_payload(self) -> Mapping[str, Any]:
@@ -165,6 +166,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
             raise ValueError("supports_takeaway requires renders_header=True.")
+        if not self.renders_header and self.sample_footnote is not None:
+            raise ValueError("sample_footnote requires renders_header=True.")
         if self.allows_table_overlay and self.supports_split:
             raise ValueError("allows_table_overlay requires supports_split=False.")
         _validate_variant_payloads(
@@ -180,18 +183,15 @@ class SlideDefinition(StrictModel):
     title: SafeText | None = Field(
         default=None,
         description="スライド主題タイトル (1行厳守、簡潔なトピック)",
-        json_schema_extra={"quota": [34, 30]},
     )
     lead: SafeText | None = Field(
         default=None,
         description="スライド結論・リード文 (2行以内、So What＋定量根拠)",
-        json_schema_extra={"quota": [100, 80]},
     )
     footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
     takeaway: SafeText | None = Field(
         default=None,
         description="下段示唆・次アクション帯 (2行以内・leadの言い換え禁止)",
-        json_schema_extra={"quota": [95, 75]},
     )
     payload: SerializeAsAny[BasePayload]
     right_template_id: TemplateId | None = None

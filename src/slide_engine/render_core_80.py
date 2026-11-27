@@ -75,9 +75,7 @@ def _iter_step_spans(steps: Sequence[WaterfallStep]) -> Iterator[_StepSpan]:
 class Core80Payload(BasePayload):
     """Payload for Waterfall Chart slide (CORE-80)."""
 
-    unit: SafeText | None = Field(
-        default=None, description="チャート共通単位表記", json_schema_extra={"quota": [6, 4]}
-    )
+    unit: SafeText | None = Field(default=None, description="チャート共通単位表記")
     steps: ImmutableSeq[WaterfallStep] = Field(
         min_length=2,
         max_length=MAX_STEPS,
@@ -371,15 +369,9 @@ def _render_chart_header(
         )
         x_cur = int(lbl_box.right) + int(LEGEND_ITEM_GAP_X)
     if unit:
-        unit_box = BoundingBox(
-            Length(int(header_box.right) - int(UNIT_W)),
-            header_box.top,
-            UNIT_W,
-            header_box.height,
-        )
         ShapeBuilder.add_textbox(
             slide,
-            unit_box,
+            header_box.align_right(UNIT_W),
             ParagraphSpec(
                 f"(単位: {unit})",
                 SlideMaster.FONT_PT_CAPTION,
