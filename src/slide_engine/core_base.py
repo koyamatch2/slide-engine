@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from pptx.text.text import TextFrame
 
 __all__ = [
+    "MAX_CHART_SERIES",
     "BoundingBox",
     "CardStyle",
     "ChartStyle",
@@ -529,6 +530,7 @@ _CHART_MUTED_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
     RGBColor(144, 154, 166),
     RGBColor(186, 194, 204),
 )
+MAX_CHART_SERIES: Final[int] = min(len(_CHART_SERIES_COLORS), len(_CHART_MUTED_SERIES_COLORS) + 1)
 _DARK_CHART_COLORS: Final[frozenset[RGBColor]] = frozenset(
     SlideMaster.COLORS[k] for k in ("primary", "secondary", "accent", "text_muted")
 )
@@ -751,8 +753,8 @@ def validate_chart_inputs(
     )
     _require(bool(categories), "Chart categories cannot be empty.")
     _require(
-        1 <= len(series) <= len(_CHART_SERIES_COLORS),
-        f"Chart series count must be between 1 and {len(_CHART_SERIES_COLORS)}, got {len(series)}.",
+        1 <= len(series) <= MAX_CHART_SERIES,
+        f"Chart series count must be between 1 and {MAX_CHART_SERIES}, got {len(series)}.",
     )
     _require(
         all(len(values) == len(categories) for _, values in series),

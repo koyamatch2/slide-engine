@@ -27,20 +27,18 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
+MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 6
 MAX_SERIES: Final[int] = 3
-SINGLE_SERIES_COUNT: Final[int] = 1
 MAX_ALL_LABELS_POINTS: Final[int] = 12
 
 
 class BarChartSeries(StrictModel):
     """Data series for native clustered horizontal bar charts."""
 
-    name: SafeText = Field(
-        description="凡例・系列名 (上限は最大3系列基準のため、1〜2系列時は拡張可)"
-    )
+    name: SafeText = Field(description="凡例・系列名")
     values: ImmutableSeq[FiniteFloat] = Field(
-        min_length=1, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
+        min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
     )
 
 
@@ -52,9 +50,9 @@ class Core31Payload(BasePayload):
         description="チャート共通単位表記 (%, 億円, 点等)",
     )
     categories: ImmutableSeq[SafeText] = Field(
-        min_length=1,
+        min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="Y軸項目ラベル (1〜6項目・上から順に表示)",
+        description="Y軸項目ラベル (2〜6項目・上から順に表示)",
     )
     series: ImmutableSeq[BarChartSeries] = Field(
         min_length=1, max_length=MAX_SERIES, description="データ系列リスト (1〜3系列)"
@@ -87,7 +85,7 @@ class Core31Payload(BasePayload):
         total_points = len(self.categories) * len(self.series)
         if (
             self.data_label_mode == "all"
-            and len(self.series) > SINGLE_SERIES_COUNT
+            and len(self.series) > 1
             and total_points > MAX_ALL_LABELS_POINTS
         ):
             raise ValueError(
@@ -162,7 +160,7 @@ SPEC = TemplateSpec(
     payload_type=Core31Payload,
     supports_takeaway=True,
     description="Native Clustered Horizontal Bar Chart",
-    summary_ja="OpenXML 集合横棒グラフ (1〜6カテゴリ・1〜3系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調)",
+    summary_ja="OpenXML 集合横棒グラフ (2〜6カテゴリ・1〜3系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調)",
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(

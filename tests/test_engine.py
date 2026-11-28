@@ -23,6 +23,7 @@ from pydantic import TypeAdapter, ValidationError
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.core_base import (
+    MAX_CHART_SERIES,
     BoundingBox,
     CardStyle,
     ChartStyle,
@@ -326,7 +327,7 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             ("A",),
-            tuple((f"S{i}", (float(i),)) for i in range(1, 6)),
+            tuple((f"S{i}", (float(i),)) for i in range(1, MAX_CHART_SERIES + 2)),
             ChartStyle(),
         ),
         lambda: validate_chart_inputs(
@@ -414,6 +415,36 @@ def test_core_base_fail_fast_contracts() -> None:
     ):
         with pytest.raises(ValueError):
             call()
+
+
+def test_chart_category_highlight_ooxml_contract() -> None:
+    """Verify category highlight with highlight_only enables showVal on the highlighted point."""
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
+    ShapeBuilder.add_chart(
+        slide,
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        ("Q1", "Q2"),
+        (("売上", (-1.5, 3.0)),),
+        ChartStyle(data_label_mode="highlight_only", highlight_category_index=0),
+    )
+    buf = io.BytesIO()
+    prs.save(buf)
+    c_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(buf) as zf:
+        chart_xml = next(n for n in zf.namelist() if n.startswith("ppt/charts/chart"))
+        root = ET.fromstring(zf.read(chart_xml))
+    d_lbls = root.find(".//c:ser/c:dLbls", c_ns)
+    assert d_lbls is not None
+    ser_show_val = d_lbls.find("c:showVal", c_ns)
+    assert ser_show_val is not None and ser_show_val.attrib.get("val") == "0"
+    pt_dl = d_lbls.find("c:dLbl", c_ns)
+    assert pt_dl is not None
+    pt_idx = pt_dl.find("c:idx", c_ns)
+    pt_show_val = pt_dl.find("c:showVal", c_ns)
+    assert pt_idx is not None and pt_idx.attrib.get("val") == "0"
+    assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
 
 
 def test_models_and_slide_definition_fail_fast_contracts() -> None:

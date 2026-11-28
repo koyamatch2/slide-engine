@@ -8,6 +8,7 @@ from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
+    MAX_CHART_SERIES,
     BoundingBox,
     ChartStyle,
     DataLabelMode,
@@ -27,21 +28,19 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
+MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 12
 MAX_SPLIT_CATEGORIES: Final[int] = 8
-MAX_SERIES: Final[int] = 4
-SINGLE_SERIES_COUNT: Final[int] = 1
 MAX_ALL_LABELS_POINTS: Final[int] = 12
+MAX_SPLIT_ALL_LABELS_POINTS: Final[int] = 8
 
 
 class ChartSeries(StrictModel):
     """Data series for native clustered column charts."""
 
-    name: SafeText = Field(
-        description="凡例・系列名 (上限は最大4系列基準のため、1〜2系列時は拡張可)"
-    )
+    name: SafeText = Field(description="凡例・系列名")
     values: ImmutableSeq[FiniteFloat] = Field(
-        min_length=1, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
+        min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
     )
 
 
@@ -53,12 +52,14 @@ class Core30Payload(BasePayload):
         description="チャート共通単位表記 (億円, 件等)",
     )
     categories: ImmutableSeq[SafeText] = Field(
-        min_length=1,
+        min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="X軸カテゴリラベル (単体1〜12・分割時1〜8。上限は最大数基準のため少数時は幅比に応じ拡張可)",
+        description="X軸カテゴリラベル (単体2〜12・分割時2〜8)",
     )
     series: ImmutableSeq[ChartSeries] = Field(
-        min_length=1, max_length=MAX_SERIES, description="データ系列リスト (1〜4系列)"
+        min_length=1,
+        max_length=MAX_CHART_SERIES,
+        description=f"データ系列リスト (1〜{MAX_CHART_SERIES}系列)",
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
@@ -70,7 +71,7 @@ class Core30Payload(BasePayload):
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
-        description="データラベル表示モード (all: 全表示 [複数系列時は総データ点数12以下のみ可], highlight_only: 強調対象のみ, none: 非表示)",
+        description="データラベル表示モード (all: 全表示 [複数系列時は単体12点以下・分割8点以下のみ可], highlight_only: 強調対象のみ, none: 非表示)",
     )
 
     def build_chart_style(self) -> ChartStyle:
@@ -83,11 +84,21 @@ class Core30Payload(BasePayload):
         )
 
     def validate_split_payload(self) -> None:
-        """Restrict category count in split panes to preserve X-axis label readability."""
+        """Restrict category count and multi-series label density in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
             raise ValueError(
                 f"Split-pane clustered column chart allows at most {MAX_SPLIT_CATEGORIES} "
                 f"categories, got {len(self.categories)}."
+            )
+        total_points = len(self.categories) * len(self.series)
+        if (
+            self.data_label_mode == "all"
+            and len(self.series) > 1
+            and total_points > MAX_SPLIT_ALL_LABELS_POINTS
+        ):
+            raise ValueError(
+                f"Split-pane data_label_mode='all' on multi-series charts allows at most "
+                f"{MAX_SPLIT_ALL_LABELS_POINTS} total points, got {total_points}."
             )
 
     @model_validator(mode="after")
@@ -96,7 +107,7 @@ class Core30Payload(BasePayload):
         total_points = len(self.categories) * len(self.series)
         if (
             self.data_label_mode == "all"
-            and len(self.series) > SINGLE_SERIES_COUNT
+            and len(self.series) > 1
             and total_points > MAX_ALL_LABELS_POINTS
         ):
             raise ValueError(
@@ -163,11 +174,11 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
 }
 
 _VARIANT_SPARSE_COLUMN: dict[str, Any] = {
-    "unit": "件",
+    "unit": "億円",
     "categories": ["Q1", "Q2", "Q3", "Q4"],
-    "series": [{"name": "導入数", "values": [120.0, 185.0, 240.0, 310.0]}],
-    "highlight_category_index": 3,
-    "data_label_mode": "all",
+    "series": [{"name": "営業損益", "values": [-1.8, 0.9, 2.4, 4.6]}],
+    "highlight_category_index": 0,
+    "data_label_mode": "highlight_only",
 }
 
 _VARIANT_GRADIENT_COLUMN: dict[str, Any] = {
@@ -186,7 +197,7 @@ SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_takeaway=True,
     description="Native Clustered Column Chart",
-    summary_ja="OpenXML 集合縦棒グラフ (単体1〜12カテゴリ・分割時1〜8カテゴリ・1〜4系列・系列または単一系列カテゴリ強調)",
+    summary_ja="OpenXML 集合縦棒グラフ (単体2〜12カテゴリ・分割時2〜8カテゴリ・1〜4系列・系列または単一系列カテゴリ強調)",
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(

@@ -13,6 +13,7 @@ from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
 
 from slide_engine.core_base import (
+    MAX_CHART_SERIES,
     BoundingBox,
     ChartStyle,
     DataLabelMode,
@@ -35,7 +36,6 @@ if TYPE_CHECKING:
 MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 6
 MIN_SERIES: Final[int] = 2
-MAX_SERIES: Final[int] = 4
 
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 
@@ -43,7 +43,7 @@ type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 class CompositionSeries(StrictModel):
     """Non-negative data series for 100% stacked composition charts."""
 
-    name: SafeText = Field(description="凡例・構成要素名 (上限は最大4系列基準・2〜3系列時は拡張可)")
+    name: SafeText = Field(description="凡例・構成要素名")
     values: ImmutableSeq[NonNegativeFiniteFloat] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
@@ -60,12 +60,12 @@ class Core35Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等。上限は最大6項目基準・少数時は拡張可)",
+        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等)",
     )
     series: ImmutableSeq[CompositionSeries] = Field(
         min_length=MIN_SERIES,
-        max_length=MAX_SERIES,
-        description="構成要素系列リスト (2〜4系列)",
+        max_length=MAX_CHART_SERIES,
+        description=f"構成要素系列リスト ({MIN_SERIES}〜{MAX_CHART_SERIES}系列)",
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
