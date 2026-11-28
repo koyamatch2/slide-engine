@@ -148,6 +148,7 @@ class TemplateSpec(StrictModel):
     prompt_rules: ImmutableSeq[SafeText] = ()
     variant_payloads: ImmutableSeq[Mapping[str, Any]] = ()
     invalid_payloads: ImmutableSeq[Mapping[str, Any]] = ()
+    invalid_split_payloads: ImmutableSeq[Mapping[str, Any]] = ()
     sample_footnote: SafeText | None = None
 
     @property
@@ -174,10 +175,13 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_takeaway requires renders_header=True.")
         if not self.renders_header and self.sample_footnote is not None:
             raise ValueError("sample_footnote requires renders_header=True.")
+        if not self.supports_split and self.invalid_split_payloads:
+            raise ValueError("invalid_split_payloads requires supports_split=True.")
         _validate_variant_payloads(
             self.variant_payloads, self.sample_payload, self.secondary_sample_payload
         )
         _validate_unique_payloads(self.invalid_payloads, "invalid_payloads")
+        _validate_unique_payloads(self.invalid_split_payloads, "invalid_split_payloads")
         return self
 
 

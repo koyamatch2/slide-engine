@@ -173,6 +173,20 @@ SPEC = TemplateSpec(
             ],
         },
     ),
+    invalid_split_payloads=(
+        {
+            "unit": "億円",
+            "steps": [
+                {"label": "期首利益", "value": 10.0, "is_total": True},
+                {"label": "要因A", "value": 1.0, "is_total": False},
+                {"label": "要因B", "value": 1.0, "is_total": False},
+                {"label": "要因C", "value": 1.0, "is_total": False},
+                {"label": "要因D", "value": 1.0, "is_total": False},
+                {"label": "要因E", "value": 1.0, "is_total": False},
+                {"label": "期末着地", "value": 15.0, "is_total": True},
+            ],
+        },
+    ),
 )
 
 UNIT_W: Final[Length] = Inches(2.200)

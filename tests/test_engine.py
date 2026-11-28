@@ -13,13 +13,21 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from itertools import combinations, pairwise
 from pathlib import Path
-from typing import Any, Final, get_args
+from typing import Any, Final, TypeAliasType, get_args
 
 import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches, Length, Pt
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    PlainValidator,
+    TypeAdapter,
+    ValidationError,
+    WrapValidator,
+)
 
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
@@ -37,6 +45,7 @@ from slide_engine.core_base import (
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
+    BasePayload,
     PresentationDeck,
     SafeText,
     SlideDefinition,
@@ -602,13 +611,9 @@ def test_slide_definition_and_deck_rejections() -> None:
     no_tk_split_tid = next(
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_takeaway
     )
-    split_restricted_tids: list[str] = []
-    for tid in split_tids:
-        spec = TEMPLATE_REGISTRY[tid]
-        try:
-            spec.payload_type.model_validate(spec.sample_payload).validate_split_payload()
-        except ValueError:
-            split_restricted_tids.append(tid)
+    split_restricted_tids = [
+        tid for tid in split_tids if TEMPLATE_REGISTRY[tid].invalid_split_payloads
+    ]
     assert split_restricted_tids
     base_split = {
         "template_id": split_tids[0],
@@ -697,7 +702,7 @@ def test_slide_definition_and_deck_rejections() -> None:
             {
                 **base_split,
                 "template_id": restricted_tid,
-                "payload": TEMPLATE_REGISTRY[restricted_tid].sample_payload,
+                "payload": TEMPLATE_REGISTRY[restricted_tid].invalid_split_payloads[0],
             }
             for restricted_tid in split_restricted_tids
         ),
@@ -705,7 +710,7 @@ def test_slide_definition_and_deck_rejections() -> None:
             {
                 **base_split,
                 "right_template_id": restricted_tid,
-                "right_payload": TEMPLATE_REGISTRY[restricted_tid].sample_payload,
+                "right_payload": TEMPLATE_REGISTRY[restricted_tid].invalid_split_payloads[0],
             }
             for restricted_tid in split_restricted_tids
         ),
@@ -762,6 +767,24 @@ def test_slide_definition_and_deck_rejections() -> None:
             sample_payload=sec_spec.sample_payload,
             invalid_payloads=({}, {}),
         )
+    with pytest.raises(ValidationError):
+        TemplateSpec(
+            payload_type=TEMPLATE_REGISTRY[no_split_tid].payload_type,
+            description="SplitInvalidsOnNonSplit",
+            summary_ja="非分割での分割異常系指定",
+            sample_payload=no_split_payload,
+            supports_split=False,
+            invalid_split_payloads=({},),
+        )
+    with pytest.raises(ValidationError):
+        TemplateSpec(
+            payload_type=sec_spec.payload_type,
+            description="DupSplitInvalids",
+            summary_ja="重複分割異常系",
+            sample_payload=sec_spec.sample_payload,
+            supports_split=True,
+            invalid_split_payloads=({}, {}),
+        )
 
     with pytest.raises(ValidationError) as unknown_tid_exc:
         SlideDefinition.model_validate(
@@ -784,14 +807,30 @@ def _has_custom_validators(model_cls: type[BaseModel]) -> bool:
     if decs.model_validators or decs.field_validators:
         return True
     for finfo in model_cls.model_fields.values():
-        stack: list[Any] = [finfo.annotation]
+        stack: list[Any] = [finfo.annotation, *finfo.metadata]
+        seen: set[int] = set()
         while stack:
-            ann = stack.pop()
-            if isinstance(ann, type) and issubclass(ann, BaseModel):
-                if _has_custom_validators(ann):
+            item = stack.pop()
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            if isinstance(
+                item,
+                AfterValidator | BeforeValidator | PlainValidator | WrapValidator,
+            ):
+                if (
+                    item.func is not tuple
+                    and getattr(item.func, "__module__", None) != "slide_engine.models"
+                ):
+                    return True
+            elif isinstance(item, TypeAliasType):
+                if item.__module__ != "slide_engine.models":
+                    stack.append(item.__value__)
+            elif isinstance(item, type) and issubclass(item, BaseModel):
+                if _has_custom_validators(item):
                     return True
             else:
-                stack.extend(get_args(ann))
+                stack.extend(get_args(item))
     return False
 
 
@@ -811,6 +850,14 @@ def test_plugin_dual_validation(tid: str) -> None:
         assert any(err["type"] == "value_error" for err in exc_info.value.errors()), (
             f"{tid} invalid_payloads entry must trigger a custom validator value_error"
         )
+    has_split_validator = model_cls.validate_split_payload is not BasePayload.validate_split_payload
+    assert bool(spec.invalid_split_payloads) == has_split_validator, (
+        f"{tid} SPEC.invalid_split_payloads must match validate_split_payload override"
+    )
+    for bad_split in spec.invalid_split_payloads:
+        valid_single = model_cls.model_validate(bad_split)
+        with pytest.raises(ValueError):
+            valid_single.validate_split_payload()
 
     str_targets: set[str] = set()
 
