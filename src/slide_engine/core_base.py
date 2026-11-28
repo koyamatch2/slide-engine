@@ -28,7 +28,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
-from pptx.util import Inches, Length, Pt
+from pptx.util import Centipoints, Inches, Length, Pt
 
 if TYPE_CHECKING:
     from pptx.chart.chart import Chart
@@ -425,7 +425,7 @@ def _configure_font(
             parse_xml(f'<a:{tag} {nsdecls("a")} typeface="{typeface}"/>'),
             *_R_PR_POST_FONT_TAGS,
         )
-    font.size = Pt(font_pt)
+    font.size = Centipoints(round(font_pt * 100))
     font.color.rgb = _rgb(color)
     font.bold = bold
 

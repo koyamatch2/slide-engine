@@ -17,7 +17,7 @@ from typing import Any, Final, cast
 import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
-from pptx.util import Inches, Length, Pt
+from pptx.util import Inches, Length
 from pydantic import TypeAdapter, ValidationError
 
 from slide_engine import controller, devtools
@@ -55,15 +55,17 @@ TEMPLATE_REGISTRY: Final[Mapping[str, TemplateSpec]] = get_template_registry()
 
 EMU_TOL: Final[int] = 1
 METAMORPHIC_LONG_TEXT_LEN: Final[int] = 300
-ALLOWED_FONT_SIZES: Final[frozenset[Length]] = frozenset(
-    Length(Pt(pt)) for pt in SlideMaster.ALLOWED_FONT_PTS
-)
 MODE_SPLITS: Final[Mapping[devtools.LayoutMode, tuple[tuple[int, int], int] | None]] = {
     "single": None,
     "split_wide": (SPLIT_RATIO_WEIGHTS["60:40"], 0),
     "split_half": (SPLIT_RATIO_WEIGHTS["50:50"], 1),
     "split_narrow": (SPLIT_RATIO_WEIGHTS["60:40"], 1),
 }
+VARIANT_CASES: Final[tuple[tuple[str, int], ...]] = tuple(
+    (tid, v_idx)
+    for tid in sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key)
+    for v_idx in range(len(TEMPLATE_REGISTRY[tid].variant_payloads))
+)
 
 
 # ======================================================================
@@ -71,25 +73,36 @@ MODE_SPLITS: Final[Mapping[devtools.LayoutMode, tuple[tuple[int, int], int] | No
 # ======================================================================
 
 
+def _imports_from_import(node: ast.Import) -> list[str]:
+    imports: list[str] = []
+    for alias in node.names:
+        if alias.name == "slide_engine" or alias.name.startswith("slide_engine."):
+            imports.append(alias.name.removeprefix("slide_engine."))
+        elif alias.name.startswith("importlib"):
+            imports.append("importlib")
+    return imports
+
+
+def _imports_from_import_from(node: ast.ImportFrom) -> list[str]:
+    mod = node.module or ""
+    if mod.startswith("slide_engine."):
+        return [mod.removeprefix("slide_engine.")]
+    if mod.startswith("importlib"):
+        return ["importlib"]
+    if node.level > 0 and mod:
+        return [mod]
+    if mod == "slide_engine" or node.level > 0:
+        return [alias.name for alias in node.names]
+    return []
+
+
 def _extract_internal_imports(tree: ast.AST) -> list[str]:
     imports: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "slide_engine" or alias.name.startswith("slide_engine."):
-                    imports.append(alias.name.removeprefix("slide_engine."))
-                elif alias.name.startswith("importlib"):
-                    imports.append("importlib")
+            imports.extend(_imports_from_import(node))
         elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            if mod.startswith("slide_engine."):
-                imports.append(mod.removeprefix("slide_engine."))
-            elif mod.startswith("importlib"):
-                imports.append("importlib")
-            elif node.level > 0 and mod:
-                imports.append(mod)
-            elif mod == "slide_engine" or node.level > 0:
-                imports.extend(alias.name for alias in node.names)
+            imports.extend(_imports_from_import_from(node))
     return imports
 
 
@@ -139,76 +152,112 @@ def _overlaps(a: Any, b: Any) -> bool:
     return not (sep_h or sep_v)
 
 
-def _collect_font_sizes(shapes: Sequence[Any], tid: str) -> list[Length]:
-    tfs = [s.text_frame for s in shapes if s.has_text_frame]
-    chart_fonts: list[Any] = []
+def _chart_fonts(chart: Any) -> list[Any]:
+    fonts = [chart.font, chart.category_axis.tick_labels.font]
+    if chart.value_axis.visible:
+        fonts.append(chart.value_axis.tick_labels.font)
+    if chart.has_legend:
+        fonts.append(chart.legend.font)
+    return fonts
+
+
+def _text_frame_fonts(tf: Any) -> list[Any]:
+    fonts: list[Any] = []
+    for p in tf.paragraphs:
+        if not p.text.strip():
+            continue
+        fonts.append(p.font)
+        for run in p.runs:
+            if run.text.strip() and (len(p.runs) > 1 or run.font.size is not None):
+                fonts.append(run.font)
+    return fonts
+
+
+def _observe_fonts(shapes: Sequence[Any]) -> list[Any]:
+    fonts: list[Any] = []
     for s in shapes:
-        if getattr(s, "has_table", False):
-            tfs.extend(cell.text_frame for row in s.table.rows for cell in row.cells)
-        elif getattr(s, "has_chart", False):
-            chart = s.chart
-            chart_fonts.extend((chart.font, chart.category_axis.tick_labels.font))
-            if chart.value_axis.visible:
-                chart_fonts.append(chart.value_axis.tick_labels.font)
-            if chart.has_legend:
-                chart_fonts.append(chart.legend.font)
-    sizes: list[Length] = []
-    for tf in tfs:
-        for p in tf.paragraphs:
-            if p.text.strip():
-                assert isinstance(p.font.size, Length) and p.font.size in ALLOWED_FONT_SIZES, tid
-                assert p.font.name == SlideMaster.FONT_FAMILY_SECONDARY, tid
-                for run in p.runs:
-                    if run.text.strip() and (len(p.runs) > 1 or run.font.size is not None):
-                        assert (
-                            isinstance(run.font.size, Length)
-                            and run.font.size in ALLOWED_FONT_SIZES
-                        ), tid
-                        assert run.font.name == SlideMaster.FONT_FAMILY_SECONDARY, tid
-                sizes.append(p.font.size)
-    for font in chart_fonts:
-        assert isinstance(font.size, Length) and font.size in ALLOWED_FONT_SIZES, tid
-        assert font.name == SlideMaster.FONT_FAMILY_SECONDARY, tid
-        sizes.append(font.size)
-    return sizes
+        if s.has_text_frame:
+            fonts.extend(_text_frame_fonts(s.text_frame))
+        if s.has_table:
+            for row in s.table.rows:
+                for cell in row.cells:
+                    fonts.extend(_text_frame_fonts(cell.text_frame))
+        elif s.has_chart:
+            fonts.extend(_chart_fonts(s.chart))
+    return fonts
 
 
-def _assert_shapes_and_typography(
+def _is_valid_font_token(font: Any) -> bool:
+    size = font.size
+    return (
+        isinstance(size, Length)
+        and int(size) % 127 == 0
+        and (size.centipoints / 100) in SlideMaster.ALLOWED_FONT_PTS
+        and bool(font.name == SlideMaster.FONT_FAMILY_SECONDARY)
+    )
+
+
+def _assert_typography(shapes: Sequence[Any], tid: str) -> None:
+    fonts = _observe_fonts(shapes)
+    assert fonts, f"No typography observed in {tid}"
+    bad = [(f.name, f.size) for f in fonts if not _is_valid_font_token(f)]
+    assert not bad, f"Invalid font token in {tid}: {bad}"
+
+
+def _assert_geometry(
     shapes: Sequence[Any],
     container: BoundingBox,
     tid: str,
     ctx: str,
-) -> list[Length]:
-    text_shapes, data_shapes, bg_shapes = [], [], []
-    for idx, shape in enumerate(shapes):
-        assert _contains(container, shape), f"Overhang in {tid} ({ctx}):{idx}"
-        if getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip():
-            text_shapes.append(shape)
-        elif getattr(shape, "has_chart", False) or getattr(shape, "has_table", False):
-            data_shapes.append(shape)
-        else:
-            bg_shapes.append(shape)
+) -> None:
+    overhangs = [idx for idx, s in enumerate(shapes) if not _contains(container, s)]
+    assert not overhangs, f"Overhang in {tid} ({ctx}):{overhangs[0]}"
+    text_shapes = [
+        (i, s) for i, s in enumerate(shapes) if s.has_text_frame and s.text_frame.text.strip()
+    ]
+    data_shapes = [(i, s) for i, s in enumerate(shapes) if s.has_chart or s.has_table]
+    non_bg = {i for i, _ in text_shapes} | {i for i, _ in data_shapes}
+    bg_shapes = [(i, s) for i, s in enumerate(shapes) if i not in non_bg]
 
     for group, label in ((text_shapes, "Textboxes"), (bg_shapes, "Background shapes")):
-        for s1, s2 in combinations(group, 2):
-            assert not _overlaps(s1, s2), f"{label} overlap in {tid} ({ctx})"
-    for d in data_shapes:
-        for other in shapes:
-            assert other is d or not _overlaps(d, other), f"Data overlap in {tid} ({ctx})"
-    for t in text_shapes:
-        for bg in bg_shapes:
-            if _overlaps(t, bg):
-                assert _contains(bg, t), f"Textbox collides with card border in {tid} ({ctx})"
+        overlaps = [(i1, i2) for (i1, s1), (i2, s2) in combinations(group, 2) if _overlaps(s1, s2)]
+        assert not overlaps, f"{label} overlap in {tid} ({ctx}): {overlaps}"
+    data_overlaps = [
+        (di, oi)
+        for di, d in data_shapes
+        for oi, other in enumerate(shapes)
+        if oi != di and _overlaps(d, other)
+    ]
+    assert not data_overlaps, f"Data overlap in {tid} ({ctx}): {data_overlaps}"
+    card_collisions = [
+        (ti, bi)
+        for ti, t in text_shapes
+        for bi, bg in bg_shapes
+        if _overlaps(t, bg) and not _contains(bg, t)
+    ]
+    assert not card_collisions, (
+        f"Textbox collides with card border in {tid} ({ctx}): {card_collisions}"
+    )
 
-    return _collect_font_sizes(shapes, tid)
 
-
-def _raises_split_error(spec: TemplateSpec) -> bool:
+def _split_eligible(spec: TemplateSpec, raw: Mapping[str, Any]) -> bool:
     try:
-        spec.payload_type.model_validate(spec.sample_payload).validate_split_payload()
+        spec.payload_type.model_validate(raw).validate_split_payload()
     except ValueError:
-        return True
-    return False
+        return False
+    return True
+
+
+def _render_shapes(
+    prs: Any,
+    spec: TemplateSpec,
+    render_fn: Callable[..., None],
+    raw: Mapping[str, Any],
+    box: BoundingBox,
+) -> list[Any]:
+    slide = controller.add_clean_slide(prs)
+    render_fn(slide, spec.payload_type.model_validate(raw), box)
+    return list(slide.shapes)
 
 
 def _assert_table_ooxml_schema(prs: Any, ctx: str) -> None:
@@ -510,8 +559,8 @@ def test_chart_bar_clustered_axis_crosses_ooxml_contract() -> None:
     assert val_crosses is None or val_crosses.attrib.get("val") != "max"
 
 
-def test_models_and_slide_definition_fail_fast_contracts() -> None:
-    """Verify SafeText, FiniteFloat, SlideDefinition, and TemplateSpec boundary contracts."""
+def test_primitive_type_fail_fast_contracts() -> None:
+    """Verify SafeText and FiniteFloat boundary contracts."""
     adapter: TypeAdapter[str] = TypeAdapter(SafeText)
     for bad in ("\u2028 \u2029 \x85", "A" * (MAX_TEXT_LEN + 1)):
         with pytest.raises(ValidationError):
@@ -526,6 +575,9 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
     with pytest.raises(ValidationError):
         ff_adapter.validate_json("1" + "0" * 400)
 
+
+def test_slide_definition_fail_fast_contracts() -> None:
+    """Verify SlideDefinition unknown template short-circuit and layout correlation contracts."""
     with pytest.raises(ValidationError) as unknown_tid_exc:
         SlideDefinition.model_validate(
             {"template_id": "UNKNOWN-99", "title": "T", "lead": "L", "payload": {"bad": 1}}
@@ -553,7 +605,9 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_takeaway
     )
     split_restricted_tid = next(
-        tid for tid in split_tids if _raises_split_error(TEMPLATE_REGISTRY[tid])
+        tid
+        for tid in split_tids
+        if not _split_eligible(TEMPLATE_REGISTRY[tid], TEMPLATE_REGISTRY[tid].sample_payload)
     )
     base_split = {
         "template_id": split_tids[0],
@@ -635,10 +689,18 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
         with pytest.raises(ValidationError):
             SlideDefinition.model_validate(bad_slide)
 
-    hdr_spec = TEMPLATE_REGISTRY[hdr_tid]
-    no_hdr_spec = TEMPLATE_REGISTRY[no_hdr_tid]
-    no_split_spec = TEMPLATE_REGISTRY[no_split_tid]
+
+def test_template_spec_fail_fast_contracts() -> None:
+    """Verify TemplateSpec deep immutability, sample validation, and flag correlation contracts."""
+    hdr_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.supports_split)
+    no_hdr_spec = next(s for s in TEMPLATE_REGISTRY.values() if not s.renders_header)
+    no_split_spec = next(s for s in TEMPLATE_REGISTRY.values() if not s.supports_split)
     sec_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.secondary_sample_payload is not None)
+    split_restricted_spec = next(
+        s
+        for s in TEMPLATE_REGISTRY.values()
+        if s.supports_split and not _split_eligible(s, s.sample_payload)
+    )
     with pytest.raises(TypeError):
         hdr_spec.sample_payload["__mutated__"] = 1  # type: ignore[index]
     nested_map = next(
@@ -653,7 +715,6 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
         nested_map["__mutated__"] = 1  # type: ignore[index]
     for spec in TEMPLATE_REGISTRY.values():
         spec.validate_samples()
-    split_restricted_spec = TEMPLATE_REGISTRY[split_restricted_tid]
     with pytest.raises(ValueError):
         TemplateSpec.model_validate(
             {
@@ -754,7 +815,8 @@ def test_standard_frame_geometry_and_typography() -> None:
         "出典: 社内試算 (2026年11月)",
     )
     shapes: list[Any] = list(slide.shapes)
-    assert _assert_shapes_and_typography(shapes, canvas, "CORE-COMMON", "frame")
+    _assert_geometry(shapes, canvas, "CORE-COMMON", "frame")
+    _assert_typography(shapes, "CORE-COMMON")
     assert _contains(canvas, body_box)
     assert all(not _overlaps(shape, body_box) for shape in shapes)
 
@@ -767,7 +829,8 @@ def test_standard_frame_geometry_and_typography() -> None:
         takeaway="次アクション：クラウド基盤へ開発投資の60%を集中配分する",
     )
     tk_shapes: list[Any] = list(tk_slide.shapes)
-    assert _assert_shapes_and_typography(tk_shapes, canvas, "CORE-COMMON", "frame_takeaway")
+    _assert_geometry(tk_shapes, canvas, "CORE-COMMON", "frame_takeaway")
+    _assert_typography(tk_shapes, "CORE-COMMON")
     assert _contains(canvas, tk_body)
     assert tk_body.height < body_box.height
     assert all(not _overlaps(shape, tk_body) for shape in tk_shapes)
@@ -815,8 +878,8 @@ def test_standard_frame_geometry_and_typography() -> None:
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
-def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
-    """Verify 1 EMU containment, 2D non-overlap, token-only typography, and font invariance."""
+def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
+    """Verify 1 EMU containment, 2D non-overlap, token typography, and font invariance per mode."""
     spec = TEMPLATE_REGISTRY[tid]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
     prs = controller.create_presentation()
@@ -824,48 +887,59 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
         r.field_path for r in devtools.collect_all_rules() if r.template_id == tid
     )
 
-    def _render_check(raw: Mapping[str, Any], box: BoundingBox, ctx: str) -> None:
-        slide = controller.add_clean_slide(prs)
-        render_fn(slide, spec.payload_type.model_validate(raw), box)
-        _assert_shapes_and_typography(list(slide.shapes), box, tid, ctx)
-
-    def _render_font_sizes(raw: Mapping[str, Any], box: BoundingBox) -> list[Length]:
-        slide = controller.add_clean_slide(prs)
-        render_fn(slide, spec.payload_type.model_validate(raw), box)
-        return _collect_font_sizes(list(slide.shapes), tid)
-
     for mode in devtools.modes_for_spec(spec):
         box = _pane_box(spec, mode)
         raw_base = spec.sample_payload if mode == "single" else spec.effective_secondary_payload
-        _render_check(raw_base, box, f"{mode}:base")
-        char_1 = _map_text_fields(raw_base, text_paths, lambda _p, _v: "A")
-        if sizes_1 := _render_font_sizes(char_1, box):
-            char_300 = _map_text_fields(
-                char_1, text_paths, lambda _p, ch: ch * METAMORPHIC_LONG_TEXT_LEN
-            )
-            assert sizes_1 == _render_font_sizes(char_300, box), f"Font drift in {tid} ({mode})"
-        if spec.supports_takeaway:
-            _render_check(raw_base, _pane_box(spec, mode, with_takeaway=True), f"{mode}:takeaway")
+        shapes = _render_shapes(prs, spec, render_fn, raw_base, box)
+        _assert_geometry(shapes, box, tid, f"{mode}:base")
+        _assert_typography(shapes, tid)
 
-    for v_idx, raw_variant in enumerate(spec.variant_payloads):
-        v_modes: list[devtools.LayoutMode] = ["single"]
-        if spec.supports_split:
-            try:
-                spec.payload_type.model_validate(raw_variant).validate_split_payload()
-            except ValueError:
-                pass
-            else:
-                v_modes.append("split_half")
-                if spec.supports_narrow_pane:
-                    v_modes.append("split_narrow")
-        for v_mode in v_modes:
-            _render_check(raw_variant, _pane_box(spec, v_mode), f"variant[{v_idx}]:{v_mode}")
-            if spec.supports_takeaway:
-                _render_check(
-                    raw_variant,
-                    _pane_box(spec, v_mode, with_takeaway=True),
-                    f"variant[{v_idx}]:{v_mode}:takeaway",
-                )
+        char_1 = _map_text_fields(raw_base, text_paths, lambda _p, _v: "A")
+        shapes_1 = _render_shapes(prs, spec, render_fn, char_1, box)
+        _assert_typography(shapes_1, tid)
+        char_300 = _map_text_fields(
+            char_1, text_paths, lambda _p, ch: ch * METAMORPHIC_LONG_TEXT_LEN
+        )
+        shapes_300 = _render_shapes(prs, spec, render_fn, char_300, box)
+        _assert_typography(shapes_300, tid)
+        assert [f.size for f in _observe_fonts(shapes_1)] == [
+            f.size for f in _observe_fonts(shapes_300)
+        ], f"Font drift in {tid} ({mode})"
+
+        if spec.supports_takeaway:
+            tk_box = _pane_box(spec, mode, with_takeaway=True)
+            tk_shapes = _render_shapes(prs, spec, render_fn, raw_base, tk_box)
+            _assert_geometry(tk_shapes, tk_box, tid, f"{mode}:takeaway")
+            _assert_typography(tk_shapes, tid)
+
+
+@pytest.mark.parametrize(
+    ("tid", "v_idx"),
+    VARIANT_CASES,
+    ids=[f"{tid}-v{v_idx}" for tid, v_idx in VARIANT_CASES],
+)
+def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
+    """Verify 1 EMU containment, 2D non-overlap, and token typography per variant payload."""
+    spec = TEMPLATE_REGISTRY[tid]
+    raw_variant = spec.variant_payloads[v_idx]
+    render_fn = controller.build_dynamic_dispatch_table()[tid]
+    prs = controller.create_presentation()
+
+    v_modes: list[devtools.LayoutMode] = ["single"]
+    if spec.supports_split and _split_eligible(spec, raw_variant):
+        v_modes.append("split_half")
+        if spec.supports_narrow_pane:
+            v_modes.append("split_narrow")
+    for v_mode in v_modes:
+        box = _pane_box(spec, v_mode)
+        shapes = _render_shapes(prs, spec, render_fn, raw_variant, box)
+        _assert_geometry(shapes, box, tid, f"variant[{v_idx}]:{v_mode}")
+        _assert_typography(shapes, tid)
+        if spec.supports_takeaway:
+            tk_box = _pane_box(spec, v_mode, with_takeaway=True)
+            tk_shapes = _render_shapes(prs, spec, render_fn, raw_variant, tk_box)
+            _assert_geometry(tk_shapes, tk_box, tid, f"variant[{v_idx}]:{v_mode}:takeaway")
+            _assert_typography(tk_shapes, tid)
 
 
 @pytest.mark.parametrize(
@@ -882,9 +956,9 @@ def test_example_decks_schema_validity(deck_path: Path) -> None:
             Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT
         )
         for idx, (sdef, slide) in enumerate(zip(deck.slides, prs.slides, strict=True), start=1):
-            _assert_shapes_and_typography(
-                list(slide.shapes), canvas, sdef.template_id, f"{deck_path.name}#{idx}"
-            )
+            slide_shapes = list(slide.shapes)
+            _assert_geometry(slide_shapes, canvas, sdef.template_id, f"{deck_path.name}#{idx}")
+            _assert_typography(slide_shapes, sdef.template_id)
         _assert_table_ooxml_schema(prs, deck_path.name)
 
 

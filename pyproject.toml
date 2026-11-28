@@ -33,6 +33,7 @@ select = [
     "E", "W", "F", "I", "UP", "B", "C90", "TID251", "SLF001",
     "ARG", "PLR2004", "SIM", "PIE", "RET",
     "PLR0913", "PLR0912", "PLR0915", "TRY301",
+    "PGH004", "RUF100",
 ]
 ignore = ["E501"]
 
@@ -41,11 +42,14 @@ max-args = 6
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pptx.dml.color.RGBColor" = { msg = "Use SlideMaster.COLORS from slide_engine.core_base instead." }
+"pptx.util.Centipoints" = { msg = "Use SlideMaster.FONT_PT_* tokens and ShapeBuilder primitives from slide_engine.core_base instead." }
 "pptx.util.Pt" = { msg = "Use SlideMaster.FONT_PT_* tokens and ShapeBuilder primitives from slide_engine.core_base instead." }
 
 [tool.ruff.lint.per-file-ignores]
+# SlideMaster トークンおよび python-pptx / OOXML 低レベル操作の SSOT 所有者のため許可。
 "src/slide_engine/core_base.py" = ["TID251", "SLF001"]
-"tests/*" = ["TID251", "C901", "PLR0912", "PLR0913", "PLR0915", "PLR2004"]
+# 期待値リテラルのみ免除。複雑度系ルール（C901/PLR0912/PLR0913/PLR0915）や広域免除・ignore の追加、上限閾値の引き上げは禁止（AGENTS.md §4）。
+"tests/*" = ["PLR2004"]
 
 [tool.mypy]
 python_version = "3.12"
