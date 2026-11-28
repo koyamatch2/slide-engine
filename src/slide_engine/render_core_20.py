@@ -240,7 +240,6 @@ def _render_step_chevron(
         )
     style = CardStyle(
         bg_color=bg_color,
-        border_color=None,
         pad_x=(PENTAGON_PAD_LEFT if idx == 0 else CHEVRON_PAD_SIDE, CHEVRON_PAD_SIDE),
         pad_y=CHEVRON_PAD_Y,
         shape_type=MSO_SHAPE.PENTAGON if idx == 0 else MSO_SHAPE.CHEVRON,

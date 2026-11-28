@@ -13,7 +13,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from itertools import combinations, pairwise
 from pathlib import Path
-from typing import Any, Final, TypeAliasType, get_args
+from typing import Any, Final, TypeAliasType, cast, get_args
 
 import pytest
 from pptx import Presentation
@@ -443,8 +443,22 @@ def test_core_base_fail_fast_contracts() -> None:
             (("S1", (float("nan"),)),),
             ChartStyle(),
         ),
+        lambda: CardStyle(pad_x=Length(-1)),
         lambda: ChartStyle(data_label_mode="highlight_only"),
         lambda: ChartStyle(highlight_series_index=-1),
+        lambda: ChartStyle(percent_decimals=cast(Any, 2)),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_STACKED_100,
+            ("A",),
+            (("S1", (-1.0,)),),
+            ChartStyle(),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_STACKED_100,
+            ("A",),
+            (("S1", (0.0,)),),
+            ChartStyle(),
+        ),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             ("A",),

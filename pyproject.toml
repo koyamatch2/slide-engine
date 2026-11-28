@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "slide-engine"
-version = "3.0.0"
+version = "4.0.0"
 description = "Production-grade automated PowerPoint generation engine"
 readme = "README.md"
 requires-python = ">=3.12"
