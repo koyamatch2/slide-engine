@@ -165,7 +165,7 @@ SPEC = TemplateSpec(
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**ランキング整列とハイライト整合:** 時系列以外の項目比較（部門・競合・施策別等）は原則として数値の降順（上から大→小）に並べ替え、1 系列の特定項目を強調する場合は `highlight_category_index`、複数系列で 1 系列を主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
-        "**異単位混載の禁止:** 単位・桁数が異なる系列の同一チャート混載は厳禁とする（左右分割で別チャートに分離するか、2軸複合グラフが必要な場合は `CORE-50` ガイド枠へ誘導せよ）。",
+        "**異単位混載の禁止:** 単位・桁数が異なる系列の同一チャート混載は厳禁とする（左右分割で別チャートに分離するか、2軸複合グラフが必要な場合はガイド枠テンプレートへ誘導せよ）。",
     ),
     variant_payloads=(_VARIANT_SINGLE_BAR, _VARIANT_DUAL_BAR),
 )

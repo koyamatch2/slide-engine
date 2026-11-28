@@ -80,6 +80,15 @@ def _validate_template_id(value: str) -> str:
     return value
 
 
+def _freeze_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(v) for v in value)
+    return value
+
+
+type FrozenMapping = Annotated[Mapping[str, Any], AfterValidator(_freeze_value)]
 type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
 type SafeText = Annotated[
     str,
@@ -101,6 +110,11 @@ class StrictModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False, strict=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_mapping_proxy(cls, value: Any) -> Any:
+        return dict(value) if isinstance(value, MappingProxyType) else value
+
 
 class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
@@ -115,15 +129,15 @@ class TemplateSpec(StrictModel):
     payload_type: type[BasePayload]
     description: SafeText
     summary_ja: SafeText
-    sample_payload: Mapping[str, Any]
+    sample_payload: FrozenMapping
     supports_split: bool = True
     supports_narrow_pane: bool = False
     supports_takeaway: bool = False
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
-    secondary_sample_payload: Mapping[str, Any] | None = None
+    secondary_sample_payload: FrozenMapping | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()
-    variant_payloads: ImmutableSeq[Mapping[str, Any]] = ()
+    variant_payloads: ImmutableSeq[FrozenMapping] = ()
     sample_footnote: SafeText | None = None
 
     @property
@@ -137,7 +151,7 @@ class TemplateSpec(StrictModel):
 
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
-        """Enforce lightweight structural consistency on declared plugin metadata."""
+        """Enforce structural consistency and fail-fast payload validity on declared plugin metadata."""
         if not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
@@ -150,6 +164,11 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_takeaway requires renders_header=True.")
         if not self.renders_header and self.sample_footnote is not None:
             raise ValueError("sample_footnote requires renders_header=True.")
+        self.payload_type.model_validate(self.sample_payload)
+        if self.secondary_sample_payload is not None:
+            self.payload_type.model_validate(self.secondary_sample_payload).validate_split_payload()
+        for variant in self.variant_payloads:
+            self.payload_type.model_validate(variant)
         return self
 
 

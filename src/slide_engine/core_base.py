@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -70,6 +71,14 @@ def _pad_pair(pad_x: Length | tuple[Length, Length]) -> tuple[Length, Length]:
     return Length(_emu(left, min_val=0)), Length(_emu(right, min_val=0))
 
 
+def _partition_emus(total: int, weights: Sequence[int], gap: int) -> list[int]:
+    avail = total - gap * (len(weights) - 1)
+    w_sum = sum(weights)
+    parts = [(avail * w) // w_sum for w in weights]
+    parts[-1] += avail - sum(parts)
+    return parts
+
+
 # ======================================================================
 # Geometry & Design Tokens (SSOT)
 # ======================================================================
@@ -122,10 +131,7 @@ class BoundingBox:
             "split_horizontal_weights requires non-empty positive integer weights.",
         )
         gx = _emu(gap_x, min_val=0)
-        avail_w = int(self.width) - gx * (len(weights) - 1)
-        w_sum = sum(weights)
-        col_ws = [(avail_w * w) // w_sum for w in weights]
-        col_ws[-1] += avail_w - sum(col_ws)
+        col_ws = _partition_emus(int(self.width), weights, gx)
         boxes: list[BoundingBox] = []
         x_cur = int(self.left)
         for cw in col_ws:
@@ -153,13 +159,17 @@ class BoundingBox:
         """Compute sub-bounding boxes for a regular grid in row-major order."""
         _require(rows > 0 and cols > 0, "sub_grid rows and cols must be positive.")
         gx, gy = _emu(gap_x, min_val=0), _emu(gap_x if gap_y is None else gap_y, min_val=0)
-        cw = Length(int((self.width - gx * (cols - 1)) / cols))
-        ch = Length(int((self.height - gy * (rows - 1)) / rows))
-        return [
-            BoundingBox(Length(self.left + c * (cw + gx)), Length(self.top + r * (ch + gy)), cw, ch)
-            for r in range(rows)
-            for c in range(cols)
-        ]
+        col_ws = _partition_emus(int(self.width), (1,) * cols, gx)
+        row_hs = _partition_emus(int(self.height), (1,) * rows, gy)
+        boxes: list[BoundingBox] = []
+        y_cur = int(self.top)
+        for rh in row_hs:
+            x_cur = int(self.left)
+            for cw in col_ws:
+                boxes.append(BoundingBox(Length(x_cur), Length(y_cur), Length(cw), Length(rh)))
+                x_cur += cw + gx
+            y_cur += rh + gy
+        return boxes
 
     def center_vertical(self, max_height: Length) -> BoundingBox:
         """Return a vertically centered sub-box clamped to at most max_height."""
@@ -303,7 +313,7 @@ class SlideMaster:
 
 _OOXML_BULLET_SIZE_PCT: Final[str] = "100000"
 _OOXML_LANG: Final[str] = "ja-JP"
-_SLIDE_NUM_FIELD_ID: Final[str] = "{B6F15528-F159-4107-2D45-C7B5E268A3E5}"
+_SLIDE_NUM_NAMESPACE: Final[uuid.UUID] = uuid.UUID("b6f15528-f159-4107-2d45-c7b5e268a3e5")
 _P_PR_POST_BULLET_TAGS: Final[tuple[str, ...]] = ("a:tabLst", "a:defRPr", "a:extLst")
 _R_PR_POST_FONT_TAGS: Final[tuple[str, ...]] = (
     "a:sym",
@@ -976,8 +986,11 @@ class ShapeBuilder:
         _configure_font(p.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
         fld_rpr = copy.deepcopy(p.font._element)
         fld_rpr.tag = qn("a:rPr")
+        fld_id = (
+            f"{{{str(uuid.uuid5(_SLIDE_NUM_NAMESPACE, f'slidenum:{slide.slide_id}')).upper()}}}"
+        )
         fld = parse_xml(
-            f'<a:fld {nsdecls("a")} id="{_SLIDE_NUM_FIELD_ID}" type="slidenum"><a:t>‹#›</a:t></a:fld>'
+            f'<a:fld {nsdecls("a")} id="{fld_id}" type="slidenum"><a:t>‹#›</a:t></a:fld>'
         )
         fld.insert(0, fld_rpr)
         p._p.insert_element_before(fld, "a:endParaRPr")

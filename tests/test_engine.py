@@ -237,7 +237,11 @@ def _minimal_deck_json() -> bytes:
     if spec.renders_header:
         slide["title"] = "検証タイトル"
         slide["lead"] = "検証リード文"
-    return json.dumps({"slides": [slide]}, ensure_ascii=False).encode("utf-8")
+    return (
+        PresentationDeck.model_validate({"slides": [slide]})
+        .model_dump_json(exclude_none=True)
+        .encode("utf-8")
+    )
 
 
 # ======================================================================
@@ -249,12 +253,15 @@ def test_architecture_dag_and_universal_purity() -> None:
     """Verify 4-layer DAG, zero CORE-XX leakage, and template registry bijection."""
     allowed_dag = {
         "core_base": frozenset(),
-        "models": frozenset({"core_base"}),
+        "models": frozenset({"core_base", "importlib"}),
         "controller": frozenset({"core_base", "models"}),
         "devtools": frozenset({"core_base", "models", "controller"}),
         "__main__": frozenset({"core_base", "models", "controller"}),
         "__init__": frozenset({"core_base", "models", "controller"}),
     }
+    forbidden_model_syms = frozenset(
+        {"get_template_registry", "SlideDefinition", "PresentationDeck", "TemplateId"}
+    )
     forbidden_tid_re = re.compile(r"^CORE-(?!COMMON$)[A-Z0-9]+$")
     expected_tids = {
         f"CORE-{p.stem.removeprefix('render_core_').upper()}"
@@ -268,15 +275,39 @@ def test_architecture_dag_and_universal_purity() -> None:
         is_plugin = py_file.stem.startswith("render_core_")
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for target_mod in _extract_internal_imports(tree):
-            if target_mod == "importlib" and not is_plugin:
-                continue
             allowed = (
                 frozenset({"core_base", "models"})
                 if is_plugin
                 else allowed_dag.get(py_file.stem, frozenset())
             )
             assert target_mod in allowed, f"DAG violation in {py_file.name}: {target_mod}"
-        if not is_plugin:
+        if is_plugin:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    assert all(a.name != "slide_engine.models" for a in node.names), (
+                        f"Bare models import forbidden in {py_file.name}"
+                    )
+                elif isinstance(node, ast.ImportFrom) and (
+                    node.module == "slide_engine.models"
+                    or (node.level > 0 and node.module == "models")
+                ):
+                    imported = {a.name for a in node.names}
+                    assert "*" not in imported and not (imported & forbidden_model_syms), (
+                        f"Deck-layer import in {py_file.name}: {imported & forbidden_model_syms}"
+                    )
+            own_tid = f"CORE-{py_file.stem.removeprefix('render_core_').upper()}"
+            allowed_plugin_tids = frozenset({"CORE-COMMON", own_tid})
+            bad_plugin_tids = [
+                tid
+                for n in ast.walk(tree)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                for tid in re.findall(r"CORE-[A-Z0-9]+", n.value)
+                if tid not in allowed_plugin_tids
+            ]
+            assert not bad_plugin_tids, (
+                f"Cross-template CORE-XX in {py_file.name}: {bad_plugin_tids}"
+            )
+        else:
             bad_tids = [
                 n.value
                 for n in ast.walk(tree)
@@ -563,15 +594,30 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
         with pytest.raises(ValidationError):
             SlideDefinition.model_validate(bad_slide)
 
+    hdr_spec = TEMPLATE_REGISTRY[hdr_tid]
     no_hdr_spec = TEMPLATE_REGISTRY[no_hdr_tid]
     no_split_spec = TEMPLATE_REGISTRY[no_split_tid]
     sec_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.secondary_sample_payload is not None)
+    with pytest.raises(TypeError):
+        hdr_spec.sample_payload["__mutated__"] = 1  # type: ignore[index]
+    nested_map = next(
+        v
+        for s in TEMPLATE_REGISTRY.values()
+        for seq in s.sample_payload.values()
+        if isinstance(seq, tuple)
+        for v in seq
+        if isinstance(v, Mapping)
+    )
+    with pytest.raises(TypeError):
+        nested_map["__mutated__"] = 1  # type: ignore[index]
     for base_spec, overrides in (
         (no_hdr_spec, {"renders_header": False, "supports_takeaway": True}),
         (no_hdr_spec, {"renders_header": False, "sample_footnote": "出典: テスト"}),
         (no_split_spec, {"supports_split": False, "supports_narrow_pane": True}),
         (no_split_spec, {"supports_split": False, "secondary_sample_payload": {"_alt": 1}}),
         (sec_spec, {"secondary_sample_payload": sec_spec.sample_payload}),
+        (hdr_spec, {"sample_payload": {"__invalid_field__": 1}}),
+        (hdr_spec, {"variant_payloads": ({"__invalid_field__": 1},)}),
     ):
         raw_spec: dict[str, Any] = {
             "payload_type": base_spec.payload_type,
@@ -658,6 +704,34 @@ def test_standard_frame_geometry_and_typography() -> None:
     assert _contains(canvas, tk_body)
     assert tk_body.height < body_box.height
     assert all(not _overlaps(shape, tk_body) for shape in tk_shapes)
+
+    grid_cells = SlideMaster.CONTENT_BOX.sub_grid(3, 3, Inches(0.1))
+    assert grid_cells[-1].right == SlideMaster.CONTENT_BOX.right
+    assert grid_cells[-1].bottom == SlideMaster.CONTENT_BOX.bottom
+
+    prs_dup = controller.create_presentation()
+    ShapeBuilder.add_slide_number(controller.add_clean_slide(prs_dup), SlideMaster.CONTENT_BOX)
+    a_ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    guid_re = re.compile(
+        r"^\{[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}\}$"
+    )
+
+    def _slidenum_ids(target_prs: Any) -> list[str]:
+        buf = io.BytesIO()
+        target_prs.save(buf)
+        with zipfile.ZipFile(buf) as zf:
+            names = sorted(n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n))
+            return [
+                fld.attrib["id"]
+                for name in names
+                for fld in ET.fromstring(zf.read(name)).findall(".//a:fld[@type='slidenum']", a_ns)
+            ]
+
+    slide_ids = _slidenum_ids(prs)
+    dup_ids = _slidenum_ids(prs_dup)
+    assert len(slide_ids) == 2 and slide_ids[0] != slide_ids[1]
+    assert all(guid_re.match(gid) for gid in slide_ids)
+    assert dup_ids == [slide_ids[0]]
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
