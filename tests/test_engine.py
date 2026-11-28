@@ -202,6 +202,7 @@ def _assert_pptx_openxml_invariants(prs: Any, ctx: str) -> None:
                     assert chart_r_pr.attrib.get("sz") in allowed_chart_sz, ctx
                     latin_el = chart_r_pr.find("a:latin", xml_ns)
                     ea_el = chart_r_pr.find("a:ea", xml_ns)
+                    cs_el = chart_r_pr.find("a:cs", xml_ns)
                     assert (
                         latin_el is not None
                         and latin_el.attrib.get("typeface") == SlideMaster.FONT_FAMILY_SECONDARY
@@ -209,6 +210,10 @@ def _assert_pptx_openxml_invariants(prs: Any, ctx: str) -> None:
                     assert (
                         ea_el is not None
                         and ea_el.attrib.get("typeface") == SlideMaster.FONT_FAMILY_PRIMARY
+                    ), ctx
+                    assert (
+                        cs_el is not None
+                        and cs_el.attrib.get("typeface") == SlideMaster.FONT_FAMILY_SECONDARY
                     ), ctx
                 if (bar_chart := root.find(".//c:barChart", xml_ns)) is not None:
                     grouping = bar_chart.find("c:grouping", xml_ns)
@@ -797,14 +802,15 @@ def test_plugin_dual_validation(tid: str) -> None:
     model_cls = spec.payload_type
     metas = devtools.extract_field_metadata(model_cls)
 
-    if _has_custom_validators(model_cls):
-        assert spec.invalid_payloads, (
-            f"{tid} defines custom validators without SPEC.invalid_payloads"
-        )
+    assert bool(spec.invalid_payloads) == _has_custom_validators(model_cls), (
+        f"{tid} SPEC.invalid_payloads must match custom validator presence"
+    )
     for bad_invalid in spec.invalid_payloads:
         with pytest.raises(ValidationError) as exc_info:
             model_cls.model_validate(bad_invalid)
-        assert any(err["type"] == "value_error" for err in exc_info.value.errors())
+        assert any(err["type"] == "value_error" for err in exc_info.value.errors()), (
+            f"{tid} invalid_payloads entry must trigger a custom validator value_error"
+        )
 
     str_targets: set[str] = set()
 
