@@ -171,6 +171,16 @@ SPEC = TemplateSpec(
         "**極小セグメントの衝突回避:** 5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。",
     ),
     variant_payloads=(_VARIANT_STACKED_BAR_ZERO, _VARIANT_COLUMN_GRADIENT_NONE),
+    invalid_payloads=(
+        {
+            **_VARIANT_COLUMN_GRADIENT_NONE,
+            "series": [
+                {"name": "新規獲得", "values": [0.0, 18.0]},
+                {"name": "既存更新", "values": [0.0, 52.0]},
+            ],
+        },
+        {**_PRIMARY_SAMPLE, "highlight_series_index": 1},
+    ),
 )
 
 CHART_TYPE_MAP: Final[Mapping[CompositionChartType, XL_CHART_TYPE]] = MappingProxyType(

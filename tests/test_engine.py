@@ -13,7 +13,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from itertools import combinations, pairwise
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, get_args
 
 import pytest
 from pptx import Presentation
@@ -182,6 +182,7 @@ def _assert_pptx_openxml_invariants(prs: Any, ctx: str) -> None:
         "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
     }
     allowed_fonts = {SlideMaster.FONT_FAMILY_PRIMARY, SlideMaster.FONT_FAMILY_SECONDARY}
+    allowed_chart_sz = {str(int(round(pt * 100))) for pt in SlideMaster.ALLOWED_FONT_PTS}
 
     def _border_sig(tc_pr: ET.Element, tag: str) -> tuple[dict[str, str], list[str]]:
         el = tc_pr.find(f"a:{tag}", xml_ns)
@@ -192,6 +193,23 @@ def _assert_pptx_openxml_invariants(prs: Any, ctx: str) -> None:
         for name in sorted(zf.namelist()):
             if name.startswith("ppt/charts/chart") and name.endswith(".xml"):
                 root = ET.fromstring(zf.read(name))
+                chart_rprs = (
+                    *root.findall(".//a:defRPr", xml_ns),
+                    *root.findall(".//a:rPr", xml_ns),
+                )
+                assert chart_rprs, ctx
+                for chart_r_pr in chart_rprs:
+                    assert chart_r_pr.attrib.get("sz") in allowed_chart_sz, ctx
+                    latin_el = chart_r_pr.find("a:latin", xml_ns)
+                    ea_el = chart_r_pr.find("a:ea", xml_ns)
+                    assert (
+                        latin_el is not None
+                        and latin_el.attrib.get("typeface") == SlideMaster.FONT_FAMILY_SECONDARY
+                    ), ctx
+                    assert (
+                        ea_el is not None
+                        and ea_el.attrib.get("typeface") == SlideMaster.FONT_FAMILY_PRIMARY
+                    ), ctx
                 if (bar_chart := root.find(".//c:barChart", xml_ns)) is not None:
                     grouping = bar_chart.find("c:grouping", xml_ns)
                     if grouping is not None and grouping.attrib.get("val") == "percentStacked":
@@ -732,6 +750,22 @@ def test_slide_definition_and_deck_rejections() -> None:
             )
 
     with pytest.raises(ValidationError):
+        TemplateSpec(
+            payload_type=sec_spec.payload_type,
+            description="DupInvalids",
+            summary_ja="重複異常系",
+            sample_payload=sec_spec.sample_payload,
+            invalid_payloads=({}, {}),
+        )
+
+    with pytest.raises(ValidationError) as unknown_tid_exc:
+        SlideDefinition.model_validate(
+            {"template_id": "UNKNOWN-99", "title": "T", "lead": "L", "payload": {"bad": 1}}
+        )
+    unknown_errs = unknown_tid_exc.value.errors()
+    assert len(unknown_errs) == 1 and unknown_errs[0]["loc"] == ("template_id",)
+
+    with pytest.raises(ValidationError):
         PresentationDeck.model_validate({"slides": []})
 
 
@@ -740,12 +774,37 @@ def test_slide_definition_and_deck_rejections() -> None:
 # ======================================================================
 
 
+def _has_custom_validators(model_cls: type[BaseModel]) -> bool:
+    decs = model_cls.__pydantic_decorators__
+    if decs.model_validators or decs.field_validators:
+        return True
+    for finfo in model_cls.model_fields.values():
+        stack: list[Any] = [finfo.annotation]
+        while stack:
+            ann = stack.pop()
+            if isinstance(ann, type) and issubclass(ann, BaseModel):
+                if _has_custom_validators(ann):
+                    return True
+            else:
+                stack.extend(get_args(ann))
+    return False
+
+
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY.keys(), key=natural_sort_key))
 def test_plugin_dual_validation(tid: str) -> None:
-    """Verify per-field SafeText rejection and 1000-char passthrough."""
+    """Verify per-field SafeText rejection, custom validator rejections, and 1000-char passthrough."""
     spec = TEMPLATE_REGISTRY[tid]
     model_cls = spec.payload_type
     metas = devtools.extract_field_metadata(model_cls)
+
+    if _has_custom_validators(model_cls):
+        assert spec.invalid_payloads, (
+            f"{tid} defines custom validators without SPEC.invalid_payloads"
+        )
+    for bad_invalid in spec.invalid_payloads:
+        with pytest.raises(ValidationError) as exc_info:
+            model_cls.model_validate(bad_invalid)
+        assert any(err["type"] == "value_error" for err in exc_info.value.errors())
 
     str_targets: set[str] = set()
 

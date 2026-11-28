@@ -103,6 +103,14 @@ SPEC = TemplateSpec(
     description="KPI Summary Cards",
     summary_ja="重要指標ビッグナンバー縦積み横長カード (2〜3枚／左バー異常値強調・単位統合・要因解説必須)",
     sample_payload={"metrics": _KPI_METRICS},
+    invalid_payloads=(
+        {
+            "metrics": [
+                {k: v for k, v in _KPI_METRICS[0].items() if k != "trend"},
+                _KPI_METRICS[1],
+            ]
+        },
+    ),
 )
 
 WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 2)

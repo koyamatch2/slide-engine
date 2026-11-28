@@ -197,6 +197,20 @@ SPEC = TemplateSpec(
         "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（index 0）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
     ),
     variant_payloads=(_VARIANT_BAR_HIGHLIGHT_ONLY, _VARIANT_SPARSE_COLUMN),
+    invalid_payloads=(
+        {
+            **_VARIANT_BAR_HIGHLIGHT_ONLY,
+            "categories": [f"項目{i}" for i in range(1, MAX_BAR_CATEGORIES + 2)],
+            "series": [
+                {"name": "増減率", "values": [float(i) for i in range(MAX_BAR_CATEGORIES + 1)]}
+            ],
+        },
+        {**_PRIMARY_SAMPLE, "data_label_mode": "all"},
+        {
+            **_VARIANT_SPARSE_COLUMN,
+            "series": [{"name": "導入数", "values": [120, 185, 240]}],
+        },
+    ),
 )
 
 CHART_TYPE_MAP: Final[Mapping[ChartType, XL_CHART_TYPE]] = MappingProxyType(

@@ -109,21 +109,27 @@ class BasePayload(StrictModel):
         """Enforce optional split-pane constraints when rendered in a horizontal split."""
 
 
+def _validate_unique_payloads(payloads: Sequence[Mapping[str, Any]], label: str) -> None:
+    """Reject duplicate mapping entries inside a template payload collection."""
+    seen: list[Mapping[str, Any]] = []
+    for idx, payload in enumerate(payloads):
+        if any(payload == prev for prev in seen):
+            raise ValueError(f"{label}[{idx}] duplicates an earlier entry.")
+        seen.append(payload)
+
+
 def _validate_variant_payloads(
     variants: Sequence[Mapping[str, Any]],
     sample: Mapping[str, Any],
     secondary: Mapping[str, Any] | None,
 ) -> None:
     """Reject variant payloads that duplicate sample, secondary, or earlier variant payloads."""
-    seen: list[Mapping[str, Any]] = []
+    _validate_unique_payloads(variants, "variant_payloads")
     for idx, variant in enumerate(variants):
         if variant == sample or (secondary is not None and variant == secondary):
             raise ValueError(
                 f"variant_payloads[{idx}] must differ from sample_payload and secondary_sample_payload."
             )
-        if any(variant == prev for prev in seen):
-            raise ValueError(f"variant_payloads[{idx}] duplicates an earlier variant.")
-        seen.append(variant)
 
 
 class TemplateSpec(StrictModel):
@@ -141,6 +147,7 @@ class TemplateSpec(StrictModel):
     secondary_sample_payload: Mapping[str, Any] | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()
     variant_payloads: ImmutableSeq[Mapping[str, Any]] = ()
+    invalid_payloads: ImmutableSeq[Mapping[str, Any]] = ()
     sample_footnote: SafeText | None = None
 
     @property
@@ -170,6 +177,7 @@ class TemplateSpec(StrictModel):
         _validate_variant_payloads(
             self.variant_payloads, self.sample_payload, self.secondary_sample_payload
         )
+        _validate_unique_payloads(self.invalid_payloads, "invalid_payloads")
         return self
 
 

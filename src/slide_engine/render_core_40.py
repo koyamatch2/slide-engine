@@ -147,6 +147,16 @@ SPEC = TemplateSpec(
     description="2x2 Matrix",
     summary_ja="縦軸・横軸（両極ラベル可変）付き4象限マトリクス (各象限1〜3点箇条書き・強調は最大1象限)",
     sample_payload=_SAMPLE_CORE40,
+    invalid_payloads=(
+        {
+            **_SAMPLE_CORE40,
+            "top_left": {**_SAMPLE_CORE40["top_left"], "is_highlighted": True},
+        },
+        {
+            **_SAMPLE_CORE40,
+            "bottom_left": {k: v for k, v in _SAMPLE_CORE40["bottom_left"].items() if k != "badge"},
+        },
+    ),
 )
 
 Y_AXIS_WIDTH: Final[Length] = Inches(1.180)

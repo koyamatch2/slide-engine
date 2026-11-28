@@ -150,6 +150,28 @@ SPEC = TemplateSpec(
                 {"label": "期末着地", "value": 12.35, "is_total": True},
             ],
         },
+        {
+            "unit": "億円",
+            "steps": [
+                {"label": "期首利益", "value": 100.0, "is_total": True},
+                {"label": "大型減損", "value": -95.0, "is_total": False},
+                {"label": "事業伸長", "value": 20.0, "is_total": False},
+                {"label": "期末着地", "value": 25.0, "is_total": True},
+            ],
+        },
+    ),
+    prompt_rules=(
+        "**数値単位の正規化と桁数抑制:** 各ステップの数値は適切な `unit`（`億円`・`百万円`・`千件`・`%` 等）で正規化し、表示ラベルが分割列で折り返し・溢れを起こさないよう原則整数部 4〜5 桁以内（最大 6 桁以内）のコンパクトな値に収めよ。",
+    ),
+    invalid_payloads=(
+        {
+            "unit": "億円",
+            "steps": [
+                {"label": "期首利益", "value": 10.0, "is_total": True},
+                {"label": "単価改善", "value": 2.0, "is_total": False},
+                {"label": "誤合計", "value": 15.0, "is_total": True},
+            ],
+        },
     ),
 )
 
@@ -473,24 +495,21 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
         slide, box, payload.unit, invert_polarity=payload.invert_polarity
     )
 
+    reserve_bottom_val = min_v < 0.0 or any(not step.is_upward for step in steps)
     lbl_top = Length(plot_box.bottom - LABEL_H)
     chart_top = Length(plot_box.top + VAL_H)
     chart_bottom = Length(lbl_top - CHART_GAP_Y - SlideMaster.RULE_THICKNESS)
-    plot_bottom = Length(chart_bottom - VAL_H) if min_v < 0.0 else chart_bottom
+    plot_bottom = Length(chart_bottom - VAL_H) if reserve_bottom_val else chart_bottom
     usable_h = Length(plot_bottom - chart_top)
 
     val_range = max_v - min_v
     scale = float(usable_h / val_range) if val_range > 0.0 else 0.0
     origin_y = chart_top if val_range > 0.0 else Length(chart_top + int(usable_h / _HALF_DIVISOR))
     bounds = (chart_top, plot_bottom)
-    zero_y = (
-        _clamp(
-            _value_to_y(0.0, max_v, scale, origin_y, bounds),
-            min_val=chart_top,
-            max_val=Length(plot_bottom - SlideMaster.RULE_THICKNESS),
-        )
-        if min_v < 0.0
-        else None
+    zero_y = _clamp(
+        _value_to_y(0.0, max_v, scale, origin_y, bounds),
+        min_val=chart_top,
+        max_val=plot_bottom,
     )
 
     gap_x = _clamp(SlideMaster.GRID_GAP, min_val=0, max_val=plot_box.width * MAX_GAP_X_RATIO)
@@ -504,11 +523,7 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
         ShapeBuilder.add_rect(slide, bar_box, step.bar_color)
         obstacles.append(bar_box)
 
-        val_y = (
-            bar_box.bottom
-            if not step.is_upward and bar_box.bottom + VAL_H <= chart_bottom
-            else Length(bar_box.top - VAL_H)
-        )
+        val_y = bar_box.bottom if not step.is_upward else Length(bar_box.top - VAL_H)
         val_box = BoundingBox(col.left, val_y, col.width, VAL_H)
         val_spec = ParagraphSpec(
             step.value_text,
@@ -537,13 +552,4 @@ def render_core_80(slide: Slide, payload: Core80Payload, box: BoundingBox) -> No
             ShapeBuilder.add_rect(slide, conn_box, "border")
             obstacles.append(conn_box)
 
-    if zero_y is not None:
-        _draw_zero_line(slide, active_box, zero_y, obstacles)
-    else:
-        ShapeBuilder.add_rect(
-            slide,
-            BoundingBox(
-                active_box.left, chart_bottom, active_box.width, SlideMaster.RULE_THICKNESS
-            ),
-            "text_muted",
-        )
+    _draw_zero_line(slide, active_box, zero_y, obstacles)

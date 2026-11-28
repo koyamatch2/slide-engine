@@ -81,13 +81,17 @@ git config core.hooksPath .githooks
 # 1. 開発ツールによる派生ファイル一括同期 (AIルール / sample_deck.json / READMEカタログ / 目視確認用PPTX)
 python -m slide_engine.devtools
 
-# 2. 厳格な静的型チェック (strict mode)
+# 2. 派生ファイルのゼロドリフト検査
+python -m slide_engine.devtools --check
+
+# 3. 厳格な静的型チェック (strict mode)
 mypy src tests
 
-# 3. リンター＆静的複雑度チェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下 等)
+# 4. リンター＆フォーマットチェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下 等)
 ruff check src tests
+ruff format --check src tests
 
-# 4. テストスイート＆6大システム不変条件・境界契約検証（DAG・Fail-Fast・幾何・ゼロドリフト等）の実行
+# 5. テストスイート＆6大システム不変条件・境界契約検証（DAG・Fail-Fast・幾何・ゼロドリフト等）の実行
 pytest tests/ -v
 ```
 
@@ -139,7 +143,7 @@ docker compose run --rm engine \
 生成完了時、**標準エラー出力（`STDERR`）** に以下の JSON ログが1行出力されます。
 
 ```json
-{"event": "deck_generation_summary", "total_slides": 12, "rendered_slides": 12, "duration_ms": 135.4}
+{"event": "deck_generation_summary", "total_slides": 19, "rendered_slides": 19, "duration_ms": 135.4}
 ```
 
 また、エンジン障害（Exit Code `2`）発生時には、障害原因の追跡用として単一行 JSON の障害テレメトリ（`event: "fatal_engine_error"`, `error_type`, `message`, `traceback`）が `STDERR` に出力されます。
@@ -217,10 +221,11 @@ python -m slide_engine.devtools
 2. 以下のコマンドでコード品質・テスト・差分ゼロ（`--check`）を検証します。
 
 ```bash
+python -m slide_engine.devtools --check
 mypy src tests
 ruff check src tests
+ruff format --check src tests
 pytest tests/ -v
-python -m slide_engine.devtools --check
 ```
 
 #### 手順4：コミットとプルリクエスト

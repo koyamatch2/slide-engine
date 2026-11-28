@@ -1141,6 +1141,7 @@ class ShapeBuilder:
         )
         chart = frame.chart
         chart.has_title = False
+        _configure_font(chart.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
         _style_chart_axes(chart, chart_type, has_negative=has_negative, number_format=number_format)
         _style_chart_series(chart, chart_type, style, series_colors)
         _style_chart_data_labels(
