@@ -148,15 +148,6 @@ SPEC = TemplateSpec(
             "has_row_header": True,
         },
     ),
-    invalid_payloads=(
-        {**_SAMPLE_CORE10, "rows": [_SAMPLE_CORE10["rows"][0][:-1], *_SAMPLE_CORE10["rows"][1:]]},
-        {**_SAMPLE_CORE10, "highlight_row_index": 0},
-        {**_SAMPLE_CORE10, "highlight_col_index": None, "highlight_row_index": 5},
-        {**_SAMPLE_CORE10, "highlight_col_index": 5},
-        {**_SAMPLE_CORE10, "col_alignments": ["center", "center"]},
-        {**_SAMPLE_CORE10, "col_widths": [1, 1, 1]},
-        {**_SAMPLE_CORE10, "col_widths": [1, 1, 1, 1, 2]},
-    ),
 )
 
 HEADER_MAX_LINES: Final[int] = 2

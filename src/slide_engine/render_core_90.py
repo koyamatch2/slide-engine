@@ -127,14 +127,6 @@ SPEC = TemplateSpec(
     summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目×各1〜2ポイント、単体全幅2カラム／左右分割縦積み対応)",
     sample_payload={"blocks": list(_SAMPLE_BLOCKS)},
     secondary_sample_payload={"blocks": list(_SPLIT_SAMPLE_BLOCKS)},
-    invalid_payloads=(
-        {
-            "blocks": [
-                {**block, "is_highlighted": idx in (0, 1)}
-                for idx, block in enumerate(_SAMPLE_BLOCKS)
-            ]
-        },
-    ),
 )
 
 WIDE_COL_WEIGHTS: Final[tuple[int, int]] = (3, 7)

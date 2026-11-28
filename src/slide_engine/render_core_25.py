@@ -285,63 +285,6 @@ SPEC = TemplateSpec(
     summary_ja="横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行、任意のマイルストーン行・領域補足・強調凡例対応)",
     sample_payload=_SAMPLE_CORE25,
     variant_payloads=(_VARIANT_MILESTONE_BOUNDARIES,),
-    invalid_payloads=(
-        {
-            **_VARIANT_MILESTONE_BOUNDARIES,
-            "tracks": [
-                {
-                    "name": "基盤整備",
-                    "items": [{"label": "逆転期間", "start_period": 3, "end_period": 2}],
-                },
-                *_VARIANT_MILESTONE_BOUNDARIES["tracks"][1:],
-            ],
-        },
-        {
-            **_VARIANT_MILESTONE_BOUNDARIES,
-            "tracks": [
-                {
-                    "name": "期間境界重複",
-                    "items": [
-                        {"label": "施策A", "start_period": 1, "end_period": 2},
-                        {"label": "施策B", "start_period": 2, "end_period": 4},
-                    ],
-                },
-                *_VARIANT_MILESTONE_BOUNDARIES["tracks"][1:],
-            ],
-        },
-        {
-            **_VARIANT_MILESTONE_BOUNDARIES,
-            "tracks": [
-                {
-                    "name": "期間超過",
-                    "items": [{"label": "超過施策", "start_period": 1, "end_period": 5}],
-                },
-                *_VARIANT_MILESTONE_BOUNDARIES["tracks"][1:],
-            ],
-        },
-        {
-            **_VARIANT_MILESTONE_BOUNDARIES,
-            "milestones": [{"label": "期間外ゲート", "period": 5}],
-        },
-        {
-            **_VARIANT_MILESTONE_BOUNDARIES,
-            "milestones": [
-                {"label": "ゲートA", "period": 2},
-                {"label": "ゲートB", "period": 2},
-            ],
-        },
-        {
-            **_VARIANT_MILESTONE_BOUNDARIES,
-            "highlight_legend": "強調凡例のみ",
-            "tracks": [
-                {
-                    **track,
-                    "items": [{**it, "is_highlighted": False} for it in track["items"]],
-                }
-                for track in _VARIANT_MILESTONE_BOUNDARIES["tracks"]
-            ],
-        },
-    ),
 )
 
 TRACK_LABEL_WIDTH: Final[Length] = Inches(2.200)

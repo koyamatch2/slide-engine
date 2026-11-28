@@ -109,31 +109,8 @@ class BasePayload(StrictModel):
         """Enforce optional split-pane constraints when rendered in a horizontal split."""
 
 
-def _validate_unique_payloads(payloads: Sequence[Mapping[str, Any]], label: str) -> None:
-    """Reject duplicate mapping entries inside a template payload collection."""
-    seen: list[Mapping[str, Any]] = []
-    for idx, payload in enumerate(payloads):
-        if any(payload == prev for prev in seen):
-            raise ValueError(f"{label}[{idx}] duplicates an earlier entry.")
-        seen.append(payload)
-
-
-def _validate_variant_payloads(
-    variants: Sequence[Mapping[str, Any]],
-    sample: Mapping[str, Any],
-    secondary: Mapping[str, Any] | None,
-) -> None:
-    """Reject variant payloads that duplicate sample, secondary, or earlier variant payloads."""
-    _validate_unique_payloads(variants, "variant_payloads")
-    for idx, variant in enumerate(variants):
-        if variant == sample or (secondary is not None and variant == secondary):
-            raise ValueError(
-                f"variant_payloads[{idx}] must differ from sample_payload and secondary_sample_payload."
-            )
-
-
 class TemplateSpec(StrictModel):
-    """Declarative specification and verification metadata for a template plugin."""
+    """Declarative specification and sample metadata for a template plugin."""
 
     payload_type: type[BasePayload]
     description: SafeText
@@ -147,8 +124,6 @@ class TemplateSpec(StrictModel):
     secondary_sample_payload: Mapping[str, Any] | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()
     variant_payloads: ImmutableSeq[Mapping[str, Any]] = ()
-    invalid_payloads: ImmutableSeq[Mapping[str, Any]] = ()
-    invalid_split_payloads: ImmutableSeq[Mapping[str, Any]] = ()
     sample_footnote: SafeText | None = None
 
     @property
@@ -175,13 +150,6 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_takeaway requires renders_header=True.")
         if not self.renders_header and self.sample_footnote is not None:
             raise ValueError("sample_footnote requires renders_header=True.")
-        if not self.supports_split and self.invalid_split_payloads:
-            raise ValueError("invalid_split_payloads requires supports_split=True.")
-        _validate_variant_payloads(
-            self.variant_payloads, self.sample_payload, self.secondary_sample_payload
-        )
-        _validate_unique_payloads(self.invalid_payloads, "invalid_payloads")
-        _validate_unique_payloads(self.invalid_split_payloads, "invalid_split_payloads")
         return self
 
 

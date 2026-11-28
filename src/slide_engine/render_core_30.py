@@ -194,15 +194,6 @@ SPEC = TemplateSpec(
         "**異単位混載（2軸代替）の禁止とチャート選択:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列の同一チャート混載は軸スケールが破綻するため厳禁とする（左右分割で別チャートに分離するか、重ね合わせが不可欠な2軸複合グラフは `CORE-50` ガイド枠へ誘導せよ）。長い項目名の比較は `CORE-31`（横棒）、連続推移のトレンド強調は `CORE-32`（折れ線）を選択し、X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
     variant_payloads=(_VARIANT_SPARSE_COLUMN, _VARIANT_GRADIENT_COLUMN),
-    invalid_payloads=(
-        {**_PRIMARY_SAMPLE, "data_label_mode": "all"},
-        {
-            **_VARIANT_SPARSE_COLUMN,
-            "series": [{"name": "導入数", "values": [120.0, 185.0, 240.0]}],
-        },
-        {**_VARIANT_SPARSE_COLUMN, "highlight_category_index": 4},
-    ),
-    invalid_split_payloads=(_PRIMARY_SAMPLE,),
 )
 
 

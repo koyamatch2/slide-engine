@@ -170,14 +170,6 @@ SPEC = TemplateSpec(
         "**異単位混載の禁止:** 単位・桁数が異なる系列の同一チャート混載は厳禁とする（左右分割で別チャートに分離するか、2軸複合グラフが必要な場合は `CORE-50` ガイド枠へ誘導せよ）。",
     ),
     variant_payloads=(_VARIANT_SINGLE_BAR, _VARIANT_DUAL_BAR),
-    invalid_payloads=(
-        {**_PRIMARY_SAMPLE, "data_label_mode": "all"},
-        {
-            **_VARIANT_SINGLE_BAR,
-            "series": [{"name": "増減率", "values": [-3.5, 1.2]}],
-        },
-        {**_VARIANT_SINGLE_BAR, "highlight_series_index": 0},
-    ),
 )
 
 

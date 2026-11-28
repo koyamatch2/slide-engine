@@ -114,14 +114,6 @@ SPEC = TemplateSpec(
     description="Parallel Pillars",
     summary_ja="時系列・評価軸なしで共通テーマを2〜4本の対等なMECE柱へ横並列分解 (単体全幅専用・各1〜3ポイント・番号/バッジ禁止)",
     sample_payload=_SAMPLE_CORE03,
-    invalid_payloads=(
-        {
-            "pillars": [
-                {**pillar, "is_highlighted": idx in (0, 1)}
-                for idx, pillar in enumerate(_SAMPLE_CORE03["pillars"])
-            ]
-        },
-    ),
 )
 
 

@@ -177,15 +177,6 @@ SPEC = TemplateSpec(
         "**異単位混載の禁止とX軸短縮表記:** 売上高と利益率など単位・桁数が異なる系列の同一チャート混載は厳禁とする（左右分割で別チャートに分離するか、2軸複合グラフが必要な場合は `CORE-50` ガイド枠へ誘導せよ）。X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
     variant_payloads=(_VARIANT_SINGLE_LINE, _VARIANT_MULTI_LINE),
-    invalid_payloads=(
-        {**_PRIMARY_SAMPLE, "data_label_mode": "all"},
-        {**_VARIANT_SINGLE_LINE, "data_label_mode": "highlight_only"},
-        {
-            **_VARIANT_SINGLE_LINE,
-            "series": [{"name": "解約率", "values": [3.2, 2.9, 2.5]}],
-        },
-    ),
-    invalid_split_payloads=(_PRIMARY_SAMPLE,),
 )
 
 

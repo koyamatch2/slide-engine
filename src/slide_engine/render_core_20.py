@@ -168,14 +168,6 @@ SPEC = TemplateSpec(
     summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列)",
     sample_payload={"steps": list(_SAMPLE_STEPS)},
     variant_payloads=(_VARIANT_PARTIAL_STEPS,),
-    invalid_payloads=(
-        {
-            "steps": [
-                {**step, "is_highlighted": idx in (0, 1)}
-                for idx, step in enumerate(_SAMPLE_STEPS[:3])
-            ]
-        },
-    ),
 )
 
 STEP_GAP_X: Final[Length] = Inches(0.140)

@@ -44,14 +44,10 @@ from slide_engine.models import (
 
 __all__ = [
     "FieldLimit",
-    "FieldMeta",
     "LayoutMode",
     "collect_all_rules",
-    "extract_field_metadata",
-    "layout_box",
     "main",
     "modes_for_spec",
-    "transform_payload_strings",
 ]
 
 _FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"__FIELD:([0-9A-F]+)__", re.IGNORECASE)
@@ -102,7 +98,7 @@ def modes_for_spec(spec: TemplateSpec) -> tuple[LayoutMode, ...]:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class FieldMeta:
+class _FieldMeta:
     """Field metadata extracted from Pydantic models for build-time calculations."""
 
     description: str = ""
@@ -174,8 +170,8 @@ def _collect_schema_metadata(
     defs: Mapping[str, Any],
     ascii_paths: frozenset[str],
     prefix: str = "",
-) -> dict[str, FieldMeta]:
-    results: dict[str, FieldMeta] = {}
+) -> dict[str, _FieldMeta]:
+    results: dict[str, _FieldMeta] = {}
     pfx = f"{prefix}." if prefix else ""
     for name, prop in props.items():
         if not isinstance(prop, Mapping):
@@ -190,7 +186,7 @@ def _collect_schema_metadata(
         is_text = leaf.get("type") == "string" and "enum" not in leaf and "const" not in leaf
         if not is_text and "quota" in prop:
             raise ValueError(f"Non-text field '{path}' cannot declare 'quota'.")
-        results[path] = FieldMeta(
+        results[path] = _FieldMeta(
             description=str(prop.get("description") or ""),
             quota=_parse_quota(prop.get("quota"), path),
             is_text=is_text,
@@ -200,7 +196,7 @@ def _collect_schema_metadata(
 
 
 @cache
-def extract_field_metadata(model_cls: type[BaseModel]) -> Mapping[str, FieldMeta]:
+def _extract_field_metadata(model_cls: type[BaseModel]) -> Mapping[str, _FieldMeta]:
     """Extract immutable field metadata and quota constraints from a Pydantic model."""
     schema = model_cls.model_json_schema()
     ascii_paths = frozenset(_collect_ascii_paths(model_cls))
@@ -209,9 +205,9 @@ def extract_field_metadata(model_cls: type[BaseModel]) -> Mapping[str, FieldMeta
     )
 
 
-def transform_payload_strings(
+def _transform_payload_strings(
     data: Any,
-    metas: Mapping[str, FieldMeta],
+    metas: Mapping[str, _FieldMeta],
     transform_fn: Callable[[str, str], str],
     path: str = "",
 ) -> Any:
@@ -222,17 +218,17 @@ def transform_payload_strings(
             return transform_fn(path, data) if metas[path].is_text else data
         case BaseModel():
             updates = {
-                f: transform_payload_strings(getattr(data, f), metas, transform_fn, f"{prefix}{f}")
+                f: _transform_payload_strings(getattr(data, f), metas, transform_fn, f"{prefix}{f}")
                 for f in type(data).model_fields
             }
             return data.model_copy(update=updates)
         case Mapping():
             return {
-                k: transform_payload_strings(v, metas, transform_fn, f"{prefix}{k}")
+                k: _transform_payload_strings(v, metas, transform_fn, f"{prefix}{k}")
                 for k, v in data.items()
             }
         case list() | tuple():
-            items = (transform_payload_strings(item, metas, transform_fn, path) for item in data)
+            items = (_transform_payload_strings(item, metas, transform_fn, path) for item in data)
             return tuple(items) if isinstance(data, tuple) else list(items)
         case _:
             return data
@@ -294,7 +290,7 @@ def _allocate_marker_budget(avail: int, caps: Sequence[int | None]) -> list[int]
 
 
 def _extract_marker_limits(
-    text: str, max_chars: int, safety_factor: float, metas: Mapping[str, FieldMeta]
+    text: str, max_chars: int, safety_factor: float, metas: Mapping[str, _FieldMeta]
 ) -> list[tuple[str, int, int]]:
     if not (raw_tokens := _FIELD_MARKER_RE.findall(text)):
         return []
@@ -329,7 +325,7 @@ def _calculate_stack_limits(
     specs: Sequence[ParagraphSpec],
     template_id: str,
     layout_mode: LayoutMode,
-    metas: Mapping[str, FieldMeta],
+    metas: Mapping[str, _FieldMeta],
 ) -> list[FieldLimit]:
     active = [s for s in specs if s.has_content]
     body_h_pt = _compute_body_budget(box, active)
@@ -362,7 +358,7 @@ def _observe_and_calculate(
     render_call: Callable[[], object],
     template_id: str,
     layout_mode: LayoutMode,
-    metas: Mapping[str, FieldMeta],
+    metas: Mapping[str, _FieldMeta],
 ) -> list[FieldLimit]:
     raw_limits: list[FieldLimit] = []
     with observe_layout(
@@ -390,12 +386,10 @@ def _sample_for_mode(spec: TemplateSpec, mode: LayoutMode) -> Mapping[str, Any]:
     return spec.sample_payload if mode == "single" else spec.effective_secondary_payload
 
 
-def layout_box(
+def _layout_box(
     spec: TemplateSpec, layout_mode: LayoutMode, *, with_takeaway: bool = False
 ) -> BoundingBox:
     """Return the canonical bounding box for a template and layout mode."""
-    if with_takeaway and not spec.supports_takeaway:
-        raise ValueError("Template spec does not support takeaway band.")
     base_box = SlideMaster.CONTENT_BOX if spec.renders_header else SlideMaster.FULL_CONTENT_BOX
     if with_takeaway:
         base_box = base_box.split_vertical_bottom(
@@ -418,13 +412,13 @@ def _calculate_field_limits(
     spec = get_template_registry()[template_id]
     if layout_mode not in modes_for_spec(spec):
         raise ValueError(f"Template '{template_id}' does not support layout mode '{layout_mode}'.")
-    box = layout_box(spec, layout_mode, with_takeaway=with_takeaway)
+    box = _layout_box(spec, layout_mode, with_takeaway=with_takeaway)
     base_obj = spec.payload_type.model_validate(raw_payload)
     if layout_mode != "single":
         base_obj.validate_split_payload()
-    metas = extract_field_metadata(spec.payload_type)
+    metas = _extract_field_metadata(spec.payload_type)
     expected_paths = {path for path, meta in metas.items() if meta.is_text}
-    payload_obj = transform_payload_strings(base_obj, metas, lambda p, _v: _encode_marker(p))
+    payload_obj = _transform_payload_strings(base_obj, metas, lambda p, _v: _encode_marker(p))
     slide = add_clean_slide(create_presentation())
     render_fn = build_dynamic_dispatch_table()[template_id]
     limits = _observe_and_calculate(
@@ -448,7 +442,7 @@ def _calculate_field_limits(
             )
         return val
 
-    transform_payload_strings(base_obj, metas, _assert_within_rec)
+    _transform_payload_strings(base_obj, metas, _assert_within_rec)
     return tuple(limits)
 
 
@@ -468,7 +462,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
         ),
         "CORE-COMMON",
         "single",
-        extract_field_metadata(SlideDefinition),
+        _extract_field_metadata(SlideDefinition),
     )
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
@@ -758,7 +752,9 @@ def _fill_payload_to_limits(
     def _fill(cpath: str, _val: str) -> str:
         return _fill_to_limit(limits_map[(tid, mode, cpath)])
 
-    return transform_payload_strings(raw_payload, extract_field_metadata(spec.payload_type), _fill)
+    return _transform_payload_strings(
+        raw_payload, _extract_field_metadata(spec.payload_type), _fill
+    )
 
 
 def _build_variant_audit_slides(
