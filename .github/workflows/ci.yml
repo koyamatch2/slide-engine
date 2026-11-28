@@ -25,11 +25,15 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.lock
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install .[dev]
+          pip install -r requirements.lock
+          pip install -c requirements.lock .[dev]
 
       - name: Lint and Format Check with Ruff
         run: |
@@ -43,6 +47,18 @@ jobs:
       - name: Verify zero drift with Devtools check
         run: |
           python -m slide_engine.devtools --check
+
+      - name: Generate Visual Check Deck
+        run: |
+          python -m slide_engine.devtools
+
+      - name: Upload Visual Check Deck Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-check-deck
+          path: artifacts/visual_check_deck.pptx
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Run Test Suite with Pytest
         run: |

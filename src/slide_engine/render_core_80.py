@@ -153,14 +153,14 @@ SPEC = TemplateSpec(
     ),
 )
 
-UNIT_W: Final[Length] = Inches(1.800)
+UNIT_W: Final[Length] = Inches(2.200)
 MAX_GAP_X_RATIO: Final[float] = 0.03
 SWATCH_SIZE: Final[Length] = Inches(0.110)
 SWATCH_GAP_X: Final[Length] = Inches(0.050)
 LEGEND_ITEM_GAP_X: Final[Length] = Inches(0.140)
-LEGEND_SHORT_LABEL_W: Final[Length] = Inches(0.450)
-LEGEND_DELTA_LABEL_W: Final[Length] = Inches(0.750)
-LEGEND_INVERTED_LABEL_W: Final[Length] = Inches(1.150)
+LEGEND_SHORT_LABEL_W: Final[Length] = Inches(0.600)
+LEGEND_DELTA_LABEL_W: Final[Length] = Inches(1.000)
+LEGEND_INVERTED_LABEL_W: Final[Length] = Inches(1.500)
 
 VAL_H: Final[Length] = Inches(0.350)
 LABEL_H: Final[Length] = Inches(0.450)
@@ -336,26 +336,32 @@ def _resolve_step_geometry(
     return _StepGeometry(bar_top, bar_h, conn_y)
 
 
-def _render_chart_header(
-    slide: Slide,
-    box: BoundingBox,
-    unit: str | None,
-    *,
-    invert_polarity: bool,
-) -> BoundingBox:
-    """Render polarity legend on the left and optional unit label on the right."""
-    header_box, remaining = box.split_vertical_top(
-        SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+def _render_unit_textbox(slide: Slide, row_box: BoundingBox, unit: str) -> None:
+    """Render right-aligned unit annotation inside row_box."""
+    ShapeBuilder.add_textbox(
+        slide,
+        row_box.align_right(UNIT_W),
+        ParagraphSpec(
+            f"(単位: {unit})",
+            SlideMaster.FONT_PT_CAPTION,
+            "text_muted",
+            alignment=PP_ALIGN.RIGHT,
+            max_lines=1,
+        ),
     )
-    x_cur = int(header_box.left)
+
+
+def _render_polarity_legend(slide: Slide, row_box: BoundingBox, *, invert_polarity: bool) -> None:
+    """Render flush-left polarity legend items inside row_box."""
+    x_cur = int(row_box.left)
     swatch_top = Length(
-        int(header_box.top) + (int(header_box.height) - int(SWATCH_SIZE)) // _HALF_DIVISOR
+        int(row_box.top) + (int(row_box.height) - int(SWATCH_SIZE)) // _HALF_DIVISOR
     )
     for color_key, label_text, label_w in _LEGEND_ITEMS[invert_polarity]:
         swatch_box = BoundingBox(Length(x_cur), swatch_top, SWATCH_SIZE, SWATCH_SIZE)
         ShapeBuilder.add_rect(slide, swatch_box, color_key)
         lbl_left = Length(x_cur + int(SWATCH_SIZE) + int(SWATCH_GAP_X))
-        lbl_box = BoundingBox(lbl_left, header_box.top, label_w, header_box.height)
+        lbl_box = BoundingBox(lbl_left, row_box.top, label_w, row_box.height)
         ShapeBuilder.add_textbox(
             slide,
             lbl_box,
@@ -368,18 +374,32 @@ def _render_chart_header(
             ),
         )
         x_cur = int(lbl_box.right) + int(LEGEND_ITEM_GAP_X)
-    if unit:
-        ShapeBuilder.add_textbox(
-            slide,
-            header_box.align_right(UNIT_W),
-            ParagraphSpec(
-                f"(単位: {unit})",
-                SlideMaster.FONT_PT_CAPTION,
-                "text_muted",
-                alignment=PP_ALIGN.RIGHT,
-                max_lines=1,
-            ),
+
+
+def _render_chart_header(
+    slide: Slide,
+    box: BoundingBox,
+    unit: str | None,
+    *,
+    invert_polarity: bool,
+) -> BoundingBox:
+    """Render polarity legend and optional unit label (stacked vertically in split panes)."""
+    is_split = box.width < SlideMaster.CONTENT_BOX.width
+    if is_split and unit:
+        unit_row, rest = box.split_vertical_top(
+            SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
         )
+        _render_unit_textbox(slide, unit_row, unit)
+        legend_row, remaining = rest.split_vertical_top(
+            SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+        )
+    else:
+        legend_row, remaining = box.split_vertical_top(
+            SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+        )
+        if unit:
+            _render_unit_textbox(slide, legend_row, unit)
+    _render_polarity_legend(slide, legend_row, invert_polarity=invert_polarity)
     return remaining
 
 

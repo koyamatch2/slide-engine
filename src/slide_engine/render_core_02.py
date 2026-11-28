@@ -13,6 +13,7 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
     TableCell,
     TableCellStyle,
 )
@@ -102,42 +103,65 @@ NUMBER_COL_WIDTH: Final[Length] = Inches(1.040)
 IMPACT_WIDTH: Final[Length] = Inches(2.600)
 CENTER_IMPACT_GAP: Final[Length] = Inches(0.320)
 
-MAX_ROW_HEIGHT: Final[Length] = Inches(0.950)
+MAX_ROW_HEIGHT: Final[Length] = Inches(1.020)
 
-ACCENT_BAR_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color="primary",
-    pad_x=Length(0),
-    pad_y=Length(0),
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "bg_white", SlideMaster.ACCENT_BAR_WIDTH.pt
 )
-
-NUMBER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color="bg_light",
-    pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
-)
-
-CENTER_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color="bg_light",
-    pad_x=(Length(0), CENTER_IMPACT_GAP),
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
-)
-
-IMPACT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color="border",
-    pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-    vertical_anchor=MSO_ANCHOR.MIDDLE,
+COL_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "bg_white", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
 )
 
 
-def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -> None:
-    """Render a single executive summary row as a 1x4 native table."""
-    center_w = Length(
-        int(row_box.width) - int(ACCENT_BAR_WIDTH) - int(NUMBER_COL_WIDTH) - int(IMPACT_WIDTH)
+def _row_styles(
+    r_idx: int, num_items: int
+) -> tuple[TableCellStyle, TableCellStyle, TableCellStyle, TableCellStyle]:
+    """Build per-column cell styles for row r_idx with white row/column separators."""
+    b_top = ROW_SEP_BORDER if r_idx > 0 else None
+    b_bot = ROW_SEP_BORDER if r_idx < num_items - 1 else None
+    return (
+        TableCellStyle(
+            bg_color="primary",
+            border_top=b_top,
+            border_bottom=b_bot,
+            pad_x=Length(0),
+            pad_y=Length(0),
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
+        TableCellStyle(
+            bg_color="bg_light",
+            border_top=b_top,
+            border_bottom=b_bot,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.CARD_PADDING_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
+        TableCellStyle(
+            bg_color="bg_light",
+            border_top=b_top,
+            border_bottom=b_bot,
+            border_right=COL_SEP_BORDER,
+            pad_x=(Length(0), CENTER_IMPACT_GAP),
+            pad_y=SlideMaster.CARD_PADDING_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
+        TableCellStyle(
+            bg_color="highlight_bg",
+            border_top=b_top,
+            border_bottom=b_bot,
+            border_left=COL_SEP_BORDER,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.CARD_PADDING_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ),
     )
+
+
+def _build_summary_row(
+    item: SummaryItem, r_idx: int, num_items: int
+) -> tuple[TableCell, TableCell, TableCell, TableCell]:
+    """Build a single executive summary row inside the unified N x 4 table."""
+    accent_style, num_style, center_style, impact_style = _row_styles(r_idx, num_items)
     num_spec = ParagraphSpec(
         item.number,
         SlideMaster.FONT_PT_KPI_SPLIT,
@@ -180,29 +204,31 @@ def _render_summary_row(slide: Slide, item: SummaryItem, row_box: BoundingBox) -
             max_lines=1,
         ),
     )
-    row_cells = (
-        TableCell((), ACCENT_BAR_CELL_STYLE),
-        TableCell((num_spec,), NUMBER_CELL_STYLE),
-        TableCell(center_specs, CENTER_CELL_STYLE),
-        TableCell(impact_specs, IMPACT_CELL_STYLE),
-    )
-    ShapeBuilder.add_table(
-        slide,
-        row_box,
-        (row_cells,),
-        col_widths=(ACCENT_BAR_WIDTH, NUMBER_COL_WIDTH, center_w, IMPACT_WIDTH),
-        row_heights=(row_box.height,),
+    return (
+        TableCell((), accent_style),
+        TableCell((num_spec,), num_style),
+        TableCell(center_specs, center_style),
+        TableCell(impact_specs, impact_style),
     )
 
 
 def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> None:
-    """Render vertical executive summary storyline with right-aligned impact anchors."""
+    """Render vertical executive summary storyline as a single unified native table."""
     num_items = len(payload.items)
-    gap = SlideMaster.CARD_PADDING_Y
-    list_box = box.center_vertical(
-        Length(int(MAX_ROW_HEIGHT) * num_items + int(gap) * (num_items - 1))
+    list_box = box.center_vertical(Length(int(MAX_ROW_HEIGHT) * num_items))
+    center_w = Length(
+        int(list_box.width) - int(ACCENT_BAR_WIDTH) - int(NUMBER_COL_WIDTH) - int(IMPACT_WIDTH)
     )
-    row_boxes = list_box.sub_grid(num_items, 1, Length(0), gap)
-
-    for item, row_box in zip(payload.items, row_boxes, strict=True):
-        _render_summary_row(slide, item, row_box)
+    base_h = int(list_box.height) // num_items
+    last_h = int(list_box.height) - base_h * (num_items - 1)
+    row_heights = (*(Length(base_h) for _ in range(num_items - 1)), Length(last_h))
+    table_rows = [
+        _build_summary_row(item, r_idx, num_items) for r_idx, item in enumerate(payload.items)
+    ]
+    ShapeBuilder.add_table(
+        slide,
+        list_box,
+        table_rows,
+        col_widths=(ACCENT_BAR_WIDTH, NUMBER_COL_WIDTH, center_w, IMPACT_WIDTH),
+        row_heights=row_heights,
+    )

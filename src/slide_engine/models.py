@@ -137,7 +137,6 @@ class TemplateSpec(StrictModel):
     supports_narrow_pane: bool = False
     supports_takeaway: bool = False
     renders_header: bool = True
-    allows_table_overlay: bool = False
     layout_type: SlideLayoutType = "body"
     secondary_sample_payload: Mapping[str, Any] | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()
@@ -168,8 +167,6 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_takeaway requires renders_header=True.")
         if not self.renders_header and self.sample_footnote is not None:
             raise ValueError("sample_footnote requires renders_header=True.")
-        if self.allows_table_overlay and self.supports_split:
-            raise ValueError("allows_table_overlay requires supports_split=False.")
         _validate_variant_payloads(
             self.variant_payloads, self.sample_payload, self.secondary_sample_payload
         )

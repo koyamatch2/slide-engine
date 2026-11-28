@@ -8,10 +8,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /build
 
+COPY requirements.lock /build/
+RUN pip install --no-cache-dir --prefix=/install -r requirements.lock
+
 COPY README.md pyproject.toml /build/
 COPY src/ /build/src/
-
-RUN pip install --no-cache-dir --prefix=/install .
+RUN pip install --no-cache-dir --prefix=/install --no-deps .
 
 # Runtime stage
 FROM python:3.12-slim-bookworm AS runtime

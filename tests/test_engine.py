@@ -142,31 +142,11 @@ def _collect_font_sizes(shapes: Sequence[Any], tid: str) -> list[Length]:
     return sizes
 
 
-def _assert_table_overlay_valid(table_shape: Any, overlay_shape: Any, tid: str, ctx: str) -> None:
-    assert _contains(table_shape, overlay_shape), f"Overlay overhangs table in {tid} ({ctx})"
-    table = table_shape.table
-    y_cur = int(table_shape.top)
-    for row in table.rows:
-        rh = int(row.height)
-        x_cur = int(table_shape.left)
-        for col, cell in zip(table.columns, row.cells, strict=True):
-            cw = int(col.width)
-            cell_box = BoundingBox(Length(x_cur), Length(y_cur), Length(cw), Length(rh))
-            if _overlaps(cell_box, overlay_shape):
-                assert not cell.text_frame.text.strip(), (
-                    f"Overlay collides with populated table cell in {tid} ({ctx})"
-                )
-            x_cur += cw
-        y_cur += rh
-
-
 def _assert_shapes_and_typography(
     shapes: Sequence[Any],
     container: BoundingBox,
     tid: str,
     ctx: str,
-    *,
-    allow_table_overlay: bool = False,
 ) -> list[Length]:
     text_shapes, data_shapes, bg_shapes = [], [], []
     for idx, shape in enumerate(shapes):
@@ -181,19 +161,9 @@ def _assert_shapes_and_typography(
     for group, label in ((text_shapes, "Textboxes"), (bg_shapes, "Background shapes")):
         for s1, s2 in combinations(group, 2):
             assert not _overlaps(s1, s2), f"{label} overlap in {tid} ({ctx})"
-    shape_order = {id(s): idx for idx, s in enumerate(shapes)}
     for d in data_shapes:
-        is_table = getattr(d, "has_table", False)
         for other in shapes:
-            if other is d or not _overlaps(d, other):
-                continue
-            assert (
-                allow_table_overlay
-                and is_table
-                and other in text_shapes
-                and shape_order[id(other)] > shape_order[id(d)]
-            ), f"Data overlap in {tid} ({ctx})"
-            _assert_table_overlay_valid(d, other, tid, ctx)
+            assert other is d or not _overlaps(d, other), f"Data overlap in {tid} ({ctx})"
     for t in text_shapes:
         for bg in bg_shapes:
             if _overlaps(t, bg):
@@ -478,6 +448,24 @@ def test_core_base_fail_fast_contracts() -> None:
             ("A",),
             (("S1", (1.0,)),),
             ChartStyle(highlight_category_index=1),
+        ),
+        lambda: TableCell(col_span=0),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell(col_span=2),),),
+            col_widths=(cbox.width,),
+            row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
+            ((TableCell(),),),
+            col_widths=(
+                Length(int(cbox.width) // 2),
+                Length(int(cbox.width) - int(cbox.width) // 2),
+            ),
+            row_heights=(cbox.height,),
         ),
         lambda: TableCellStyle(pad_x=Length(-1)),
         lambda: TableCellStyle(pad_x=(Length(-1), Length(0))),
@@ -835,6 +823,20 @@ def test_standard_frame_geometry_and_typography() -> None:
     assert ws_body == SlideMaster.CONTENT_BOX
     assert len(ws_slide.shapes) == len(shapes)
 
+    lead_slide = controller.add_clean_slide(prs)
+    ShapeBuilder.add_textbox(
+        lead_slide,
+        body_box,
+        (
+            ParagraphSpec("注: 2026年時点の参考値", bold_lead_in=True),
+            ParagraphSpec("要点：全角コロンのみ分割", bold_lead_in=True),
+        ),
+    )
+    lead_shape: Any = lead_slide.shapes[0]
+    lead_paras = lead_shape.text_frame.paragraphs
+    assert len(lead_paras[0].runs) == 1 and not lead_paras[0].runs[0].font.bold
+    assert [r.font.bold for r in lead_paras[1].runs] == [True, False]
+
 
 def test_first_slide_number_for_cover_and_body_decks() -> None:
     """Verify firstSlideNum='0' is set iff the deck opens with a cover layout."""
@@ -874,7 +876,6 @@ def test_plugin_geometry_and_typography_invariants(tid: str) -> None:
             box,
             tid,
             ctx,
-            allow_table_overlay=spec.allows_table_overlay,
         )
 
     def _render_font_sizes(raw: Mapping[str, Any], box: BoundingBox) -> list[Length]:
@@ -965,17 +966,11 @@ def test_example_decks_geometry_and_openxml_invariants(deck_path: Path) -> None:
     prs, _ = controller.generate_presentation(deck)
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
     for idx, (sdef, slide) in enumerate(zip(deck.slides, prs.slides, strict=True), start=1):
-        allow_overlay = any(
-            TEMPLATE_REGISTRY[t].allows_table_overlay
-            for t in (sdef.template_id, sdef.right_template_id)
-            if t is not None
-        )
         _assert_shapes_and_typography(
             list(slide.shapes),
             canvas,
             sdef.template_id,
             f"{deck_path.name}#{idx}",
-            allow_table_overlay=allow_overlay,
         )
     _assert_pptx_openxml_invariants(prs, deck_path.name)
 
@@ -1076,4 +1071,13 @@ def test_cli_error_exit_codes(
     with pytest.raises(SystemExit) as exc_cli:
         main()
     assert exc_cli.value.code == expected_code
-    assert "deck_generation_summary" not in capsys.readouterr().err
+    stderr_text = capsys.readouterr().err
+    assert "deck_generation_summary" not in stderr_text
+    if error_kind == "engine_error":
+        lines = stderr_text.strip().splitlines()
+        assert len(lines) == 1
+        err_payload = json.loads(lines[0])
+        assert err_payload["event"] == "fatal_engine_error"
+        assert err_payload["error_type"] == "RuntimeError"
+        assert err_payload["message"] == "engine boom"
+        assert "Traceback" in err_payload["traceback"] and "_boom" in err_payload["traceback"]

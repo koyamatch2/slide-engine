@@ -416,12 +416,10 @@ def _configure_font(
 
 
 def _split_lead_in(text: str) -> tuple[str, str] | None:
-    """Split text at the earliest '：' or ': ' separator when both sides are non-empty."""
-    candidates = [(idx, sep) for sep in ("：", ": ") if (idx := text.find(sep)) >= 0]
-    if not candidates:
+    """Split text at the earliest '：' separator when both sides are non-empty."""
+    if (idx := text.find("：")) < 0:
         return None
-    idx, sep = min(candidates, key=lambda item: item[0])
-    split_at = idx + len(sep)
+    split_at = idx + 1
     lead, rest = text[:split_at], text[split_at:]
     if not text[:idx].lstrip("• \t\u3000").strip() or not rest.strip():
         return None
@@ -872,6 +870,10 @@ class TableCell:
 
     specs: Sequence[ParagraphSpec] = ()
     style: TableCellStyle = _DEFAULT_TABLE_CELL_STYLE
+    col_span: int = 1
+
+    def __post_init__(self) -> None:
+        _require(self.col_span >= 1, f"TableCell col_span must be >= 1, got {self.col_span}.")
 
 
 def _border_xml(tag: str, spec: TableBorderSpec | None) -> str:
@@ -927,30 +929,36 @@ def _resolve_shared_border(
 
 
 def _normalize_table_styles(rows: Sequence[Sequence[TableCell]]) -> list[list[TableCellStyle]]:
-    """Mirror shared interior cell borders symmetrically across adjacent table cells."""
-    num_rows = len(rows)
-    num_cols = len(rows[0])
-    grid = [[cell.style for cell in row] for row in rows]
+    """Expand col_span cells and mirror shared interior borders across physical table cells."""
+    grid = [
+        [
+            replace(
+                cell.style,
+                border_left=cell.style.border_left if i == 0 else None,
+                border_right=cell.style.border_right if i == cell.col_span - 1 else None,
+            )
+            for cell in row
+            for i in range(cell.col_span)
+        ]
+        for row in rows
+    ]
+    num_rows, num_cols = len(grid), len(grid[0])
     for r in range(num_rows):
         for c in range(num_cols - 1):
             left_cell, right_cell = grid[r][c], grid[r][c + 1]
             border = _resolve_shared_border(
                 left_cell.border_right, right_cell.border_left, f"row {r} col {c}|{c + 1}"
             )
-            if left_cell.border_right != border:
-                grid[r][c] = replace(left_cell, border_right=border)
-            if right_cell.border_left != border:
-                grid[r][c + 1] = replace(right_cell, border_left=border)
+            grid[r][c] = replace(left_cell, border_right=border)
+            grid[r][c + 1] = replace(right_cell, border_left=border)
     for r in range(num_rows - 1):
         for c in range(num_cols):
             top_cell, bot_cell = grid[r][c], grid[r + 1][c]
             border = _resolve_shared_border(
                 top_cell.border_bottom, bot_cell.border_top, f"row {r}|{r + 1} col {c}"
             )
-            if top_cell.border_bottom != border:
-                grid[r][c] = replace(top_cell, border_bottom=border)
-            if bot_cell.border_top != border:
-                grid[r + 1][c] = replace(bot_cell, border_top=border)
+            grid[r][c] = replace(top_cell, border_bottom=border)
+            grid[r + 1][c] = replace(bot_cell, border_top=border)
     return grid
 
 
@@ -959,8 +967,8 @@ def _validate_table_inputs(
     rows: Sequence[Sequence[TableCell]],
     col_widths: Sequence[Length],
     row_heights: Sequence[Length],
-) -> tuple[list[int], list[int]]:
-    """Validate table dimensions, box bounds, and per-cell padding capacity fail-fast."""
+) -> tuple[list[int], list[int], list[list[TableCellStyle]]]:
+    """Validate table dimensions, col_span sums, box bounds, and cell padding fail-fast."""
     _require(bool(rows), "Table rows cannot be empty.")
     _require(bool(col_widths), "Table col_widths cannot be empty.")
     num_rows = len(rows)
@@ -970,9 +978,10 @@ def _validate_table_inputs(
         f"row_heights length ({len(row_heights)}) != rows ({num_rows}).",
     )
     for r_idx, row in enumerate(rows):
+        span_sum = sum(cell.col_span for cell in row)
         _require(
-            len(row) == num_cols,
-            f"Table row {r_idx} column count ({len(row)}) != col_widths ({num_cols}).",
+            span_sum == num_cols,
+            f"Table row {r_idx} column span ({span_sum}) != col_widths ({num_cols}).",
         )
     col_emus = [_emu(w, min_val=1) for w in col_widths]
     row_emus = [_emu(h, min_val=1) for h in row_heights]
@@ -984,14 +993,15 @@ def _validate_table_inputs(
         abs(sum(row_emus) - int(box.height)) <= _EMU_TOL,
         f"sum(row_heights) ({sum(row_emus)}) must match box.height ({int(box.height)}) within {_EMU_TOL} EMU.",
     )
-    for row_cells, rh in zip(rows, row_emus, strict=True):
-        for cell_spec, cw in zip(row_cells, col_emus, strict=True):
-            pad_l, pad_r = _pad_pair(cell_spec.style.pad_x)
+    styles = _normalize_table_styles(rows)
+    for row_styles, rh in zip(styles, row_emus, strict=True):
+        for style, cw in zip(row_styles, col_emus, strict=True):
+            pad_l, pad_r = _pad_pair(style.pad_x)
             _require(
-                cw - int(pad_l) - int(pad_r) >= 1 and rh - int(cell_spec.style.pad_y) * 2 >= 1,
+                cw - int(pad_l) - int(pad_r) >= 1 and rh - int(style.pad_y) * 2 >= 1,
                 "Table cell box is too small for padding.",
             )
-    return col_emus, row_emus
+    return col_emus, row_emus, styles
 
 
 # ======================================================================
@@ -1148,8 +1158,7 @@ class ShapeBuilder:
         row_heights: Sequence[Length],
     ) -> None:
         """Add a styled native OpenXML table without default theme banding and notify layout observers."""
-        col_emus, row_emus = _validate_table_inputs(box, rows, col_widths, row_heights)
-        styles = _normalize_table_styles(rows)
+        col_emus, row_emus, styles = _validate_table_inputs(box, rows, col_widths, row_heights)
         table = slide.shapes.add_table(
             len(rows), len(col_widths), box.left, box.top, box.width, box.height
         ).table
@@ -1159,30 +1168,27 @@ class ShapeBuilder:
             tbl_pr.remove_all("a:tableStyleId")
         for c_idx, cw in enumerate(col_widths):
             table.columns[c_idx].width = cw
-        for r_idx, rh in enumerate(row_heights):
-            table.rows[r_idx].height = rh
 
-        observers = _LAYOUT_OBSERVERS.get()
         y_cur = int(box.top)
         for r_idx, (row_cells, row_styles, row_h) in enumerate(
             zip(rows, styles, row_emus, strict=True)
         ):
-            x_cur = int(box.left)
-            for c_idx, (cell_spec, style, col_w) in enumerate(
-                zip(row_cells, row_styles, col_emus, strict=True)
-            ):
-                cell = table.cell(r_idx, c_idx)
-                _apply_table_cell_style(cell, style)
-                if cell_spec.specs:
-                    inner_box = (
-                        BoundingBox(
-                            Length(x_cur), Length(y_cur), Length(col_w), Length(row_h)
-                        ).inset(style.pad_x, style.pad_y)
-                        if observers
-                        else None
+            table.rows[r_idx].height = row_heights[r_idx]
+            c_cur, x_cur = 0, int(box.left)
+            for cell_spec in row_cells:
+                span_w = sum(col_emus[c_cur : c_cur + cell_spec.col_span])
+                if cell_spec.col_span > 1:
+                    table.cell(r_idx, c_cur).merge(
+                        table.cell(r_idx, c_cur + cell_spec.col_span - 1)
                     )
-                    active_specs = _resolve_active_specs(inner_box, cell_spec.specs)
-                    if active_specs:
-                        _write_paragraphs(cell.text_frame, active_specs)
-                x_cur += col_w
+                if cell_spec.specs:
+                    inner = BoundingBox(
+                        Length(x_cur), Length(y_cur), Length(span_w), Length(row_h)
+                    ).inset(cell_spec.style.pad_x, cell_spec.style.pad_y)
+                    if active := _resolve_active_specs(inner, cell_spec.specs):
+                        _write_paragraphs(table.cell(r_idx, c_cur).text_frame, active)
+                x_cur += span_w
+                c_cur += cell_spec.col_span
+            for c_idx, style in enumerate(row_styles):
+                _apply_table_cell_style(table.cell(r_idx, c_idx), style)
             y_cur += row_h

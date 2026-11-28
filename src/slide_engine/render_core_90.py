@@ -17,6 +17,7 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    TableBorderSpec,
     TableCell,
     TableCellStyle,
 )
@@ -130,6 +131,10 @@ SPEC = TemplateSpec(
 
 WIDE_COL_WEIGHTS: Final[tuple[int, int]] = (3, 7)
 WIDE_HEADING_MAX_LINES: Final[int] = 2
+POINT_MAX_LINES: Final[int] = 2
+ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "bg_white", SlideMaster.ACCENT_BAR_WIDTH.pt
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,49 +142,49 @@ class _BlockStyle:
     """Visual style tokens for standard vs. highlighted takeaway block tables."""
 
     heading_color: ColorKey
-    accent_cell_style: TableCellStyle
-    content_cell_style: TableCellStyle
-
-
-def _make_block_style(
-    accent_color: ColorKey, heading_color: ColorKey, bg_color: ColorKey
-) -> _BlockStyle:
-    return _BlockStyle(
-        heading_color=heading_color,
-        accent_cell_style=TableCellStyle(
-            bg_color=accent_color,
-            pad_x=Length(0),
-            pad_y=Length(0),
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-        ),
-        content_cell_style=TableCellStyle(
-            bg_color=bg_color,
-            pad_x=SlideMaster.CARD_PADDING_X,
-            pad_y=SlideMaster.CARD_PADDING_Y,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-        ),
-    )
+    accent_color: ColorKey
+    bg_color: ColorKey
 
 
 BLOCK_STYLES: Final[Mapping[bool, _BlockStyle]] = MappingProxyType(
     {
-        True: _make_block_style("accent", "accent", "accent_bg"),
-        False: _make_block_style("primary", "primary", "bg_light"),
+        True: _BlockStyle("accent", "accent", "accent_bg"),
+        False: _BlockStyle("primary", "primary", "bg_light"),
     }
 )
 
 
-def _render_block_table(
-    slide: Slide,
+def _build_block_row(
     block: TakeawayBlock,
-    row_box: BoundingBox,
-    style: _BlockStyle,
+    r_idx: int,
+    num_blocks: int,
     *,
     is_full_width: bool,
-) -> None:
-    """Render a single takeaway block as a 1x3 (full-width) or 1x2 (split) native table."""
-    accent_box, body_box = row_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
-    bullet_specs = [ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in block.points]
+) -> tuple[TableCell, ...]:
+    """Build a single takeaway block row inside the unified native table."""
+    style = BLOCK_STYLES[block.is_highlighted]
+    b_top = ROW_SEP_BORDER if r_idx > 0 else None
+    b_bot = ROW_SEP_BORDER if r_idx < num_blocks - 1 else None
+    accent_style = TableCellStyle(
+        bg_color=style.accent_color,
+        border_top=b_top,
+        border_bottom=b_bot,
+        pad_x=Length(0),
+        pad_y=Length(0),
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    content_style = TableCellStyle(
+        bg_color=style.bg_color,
+        border_top=b_top,
+        border_bottom=b_bot,
+        pad_x=SlideMaster.CARD_PADDING_X,
+        pad_y=SlideMaster.CARD_PADDING_Y,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    bullet_specs = [
+        ParagraphSpec(pt, bold_lead_in=True, is_bullet=True, max_lines=POINT_MAX_LINES)
+        for pt in block.points
+    ]
     if is_full_width:
         heading_spec = ParagraphSpec(
             block.heading,
@@ -189,48 +194,52 @@ def _render_block_table(
             max_lines=WIDE_HEADING_MAX_LINES,
             is_heading=True,
         )
-        col_widths: tuple[Length, ...] = (
-            accent_box.width,
-            *(b.width for b in body_box.split_horizontal_weights(WIDE_COL_WEIGHTS, Length(0))),
+        return (
+            TableCell((), accent_style),
+            TableCell((heading_spec,), content_style),
+            TableCell(bullet_specs, content_style),
         )
-        row_cells: tuple[TableCell, ...] = (
-            TableCell((), style.accent_cell_style),
-            TableCell((heading_spec,), style.content_cell_style),
-            TableCell(bullet_specs, style.content_cell_style),
-        )
-    else:
-        col_widths = (accent_box.width, body_box.width)
-        stacked_specs = (
-            ParagraphSpec(
-                block.heading,
-                SlideMaster.FONT_PT_CARD_TITLE,
-                style.heading_color,
-                bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
-                is_heading=True,
-            ),
-            *bullet_specs,
-        )
-        row_cells = (
-            TableCell((), style.accent_cell_style),
-            TableCell(stacked_specs, style.content_cell_style),
-        )
-
-    ShapeBuilder.add_table(
-        slide,
-        row_box,
-        (row_cells,),
-        col_widths=col_widths,
-        row_heights=(row_box.height,),
+    stacked_specs = (
+        ParagraphSpec(
+            block.heading,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            style.heading_color,
+            bold=True,
+            space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+            is_heading=True,
+        ),
+        *bullet_specs,
+    )
+    return (
+        TableCell((), accent_style),
+        TableCell(stacked_specs, content_style),
     )
 
 
 def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> None:
-    """Render vertically stacked key message blocks as independent native tables."""
-    rows = box.sub_grid(len(payload.blocks), 1, Length(0), SlideMaster.GRID_GAP)
+    """Render vertically stacked key message blocks as a single unified native table."""
+    num_blocks = len(payload.blocks)
     is_full_width = box.width >= SlideMaster.CONTENT_BOX.width
-
-    for block, row_box in zip(payload.blocks, rows, strict=True):
-        _render_block_table(
-            slide, block, row_box, BLOCK_STYLES[block.is_highlighted], is_full_width=is_full_width
+    accent_box, body_box = box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    col_widths: tuple[Length, ...] = (
+        (
+            accent_box.width,
+            *(b.width for b in body_box.split_horizontal_weights(WIDE_COL_WEIGHTS, Length(0))),
         )
+        if is_full_width
+        else (accent_box.width, body_box.width)
+    )
+    base_h = int(box.height) // num_blocks
+    last_h = int(box.height) - base_h * (num_blocks - 1)
+    row_heights = (*(Length(base_h) for _ in range(num_blocks - 1)), Length(last_h))
+    table_rows = [
+        _build_block_row(block, r_idx, num_blocks, is_full_width=is_full_width)
+        for r_idx, block in enumerate(payload.blocks)
+    ]
+    ShapeBuilder.add_table(
+        slide,
+        box,
+        table_rows,
+        col_widths=col_widths,
+        row_heights=row_heights,
+    )

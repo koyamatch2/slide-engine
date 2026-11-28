@@ -9,7 +9,7 @@ description = "Production-grade automated PowerPoint generation engine"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "python-pptx>=1.0.2,<2.0.0",
+    "python-pptx>=1.0.2,<1.1.0",
     "pydantic>=2.10.0,<3.0.0",
 ]
 

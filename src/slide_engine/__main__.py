@@ -10,6 +10,7 @@ import argparse
 import io
 import json
 import sys
+import traceback
 from enum import IntEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -50,6 +51,19 @@ def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
     sys.stdout.buffer.flush()
 
 
+def _emit_fatal_engine_error(exc: Exception) -> _ExitCode:
+    """Emit single-line JSON error telemetry with traceback to stderr and return ENGINE_ERROR."""
+    error_payload = {
+        "event": "fatal_engine_error",
+        "error_type": type(exc).__name__,
+        "message": str(exc),
+        "traceback": traceback.format_exc(),
+    }
+    sys.stderr.write(json.dumps(error_payload, ensure_ascii=False) + "\n")
+    sys.stderr.flush()
+    return _ExitCode.ENGINE_ERROR
+
+
 def _run() -> _ExitCode:
     """Run CLI pipeline and return deterministic exit code without premature telemetry."""
     parser = argparse.ArgumentParser(
@@ -83,14 +97,15 @@ def _run() -> _ExitCode:
     try:
         prs, summary = generate_presentation(deck)
     except Exception as exc:
-        sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
-        return _ExitCode.ENGINE_ERROR
+        return _emit_fatal_engine_error(exc)
 
     try:
         _save_presentation(prs, args.output_file)
     except OSError as exc:
         sys.stderr.write(f"Output I/O Error: {exc}\n")
         return _ExitCode.IO_ERROR
+    except Exception as exc:
+        return _emit_fatal_engine_error(exc)
 
     sys.stderr.write(json.dumps(summary) + "\n")
     sys.stderr.flush()
