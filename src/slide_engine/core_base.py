@@ -60,10 +60,22 @@ def _require(condition: bool, message: str) -> None:
 
 
 def _emu(value: int | float | Length, *, min_val: int | None = None) -> int:
+    _require(
+        not isinstance(value, bool) and math.isfinite(value),
+        f"Expected finite numeric EMU length, got {value!r}.",
+    )
     ival = int(value)
     if min_val is not None and ival < min_val:
         raise ValueError(f"Expected EMU length >= {min_val}, got {value!r}.")
     return ival
+
+
+def _int(value: int, *, min_val: int, name: str) -> int:
+    _require(
+        not isinstance(value, bool) and isinstance(value, int) and value >= min_val,
+        f"{name} must be an int >= {min_val}, got {value!r}.",
+    )
+    return value
 
 
 def _pad_pair(pad_x: Length | tuple[Length, Length]) -> tuple[Length, Length]:
@@ -127,7 +139,8 @@ class BoundingBox:
     def split_horizontal_weights(self, weights: Sequence[int], gap_x: Length) -> list[BoundingBox]:
         """Split horizontally into proportional columns separated by gap_x."""
         _require(
-            bool(weights) and all(w > 0 for w in weights),
+            bool(weights)
+            and all(not isinstance(w, bool) and isinstance(w, int) and w > 0 for w in weights),
             "split_horizontal_weights requires non-empty positive integer weights.",
         )
         gx = _emu(gap_x, min_val=0)
@@ -157,7 +170,8 @@ class BoundingBox:
         self, rows: int, cols: int, gap_x: Length, gap_y: Length | None = None
     ) -> list[BoundingBox]:
         """Compute sub-bounding boxes for a regular grid in row-major order."""
-        _require(rows > 0 and cols > 0, "sub_grid rows and cols must be positive.")
+        _int(rows, min_val=1, name="sub_grid rows")
+        _int(cols, min_val=1, name="sub_grid cols")
         gx, gy = _emu(gap_x, min_val=0), _emu(gap_x if gap_y is None else gap_y, min_val=0)
         col_ws = _partition_emus(int(self.width), (1,) * cols, gx)
         row_hs = _partition_emus(int(self.height), (1,) * rows, gy)
@@ -174,7 +188,9 @@ class BoundingBox:
     def center_vertical(self, max_height: Length) -> BoundingBox:
         """Return a vertically centered sub-box clamped to at most max_height."""
         h = Length(min(_emu(max_height, min_val=1), int(self.height)))
-        return BoundingBox(self.left, Length(int(self.top + (self.height - h) / 2)), self.width, h)
+        return BoundingBox(
+            self.left, Length(int(self.top) + (int(self.height) - int(h)) // 2), self.width, h
+        )
 
     def align_right(self, max_width: Length) -> BoundingBox:
         """Return a right-aligned sub-box clamped to at most max_width."""
@@ -208,7 +224,7 @@ _HEADER_BODY_GAP: Final[Length] = Inches(0.160)
 class SlideMaster:
     """Single Source of Truth (SSOT) for slide dimensions, spacing, colors, and typography."""
 
-    SLIDE_WIDTH: Final[Length] = Inches(13.333)
+    SLIDE_WIDTH: Final[Length] = Length(12_192_000)
     SLIDE_HEIGHT: Final[Length] = Inches(7.500)
     MARGIN_LEFT: Final[Length] = Inches(0.500)
     MARGIN_TOP: Final[Length] = Inches(0.320)
@@ -580,7 +596,8 @@ class ChartStyle:
             "Cannot specify both highlight_series_index and highlight_category_index.",
         )
         for idx in (self.highlight_series_index, self.highlight_category_index):
-            _require(idx is None or idx >= 0, f"Highlight index must be >= 0, got {idx}.")
+            if idx is not None:
+                _int(idx, min_val=0, name="Highlight index")
         _require(
             self.data_label_mode != "highlight_only"
             or self.highlight_series_index is not None
@@ -626,8 +643,7 @@ def _style_chart_axes(chart: Chart, chart_type: XL_CHART_TYPE, *, has_negative: 
     val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
     if chart_type == XL_CHART_TYPE.BAR_CLUSTERED:
         cat_axis.reverse_order = True
-        val_axis._element._remove_crosses()
-        val_axis._element._add_crosses(val=XL_AXIS_CROSSES.MAXIMUM)
+        val_axis.crosses = XL_AXIS_CROSSES.MAXIMUM
     _configure_font(val_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
     val_axis.tick_labels.number_format = _CHART_GENERAL_NUMBER_FORMAT
     _set_line(val_axis.format.line, "border", SlideMaster.BORDER_WIDTH_THIN_PT)
@@ -710,6 +726,7 @@ def _style_chart_data_labels(
         _configure_font(dl.font, SlideMaster.FONT_PT_LABEL, fg_key, bold=is_hl)
     if style.highlight_category_index is not None:
         pt_dl = chart.series[0].points[style.highlight_category_index].data_label
+        # Setting position creates <c:dLbl> with default <c:showVal val="1"/>.
         pt_dl.position = label_pos
         _configure_font(pt_dl.font, SlideMaster.FONT_PT_LABEL, "text_dark", bold=True)
 
@@ -844,7 +861,7 @@ class TableCell:
     col_span: int = 1
 
     def __post_init__(self) -> None:
-        _require(self.col_span >= 1, f"TableCell col_span must be >= 1, got {self.col_span}.")
+        _int(self.col_span, min_val=1, name="TableCell col_span")
 
 
 def _border_xml(tag: str, spec: TableBorderSpec | None) -> str:
@@ -979,7 +996,7 @@ class ShapeBuilder:
     @staticmethod
     def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
         """Set the starting slide number attribute (firstSlideNum) on presentation XML."""
-        _require(first_num >= 0, f"first_num must be >= 0, got {first_num}.")
+        _int(first_num, min_val=0, name="first_num")
         prs._element.set("firstSlideNum", str(first_num))
 
     @staticmethod

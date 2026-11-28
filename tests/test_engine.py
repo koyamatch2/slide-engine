@@ -12,7 +12,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from itertools import combinations, pairwise
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from pptx import Presentation
@@ -321,22 +321,30 @@ def test_core_base_fail_fast_contracts() -> None:
     for call in (
         lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
+        lambda: BoundingBox(cast(Any, False), Length(0), Inches(1), Inches(1)),
+        lambda: BoundingBox(Length(0), Length(0), cast(Any, True), Inches(1)),
+        lambda: BoundingBox(Length(0), Length(0), cast(Any, float("inf")), Inches(1)),
         lambda: cbox.sub_grid(0, 1, Inches(0)),
+        lambda: cbox.sub_grid(cast(Any, True), 1, Inches(0)),
         lambda: cbox.center_vertical(Length(0)),
         lambda: cbox.align_right(Length(0)),
         lambda: cbox.inset((Length(-1), Length(0)), Length(0)),
         lambda: cbox.inset(cbox.width, Length(0)),
         lambda: cbox.split_horizontal_weights((), Inches(0)),
+        lambda: cbox.split_horizontal_weights((cast(Any, True), 1), Inches(0)),
         lambda: cbox.split_horizontal_weights((1, 1), cbox.width),
         lambda: ParagraphSpec("x", font_pt=11.5),
         lambda: CardStyle(pad_x=Length(-1)),
         lambda: TableCellStyle(pad_y=Length(-1)),
         lambda: TableCell(col_span=0),
+        lambda: TableCell(col_span=cast(Any, True)),
         lambda: ShapeBuilder.add_textbox(slide, cbox, ()),
         lambda: ShapeBuilder.add_styled_card(slide, cbox, (), style=CardStyle()),
         lambda: ShapeBuilder.set_first_slide_number(prs, -1),
+        lambda: ShapeBuilder.set_first_slide_number(prs, cast(Any, False)),
         lambda: ChartStyle(highlight_series_index=0, highlight_category_index=0),
         lambda: ChartStyle(highlight_series_index=-1),
+        lambda: ChartStyle(highlight_series_index=cast(Any, False)),
         lambda: ChartStyle(data_label_mode="highlight_only"),
         lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), (("S1", (1.0,)),), ChartStyle()),
         lambda: validate_chart_inputs(
@@ -471,6 +479,35 @@ def test_chart_category_highlight_ooxml_contract() -> None:
     pt_show_val = pt_dl.find("c:showVal", c_ns)
     assert pt_idx is not None and pt_idx.attrib.get("val") == "0"
     assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
+
+
+def test_chart_bar_clustered_axis_crosses_ooxml_contract() -> None:
+    """Verify BAR_CLUSTERED reverses catAx and crosses valAx at maximum on catAx."""
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
+    ShapeBuilder.add_chart(
+        slide,
+        XL_CHART_TYPE.BAR_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        ("A", "B"),
+        (("売上", (10.0, 20.0)),),
+        ChartStyle(data_label_mode="all"),
+    )
+    buf = io.BytesIO()
+    prs.save(buf)
+    c_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(buf) as zf:
+        chart_xml = next(n for n in zf.namelist() if n.startswith("ppt/charts/chart"))
+        root = ET.fromstring(zf.read(chart_xml))
+    cat_ax = root.find(".//c:catAx", c_ns)
+    val_ax = root.find(".//c:valAx", c_ns)
+    assert cat_ax is not None and val_ax is not None
+    orient = cat_ax.find("c:scaling/c:orientation", c_ns)
+    cat_crosses = cat_ax.find("c:crosses", c_ns)
+    val_crosses = val_ax.find("c:crosses", c_ns)
+    assert orient is not None and orient.attrib.get("val") == "maxMin"
+    assert cat_crosses is not None and cat_crosses.attrib.get("val") == "max"
+    assert val_crosses is None or val_crosses.attrib.get("val") != "max"
 
 
 def test_models_and_slide_definition_fail_fast_contracts() -> None:
@@ -614,8 +651,10 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
     )
     with pytest.raises(TypeError):
         nested_map["__mutated__"] = 1  # type: ignore[index]
+    for spec in TEMPLATE_REGISTRY.values():
+        spec.validate_samples()
     split_restricted_spec = TEMPLATE_REGISTRY[split_restricted_tid]
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         TemplateSpec.model_validate(
             {
                 "payload_type": split_restricted_spec.payload_type,
@@ -624,15 +663,13 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
                 "sample_payload": split_restricted_spec.sample_payload,
                 "supports_split": True,
             }
-        )
+        ).validate_samples()
     for base_spec, overrides in (
         (no_hdr_spec, {"renders_header": False, "supports_takeaway": True}),
         (no_hdr_spec, {"renders_header": False, "sample_footnote": "出典: テスト"}),
         (no_split_spec, {"supports_split": False, "supports_narrow_pane": True}),
         (no_split_spec, {"supports_split": False, "secondary_sample_payload": {"_alt": 1}}),
         (sec_spec, {"secondary_sample_payload": sec_spec.sample_payload}),
-        (hdr_spec, {"sample_payload": {"__invalid_field__": 1}}),
-        (hdr_spec, {"variant_payloads": ({"__invalid_field__": 1},)}),
     ):
         raw_spec: dict[str, Any] = {
             "payload_type": base_spec.payload_type,
@@ -643,6 +680,21 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
         }
         with pytest.raises(ValidationError):
             TemplateSpec.model_validate(raw_spec)
+    for split_flag, sample_overrides in (
+        (False, {"sample_payload": {"__invalid_field__": 1}}),
+        (True, {"secondary_sample_payload": {"__invalid_field__": 1}}),
+        (False, {"variant_payloads": ({"__invalid_field__": 1},)}),
+    ):
+        bad_sample_spec: dict[str, Any] = {
+            "payload_type": hdr_spec.payload_type,
+            "description": "Bad",
+            "summary_ja": "不正サンプル",
+            "sample_payload": hdr_spec.sample_payload,
+            "supports_split": split_flag,
+            **sample_overrides,
+        }
+        with pytest.raises(ValidationError):
+            TemplateSpec.model_validate(bad_sample_spec).validate_samples()
 
 
 # ======================================================================

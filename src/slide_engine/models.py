@@ -137,7 +137,7 @@ class TemplateSpec(StrictModel):
 
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
-        """Enforce structural consistency and fail-fast payload validity on declared plugin metadata."""
+        """Enforce structural consistency on declared plugin metadata."""
         if not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.secondary_sample_payload == self.sample_payload:
@@ -150,6 +150,10 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_takeaway requires renders_header=True.")
         if not self.renders_header and self.sample_footnote is not None:
             raise ValueError("sample_footnote requires renders_header=True.")
+        return self
+
+    def validate_samples(self) -> None:
+        """Validate declared sample, split-sample, and variant payloads (build-time/test gate)."""
         primary = self.payload_type.model_validate(self.sample_payload)
         if self.supports_split:
             secondary = (
@@ -160,4 +164,3 @@ class TemplateSpec(StrictModel):
             secondary.validate_split_payload()
         for variant in self.variant_payloads:
             self.payload_type.model_validate(variant)
-        return self

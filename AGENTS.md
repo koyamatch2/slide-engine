@@ -11,7 +11,7 @@
 2. **第2層 Build-time 逆算 (`devtools.py`)**: `observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期する。
 3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、上限文字数内に要約した構造化 JSON を出力する。
 4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。
-- **DAG 原則**: 依存方向は `core_base` ← `models` ← `render_core_*` ← `controller` ← `__main__` / `devtools` に厳格固定し、テンプレート間の横参照を禁ずる。
+- **DAG 原則**: 依存方向は `(core_base, models) ← render_core_* ← controller ← __main__ / devtools` に厳格固定し、テンプレート間の横参照を禁ずる。
 
 ### Dumb Renderer と二元バリデーション
 - **Dumb Renderer 原則**: 実行時の文字幅推測・禁則シミュレーション・入力文字数に応じた動的フォント縮小やスタイル分岐は全面禁止。`SlideMaster` 定数に従って決定論的に描画する。

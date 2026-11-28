@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 6
+MAX_SPLIT_CATEGORIES: Final[int] = 4
 MIN_SERIES: Final[int] = 2
 
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
@@ -60,7 +61,7 @@ class Core35Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="比較軸カテゴリラベル (2〜6項目: 年度・事業部・競合等)",
+        description="比較軸カテゴリラベル (単体2〜6・分割時2〜4: 年度・事業部・競合等)",
     )
     series: ImmutableSeq[CompositionSeries] = Field(
         min_length=MIN_SERIES,
@@ -73,11 +74,11 @@ class Core35Payload(BasePayload):
     )
     data_label_mode: DataLabelMode = Field(
         default="all",
-        description="データラベル表示モード (all: 全セグメント, highlight_only: 強調系列のみ, none: 非表示)",
+        description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ, none: 非表示)",
     )
     decimal_places: PercentDecimals = Field(
         default=0,
-        description="パーセント表示の小数桁数 (0: '0%', 1: '0.0%')",
+        description="パーセント表示の小数桁数 (0: '0%', 1: '0.0%' [分割時はdata_label_mode='all'併用不可])",
     )
 
     def build_chart_style(self) -> ChartStyle:
@@ -87,6 +88,19 @@ class Core35Payload(BasePayload):
             highlight_series_index=self.highlight_series_index,
             percent_decimals=self.decimal_places,
         )
+
+    def validate_split_payload(self) -> None:
+        """Restrict category count and 1-decimal dense labels in split panes."""
+        if len(self.categories) > MAX_SPLIT_CATEGORIES:
+            raise ValueError(
+                f"Split-pane 100% stacked composition chart allows at most "
+                f"{MAX_SPLIT_CATEGORIES} categories, got {len(self.categories)}."
+            )
+        if self.data_label_mode == "all" and self.decimal_places == 1:
+            raise ValueError(
+                "Split-pane 100% stacked composition chart with data_label_mode='all' "
+                "requires decimal_places=0 to prevent label collisions."
+            )
 
     @model_validator(mode="after")
     def validate_composition_integrity(self) -> Self:
@@ -121,6 +135,19 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
     "decimal_places": 0,
 }
 
+_SECONDARY_SAMPLE: dict[str, Any] = {
+    "categories": ["FY23", "FY24", "FY25", "FY26"],
+    "series": [
+        {"name": "クラウド", "values": [26.0, 35.0, 44.0, 52.0]},
+        {"name": "ライセンス", "values": [42.0, 36.0, 31.0, 26.0]},
+        {"name": "保守・運用", "values": [23.0, 21.0, 18.0, 15.0]},
+        {"name": "その他", "values": [9.0, 8.0, 7.0, 7.0]},
+    ],
+    "highlight_series_index": 0,
+    "data_label_mode": "all",
+    "decimal_places": 0,
+}
+
 _VARIANT_ZERO_SEGMENT: dict[str, Any] = {
     "categories": ["第一", "第二", "第三"],
     "series": [
@@ -147,13 +174,14 @@ SPEC = TemplateSpec(
     payload_type=Core35Payload,
     supports_takeaway=True,
     description="100% Stacked Composition Chart",
-    summary_ja="100%積み上げ縦棒グラフ (2〜6カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記必須)",
+    summary_ja="100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨)",
     sample_payload=_PRIMARY_SAMPLE,
-    sample_footnote="出典: 社内データ基盤統括部（総売上 億円：FY21 80・22 90・23 100・24 115・25 130・26 150）",
+    secondary_sample_payload=_SECONDARY_SAMPLE,
+    sample_footnote="出典: 社内データ基盤統括部（総売上推移：FY21 80億〜FY26 150億）",
     prompt_rules=(
         "**母数（総数・実数）の明記:** 構成比グラフ単独では分母の増減が隠蔽されるため、原則 `footnote` に各カテゴリの母数（総数・実数）を明記せよ（単体全幅かつ短名時のみカテゴリラベルへ `FY22 (80億)` 形式で1行併記可）。総額推移と構成比の両方が主役の場合は、実数グラフまたは左右分割を選択せよ。",
         "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（最下段または最上段・両端のみ可）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
-        "**極小セグメントの衝突回避:** 5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。",
+        '**極小セグメント・分割時の衝突回避:** 5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。左右分割時はカテゴリ最大 4 項目までとし、`data_label_mode="all"` と `decimal_places=1` の併用は禁止（`decimal_places=0` または `highlight_only` / `none` を選択せよ）。',
     ),
     variant_payloads=(_VARIANT_ZERO_SEGMENT, _VARIANT_COLUMN_GRADIENT_NONE),
 )

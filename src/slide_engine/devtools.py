@@ -466,6 +466,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     )
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
+        spec.validate_samples()
         for mode in modes_for_spec(spec):
             sample = _sample_for_mode(spec, mode)
             base_limits = _calculate_field_limits(tid, sample, mode)
