@@ -275,6 +275,17 @@ class SlideMaster:
             "highlight_bg": RGBColor(232, 240, 250),
         }
     )
+    CHART_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
+        COLORS["primary"],
+        COLORS["secondary"],
+        RGBColor(106, 146, 188),
+        RGBColor(162, 190, 220),
+    )
+    CHART_MUTED_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
+        COLORS["text_muted"],
+        RGBColor(144, 154, 166),
+        RGBColor(186, 194, 204),
+    )
 
     FONT_FAMILY_PRIMARY: Final[str] = "BIZ UDPGothic"
     FONT_FAMILY_SECONDARY: Final[str] = "Arial"
@@ -529,18 +540,9 @@ def _add_solid_shape(
 
 _BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
 _CHART_LINE_EMPHASIS_PT: Final[float] = 2.25
-_CHART_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
-    SlideMaster.COLORS["primary"],
-    SlideMaster.COLORS["secondary"],
-    RGBColor(106, 146, 188),
-    RGBColor(162, 190, 220),
+MAX_CHART_SERIES: Final[int] = min(
+    len(SlideMaster.CHART_SERIES_COLORS), len(SlideMaster.CHART_MUTED_SERIES_COLORS) + 1
 )
-_CHART_MUTED_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
-    SlideMaster.COLORS["text_muted"],
-    RGBColor(144, 154, 166),
-    RGBColor(186, 194, 204),
-)
-MAX_CHART_SERIES: Final[int] = min(len(_CHART_SERIES_COLORS), len(_CHART_MUTED_SERIES_COLORS) + 1)
 _DARK_CHART_COLORS: Final[frozenset[RGBColor]] = frozenset(
     SlideMaster.COLORS[k] for k in ("primary", "secondary", "accent", "text_muted")
 )
@@ -594,14 +596,14 @@ class ChartStyle:
 def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[RGBColor, ...]:
     """Resolve deterministic color palette tokens for chart series based on highlight mode."""
     if style.highlight_series_index is not None:
-        muted = iter(_CHART_MUTED_SERIES_COLORS)
+        muted = iter(SlideMaster.CHART_MUTED_SERIES_COLORS)
         return tuple(
             SlideMaster.COLORS["accent"] if idx == style.highlight_series_index else next(muted)
             for idx in range(series_count)
         )
     if style.highlight_category_index is not None:
         return (SlideMaster.COLORS["text_muted"],)
-    return _CHART_SERIES_COLORS[:series_count]
+    return SlideMaster.CHART_SERIES_COLORS[:series_count]
 
 
 def _style_chart_axes(chart: Chart, chart_type: XL_CHART_TYPE, *, has_negative: bool) -> None:
@@ -718,7 +720,11 @@ def _notify_chart_labels(
     categories: Sequence[str],
     series_names: Sequence[str],
 ) -> None:
-    """Notify active layout observers of chart category and legend label bounding boxes."""
+    """Notify active layout observers of approximate chart category and legend label bounding boxes.
+
+    OpenXML auto-layout computes actual plot bounds at render time, so conservative width ratios
+    approximate label bounds.
+    """
     if not (observers := _LAYOUT_OBSERVERS.get()):
         return
     cat_ratio = (
@@ -943,13 +949,16 @@ def _validate_table_inputs(
         "Table col_widths/row_heights sum must match box dimensions within 1 EMU.",
     )
     styles = _normalize_table_styles(rows)
-    for row_styles, rh in zip(styles, row_emus, strict=True):
-        for style, cw in zip(row_styles, col_emus, strict=True):
-            pad_l, pad_r = _pad_pair(style.pad_x)
+    for row_cells, rh in zip(rows, row_emus, strict=True):
+        c_cur = 0
+        for cell in row_cells:
+            span_w = sum(col_emus[c_cur : c_cur + cell.col_span])
+            pad_l, pad_r = _pad_pair(cell.style.pad_x)
             _require(
-                cw - int(pad_l) - int(pad_r) >= 1 and rh - int(style.pad_y) * 2 >= 1,
+                span_w - int(pad_l) - int(pad_r) >= 1 and rh - int(cell.style.pad_y) * 2 >= 1,
                 "Table cell box is too small for padding.",
             )
+            c_cur += cell.col_span
     return col_emus, row_emus, styles
 
 

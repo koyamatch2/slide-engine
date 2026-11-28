@@ -1,22 +1,28 @@
-"""Integration and orchestration layer.
-
-Manages presentation lifecycle, standard headers/footers,
-and dynamic template dispatching.
-"""
+"""Integration, deck schema, unified plugin loader, and orchestration layer."""
 
 from __future__ import annotations
 
-import sys
+import importlib
 import time
 from collections.abc import Callable, Mapping
 from functools import cache
+from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self, TypedDict, cast
 
 from pptx import Presentation
 from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
 from pptx.util import Inches, Length
+from pydantic import (
+    AfterValidator,
+    Field,
+    SerializeAsAny,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -27,28 +33,189 @@ from slide_engine.core_base import (
     TableCellStyle,
 )
 from slide_engine.models import (
-    SPLIT_RATIO_WEIGHTS,
     BasePayload,
-    PresentationDeck,
-    SlideDefinition,
+    ImmutableSeq,
+    SafeText,
+    StrictModel,
     TemplateSpec,
-    get_template_registry,
+    natural_sort_key,
 )
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
 
 __all__ = [
+    "SPLIT_RATIO_WEIGHTS",
     "DeckGenerationSummary",
+    "PresentationDeck",
     "RenderFunction",
+    "SlideDefinition",
+    "SplitRatio",
     "add_clean_slide",
     "build_dynamic_dispatch_table",
     "create_presentation",
     "generate_presentation",
+    "get_template_registry",
     "render_standard_frame",
 ]
 
 type RenderFunction = Callable[[Slide, BasePayload, BoundingBox], None]
+type SplitRatio = Literal["50:50", "60:40", "40:60"]
+
+_MAX_SLIDES_PER_DECK: Final[int] = 100
+SPLIT_RATIO_WEIGHTS: Final[Mapping[SplitRatio, tuple[int, int]]] = MappingProxyType(
+    {"50:50": (1, 1), "60:40": (3, 2), "40:60": (2, 3)}
+)
+
+
+def _validate_template_id(value: str) -> str:
+    if value not in get_template_registry():
+        raise ValueError(f"Unknown template_id: '{value}'.")
+    return value
+
+
+type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
+
+
+class SlideDefinition(StrictModel):
+    """Complete specification for a single presentation slide."""
+
+    template_id: TemplateId
+    title: SafeText | None = Field(
+        default=None,
+        description="スライド主題タイトル (1行厳守、簡潔なトピック)",
+    )
+    lead: SafeText | None = Field(
+        default=None,
+        description="スライド結論・リード文 (2行以内、So What＋定量根拠)",
+    )
+    footnote: SafeText | None = Field(default=None, description="出典・注釈フッター (1行厳守)")
+    takeaway: SafeText | None = Field(
+        default=None,
+        description="下段示唆・次アクション帯 (2行以内・leadの言い換え禁止)",
+    )
+    payload: SerializeAsAny[BasePayload]
+    right_template_id: TemplateId | None = None
+    right_payload: SerializeAsAny[BasePayload] | None = None
+    split_ratio: SplitRatio | None = None
+
+    @property
+    def effective_split_ratio(self) -> SplitRatio:
+        """Return explicit split_ratio or default '50:50' for split slides."""
+        return "50:50" if self.split_ratio is None else self.split_ratio
+
+    @field_validator("payload", "right_payload", mode="wrap")
+    @classmethod
+    def _coerce_pane_payload(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> Any:
+        """Validate pane payload against its registered schema while forwarding context."""
+        if value is None:
+            return handler(None)
+        tid_key = "template_id" if info.field_name == "payload" else "right_template_id"
+        if (tid := info.data.get(tid_key)) is None or (
+            spec := get_template_registry().get(tid)
+        ) is None:
+            return value
+        if isinstance(value, spec.payload_type):
+            return value
+        return spec.payload_type.model_validate(value, context=info.context)
+
+    @model_validator(mode="after")
+    def _validate_slide_layout(self) -> Self:
+        """Enforce header requirements/suppression, paired split fields, and split ratio contracts."""
+        registry = get_template_registry()
+        renders_header = registry[self.template_id].renders_header
+        if not renders_header and any(
+            v is not None for v in (self.title, self.lead, self.footnote, self.takeaway)
+        ):
+            raise ValueError(f"Template '{self.template_id}' forbids title/lead/footnote/takeaway.")
+        if renders_header and (self.title is None or self.lead is None):
+            raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'lead'.")
+        if (self.right_template_id is None) != (self.right_payload is None):
+            raise ValueError("'right_template_id' and 'right_payload' must be paired.")
+        if self.right_template_id is None or self.right_payload is None:
+            if self.split_ratio is not None:
+                raise ValueError("Single-pane slide forbids 'split_ratio'.")
+            return self
+        for tid in (self.template_id, self.right_template_id):
+            if not registry[tid].supports_split:
+                raise ValueError(f"Template '{tid}' does not support horizontal split.")
+        ratio = self.effective_split_ratio
+        narrow_tid = {"60:40": self.right_template_id, "40:60": self.template_id}.get(ratio)
+        if narrow_tid is not None and not registry[narrow_tid].supports_narrow_pane:
+            raise ValueError(f"Template '{narrow_tid}' does not support narrow 40% pane ({ratio}).")
+        self.payload.validate_split_payload()
+        self.right_payload.validate_split_payload()
+        return self
+
+    @model_validator(mode="after")
+    def _validate_takeaway_support(self) -> Self:
+        """Ensure optional takeaway band is only used with takeaway-capable templates."""
+        if self.takeaway is None:
+            return self
+        registry = get_template_registry()
+        for tid in (self.template_id, self.right_template_id):
+            if tid is not None and not registry[tid].supports_takeaway:
+                raise ValueError(f"Template '{tid}' does not support 'takeaway' band.")
+        return self
+
+
+class PresentationDeck(StrictModel):
+    """Root model for an entire presentation deck."""
+
+    slides: ImmutableSeq[SlideDefinition] = Field(min_length=1, max_length=_MAX_SLIDES_PER_DECK)
+
+
+def _load_plugin_module(file_path: Path) -> tuple[str, TemplateSpec, RenderFunction]:
+    suffix = file_path.stem.removeprefix("render_core_")
+    if not (suffix.isascii() and suffix.isdigit()) or int(suffix) <= 0:
+        raise ValueError(
+            f"Invalid template module filename '{file_path.name}': expected positive numeric suffix."
+        )
+    mod_name = f"slide_engine.{file_path.stem}"
+    try:
+        mod = importlib.import_module(mod_name)
+    except Exception as exc:
+        raise RuntimeError(f"Failed to import template module '{mod_name}': {exc}") from exc
+    spec = vars(mod).get("SPEC")
+    if not isinstance(spec, TemplateSpec):
+        raise ValueError(f"Module '{mod_name}' must export 'SPEC' as a TemplateSpec instance.")
+    if spec.payload_type.__module__ != mod.__name__:
+        raise ValueError(
+            f"Template '{mod_name}' SPEC.payload_type must be defined inside '{mod_name}'."
+        )
+    fn_name = f"render_core_{suffix}"
+    render_fn = vars(mod).get(fn_name)
+    if not callable(render_fn):
+        raise ValueError(f"Module '{mod_name}' must export callable '{fn_name}'.")
+    return f"CORE-{suffix}", spec, cast(RenderFunction, render_fn)
+
+
+@cache
+def _load_plugins() -> tuple[Mapping[str, TemplateSpec], Mapping[str, RenderFunction]]:
+    """Lazily discover, verify, and cache immutable template specs and render callables."""
+    registry: dict[str, TemplateSpec] = {}
+    dispatch_table: dict[str, RenderFunction] = {}
+    for file_path in sorted(
+        Path(__file__).resolve().parent.glob("render_core_*.py"), key=natural_sort_key
+    ):
+        tid, spec, render_fn = _load_plugin_module(file_path)
+        registry[tid] = spec
+        dispatch_table[tid] = render_fn
+    if not registry:
+        raise RuntimeError("No template plugins (render_core_*.py) discovered.")
+    return MappingProxyType(registry), MappingProxyType(dispatch_table)
+
+
+def get_template_registry() -> Mapping[str, TemplateSpec]:
+    """Return immutable mapping of discovered template specifications."""
+    return _load_plugins()[0]
+
+
+def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
+    """Return immutable mapping of discovered template render callables."""
+    return _load_plugins()[1]
 
 
 class DeckGenerationSummary(TypedDict):
@@ -186,21 +353,6 @@ def render_standard_frame(
         row_heights=(takeaway_box.height,),
     )
     return body_box
-
-
-@cache
-def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
-    """Bind, verify, and cache render functions from already-imported template modules."""
-    dispatch_table: dict[str, RenderFunction] = {}
-    for template_id, spec in get_template_registry().items():
-        mod_name = spec.payload_type.__module__
-        mod = sys.modules.get(mod_name)
-        fn_name = f"render_{template_id.lower().replace('-', '_')}"
-        render_fn = getattr(mod, fn_name, None) if mod is not None else None
-        if not callable(render_fn):
-            raise ValueError(f"Module '{mod_name}' must export callable '{fn_name}'.")
-        dispatch_table[template_id] = cast(RenderFunction, render_fn)
-    return MappingProxyType(dispatch_table)
 
 
 def _render_slide(

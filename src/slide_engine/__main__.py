@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from pydantic import ValidationError
 
-from slide_engine.controller import generate_presentation
-from slide_engine.models import PresentationDeck
+from slide_engine.controller import PresentationDeck, generate_presentation
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType

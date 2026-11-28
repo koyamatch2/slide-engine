@@ -46,8 +46,8 @@ slide-engine/
 │   ├── __init__.py               # パッケージ公開API
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
 │   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder
-│   ├── models.py                 # [SSOT] StrictModel、SafeText、TemplateSpec、Deckモデル、natural_sort_key、遅延不変レジストリ (get_template_registry)
-│   ├── controller.py             # スライド生成オーケストレーター (動的ディスパッチ・テレメトリ集計)
+│   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、natural_sort_key)
+│   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・描画オーケストレーター
 │   ├── devtools.py               # [Build-time] 上限文字数の逆算・AIルール/サンプルJSON/READMEカタログ一括同期ツール
 │   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/

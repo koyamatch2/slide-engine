@@ -22,6 +22,12 @@ from pydantic import TypeAdapter, ValidationError
 
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
+from slide_engine.controller import (
+    SPLIT_RATIO_WEIGHTS,
+    PresentationDeck,
+    SlideDefinition,
+    get_template_registry,
+)
 from slide_engine.core_base import (
     MAX_CHART_SERIES,
     BoundingBox,
@@ -37,12 +43,9 @@ from slide_engine.core_base import (
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
-    SPLIT_RATIO_WEIGHTS,
-    PresentationDeck,
+    FiniteFloat,
     SafeText,
-    SlideDefinition,
     TemplateSpec,
-    get_template_registry,
     natural_sort_key,
 )
 
@@ -253,15 +256,12 @@ def test_architecture_dag_and_universal_purity() -> None:
     """Verify 4-layer DAG, zero CORE-XX leakage, and template registry bijection."""
     allowed_dag = {
         "core_base": frozenset(),
-        "models": frozenset({"core_base", "importlib"}),
-        "controller": frozenset({"core_base", "models"}),
+        "models": frozenset(),
+        "controller": frozenset({"core_base", "models", "importlib"}),
         "devtools": frozenset({"core_base", "models", "controller"}),
         "__main__": frozenset({"core_base", "models", "controller"}),
         "__init__": frozenset({"core_base", "models", "controller"}),
     }
-    forbidden_model_syms = frozenset(
-        {"get_template_registry", "SlideDefinition", "PresentationDeck", "TemplateId"}
-    )
     forbidden_tid_re = re.compile(r"^CORE-(?!COMMON$)[A-Z0-9]+$")
     expected_tids = {
         f"CORE-{p.stem.removeprefix('render_core_').upper()}"
@@ -282,19 +282,6 @@ def test_architecture_dag_and_universal_purity() -> None:
             )
             assert target_mod in allowed, f"DAG violation in {py_file.name}: {target_mod}"
         if is_plugin:
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    assert all(a.name != "slide_engine.models" for a in node.names), (
-                        f"Bare models import forbidden in {py_file.name}"
-                    )
-                elif isinstance(node, ast.ImportFrom) and (
-                    node.module == "slide_engine.models"
-                    or (node.level > 0 and node.module == "models")
-                ):
-                    imported = {a.name for a in node.names}
-                    assert "*" not in imported and not (imported & forbidden_model_syms), (
-                        f"Deck-layer import in {py_file.name}: {imported & forbidden_model_syms}"
-                    )
             own_tid = f"CORE-{py_file.stem.removeprefix('render_core_').upper()}"
             allowed_plugin_tids = frozenset({"CORE-COMMON", own_tid})
             bad_plugin_tids = [
@@ -330,6 +317,7 @@ def test_core_base_fail_fast_contracts() -> None:
     slide = controller.add_clean_slide(prs)
     half_w = Length(int(cbox.width) // 2)
     other_half_w = Length(int(cbox.width) - int(half_w))
+    rem_w = Length(int(cbox.width) - int(Inches(0.5)))
     for call in (
         lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
@@ -434,6 +422,13 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: ShapeBuilder.add_table(
             slide,
             cbox,
+            ((TableCell((), TableCellStyle(pad_x=Inches(0.30)), col_span=2), TableCell()),),
+            col_widths=(Inches(0.25), Inches(0.25), rem_w),
+            row_heights=(cbox.height,),
+        ),
+        lambda: ShapeBuilder.add_table(
+            slide,
+            cbox,
             (
                 (
                     TableCell(style=TableCellStyle(border_right=TableBorderSpec("primary"))),
@@ -479,11 +474,20 @@ def test_chart_category_highlight_ooxml_contract() -> None:
 
 
 def test_models_and_slide_definition_fail_fast_contracts() -> None:
-    """Verify SafeText, SlideDefinition, and TemplateSpec reject invalid boundary contracts."""
+    """Verify SafeText, FiniteFloat, SlideDefinition, and TemplateSpec boundary contracts."""
     adapter: TypeAdapter[str] = TypeAdapter(SafeText)
     for bad in ("\u2028 \u2029 \x85", "A" * (MAX_TEXT_LEN + 1)):
         with pytest.raises(ValidationError):
             adapter.validate_python(bad)
+
+    ff_adapter: TypeAdapter[float] = TypeAdapter(FiniteFloat)
+    assert ff_adapter.validate_python(0) == 0.0
+    assert isinstance(ff_adapter.validate_python(-10), float)
+    for bad_num in (True, False, "10", float("nan"), float("inf"), 10**400, -(10**400)):
+        with pytest.raises(ValidationError):
+            ff_adapter.validate_python(bad_num)
+    with pytest.raises(ValidationError):
+        ff_adapter.validate_json("1" + "0" * 400)
 
     with pytest.raises(ValidationError) as unknown_tid_exc:
         SlideDefinition.model_validate(
@@ -610,6 +614,17 @@ def test_models_and_slide_definition_fail_fast_contracts() -> None:
     )
     with pytest.raises(TypeError):
         nested_map["__mutated__"] = 1  # type: ignore[index]
+    split_restricted_spec = TEMPLATE_REGISTRY[split_restricted_tid]
+    with pytest.raises(ValidationError):
+        TemplateSpec.model_validate(
+            {
+                "payload_type": split_restricted_spec.payload_type,
+                "description": "Bad",
+                "summary_ja": "分割不可サンプル漏れ",
+                "sample_payload": split_restricted_spec.sample_payload,
+                "supports_split": True,
+            }
+        )
     for base_spec, overrides in (
         (no_hdr_spec, {"renders_header": False, "supports_takeaway": True}),
         (no_hdr_spec, {"renders_header": False, "sample_footnote": "出典: テスト"}),
@@ -708,6 +723,19 @@ def test_standard_frame_geometry_and_typography() -> None:
     grid_cells = SlideMaster.CONTENT_BOX.sub_grid(3, 3, Inches(0.1))
     assert grid_cells[-1].right == SlideMaster.CONTENT_BOX.right
     assert grid_cells[-1].bottom == SlideMaster.CONTENT_BOX.bottom
+
+    prs_merged = controller.create_presentation()
+    merged_slide = controller.add_clean_slide(prs_merged)
+    cbox = SlideMaster.CONTENT_BOX
+    rem_w = Length(int(cbox.width) - int(Inches(0.5)))
+    ShapeBuilder.add_table(
+        merged_slide,
+        cbox,
+        ((TableCell((), TableCellStyle(pad_x=Inches(0.18)), col_span=2), TableCell()),),
+        col_widths=(Inches(0.25), Inches(0.25), rem_w),
+        row_heights=(cbox.height,),
+    )
+    _assert_table_ooxml_schema(prs_merged, "merged_narrow_cols")
 
     prs_dup = controller.create_presentation()
     ShapeBuilder.add_slide_number(controller.add_clean_slide(prs_dup), SlideMaster.CONTENT_BOX)

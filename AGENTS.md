@@ -7,10 +7,10 @@
 ## 1. アーキテクチャ憲法
 
 ### 4層分離と単方向 DAG・OCP
-1. **第1層 SSOT (`core_base.py`, `render_core_*.py`)**: `SlideMaster`（寸法・余白・色・固定フォント）と各テンプレートの自己完結定義を保持する。
+1. **第1層 SSOT (`core_base.py`, `models.py`, `render_core_*.py`)**: `SlideMaster`（寸法・余白・色・固定フォント）、プラグイン基底契約、および各テンプレートの自己完結定義を保持する。
 2. **第2層 Build-time 逆算 (`devtools.py`)**: `observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期する。
 3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、上限文字数内に要約した構造化 JSON を出力する。
-4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 受け取った JSON を固定座標・固定フォントで OpenXML へ変換する。
+4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。
 - **DAG 原則**: 依存方向は `core_base` ← `models` ← `render_core_*` ← `controller` ← `__main__` / `devtools` に厳格固定し、テンプレート間の横参照を禁ずる。
 
 ### Dumb Renderer と二元バリデーション
@@ -46,7 +46,7 @@
 - **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py` および `src/slide_engine/models.py` の実装を直接参照すること。
 - **最小契約**:
   - ペイロードは `BasePayload`、文字列は `SafeText` を使用し、`SPEC = TemplateSpec(...)` と `render_core_<数値>(slide, payload, box) -> None` を定義する。
-  - 寸法・余白・色・フォントサイズは `SlideMaster` 定数と `ColorKey` のみを参照し、独自数値のハードコードや EMU の二重スケーリング（`Length` への `Inches()` 再適用等）を禁ずる。
+  - 共通の寸法・余白・色・フォントサイズは `SlideMaster` 定数と `ColorKey` を参照し、テンプレート固有の局所ジオメトリ寸法のみモジュール先頭の `Final[Length]` 定数として定義する（インラインのマジックナンバーや `Length` への `Inches()` 二重スケーリングは禁止）。
   - 図形・テキスト・チャートの描画はすべて `ShapeBuilder` プリミティブ経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
 
 ---

@@ -19,10 +19,15 @@ from typing import Any, Final, Literal, get_args
 from pydantic import BaseModel
 
 from slide_engine.controller import (
+    SPLIT_RATIO_WEIGHTS,
+    PresentationDeck,
+    SlideDefinition,
+    SplitRatio,
     add_clean_slide,
     build_dynamic_dispatch_table,
     create_presentation,
     generate_presentation,
+    get_template_registry,
     render_standard_frame,
 )
 from slide_engine.core_base import (
@@ -33,12 +38,7 @@ from slide_engine.core_base import (
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
-    SPLIT_RATIO_WEIGHTS,
-    PresentationDeck,
-    SlideDefinition,
-    SplitRatio,
     TemplateSpec,
-    get_template_registry,
     natural_sort_key,
 )
 
