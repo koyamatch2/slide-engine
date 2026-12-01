@@ -37,7 +37,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "all"
+        "data_label_mode": "all",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-90",
       "right_payload": {

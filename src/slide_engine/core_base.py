@@ -43,6 +43,7 @@ __all__ = [
     "ChartStyle",
     "ColorKey",
     "DataLabelMode",
+    "DecimalPlaces",
     "ParagraphSpec",
     "ShapeBuilder",
     "SlideMaster",
@@ -214,6 +215,7 @@ type ColorKey = Literal[
     "highlight_bg",
 ]
 type DataLabelMode = Literal["all", "highlight_only", "none"]
+type DecimalPlaces = Literal[0, 1, 2]
 
 _MARGIN_RIGHT: Final[Length] = Inches(0.500)
 _COVER_MARGIN_Y: Final[Length] = Inches(0.500)
@@ -576,6 +578,9 @@ _CHART_DATA_LABEL_POSITIONS: Final[Mapping[XL_CHART_TYPE, XL_LABEL_POSITION]] = 
 )
 _CHART_GAP_WIDTH: Final[int] = 80
 _CHART_GENERAL_NUMBER_FORMAT: Final[str] = "#,##0.##"
+_CHART_GENERAL_FORMATS: Final[Mapping[DecimalPlaces, str]] = MappingProxyType(
+    {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
+)
 _CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType({0: '0%;;""', 1: '0.0%;;""'})
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
 
@@ -587,7 +592,7 @@ class ChartStyle:
     data_label_mode: DataLabelMode = "all"
     highlight_series_index: int | None = None
     highlight_category_index: int | None = None
-    percent_decimals: Literal[0, 1] = 0
+    decimal_places: DecimalPlaces | None = None
     unit: str | None = None
 
     def __post_init__(self) -> None:
@@ -605,8 +610,12 @@ class ChartStyle:
             "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index.",
         )
         _require(
-            self.percent_decimals in _CHART_PERCENT_FORMATS,
-            f"percent_decimals must be 0 or 1, got {self.percent_decimals!r}.",
+            self.decimal_places is None
+            or (
+                not isinstance(self.decimal_places, bool)
+                and self.decimal_places in _CHART_GENERAL_FORMATS
+            ),
+            f"decimal_places must be None, 0, 1, or 2, got {self.decimal_places!r}.",
         )
 
 
@@ -750,8 +759,13 @@ def _notify_chart_labels(
         else _CHART_CAT_WIDTH_RATIO / len(categories)
     )
     cat_w = Length(_emu(chart_box.width * cat_ratio, min_val=1))
-    ser_w = Length(_emu((chart_box.width * _CHART_SER_WIDTH_RATIO) / len(series_names), min_val=1))
-    for items, lbl_w in ((categories, cat_w), (series_names, ser_w)):
+    label_groups: list[tuple[Sequence[str], Length]] = [(categories, cat_w)]
+    if len(series_names) > 1:
+        ser_w = Length(
+            _emu((chart_box.width * _CHART_SER_WIDTH_RATIO) / len(series_names), min_val=1)
+        )
+        label_groups.append((series_names, ser_w))
+    for items, lbl_w in label_groups:
         lbl_box = BoundingBox(chart_box.left, chart_box.top, lbl_w, chart_box.height)
         for text in items:
             specs = (ParagraphSpec(text, SlideMaster.FONT_PT_CAPTION, is_heading=True),)
@@ -778,17 +792,38 @@ def validate_chart_inputs(
     categories: Sequence[str],
     series: Sequence[tuple[str, Sequence[float]]],
     style: ChartStyle,
+    *,
+    max_categories: int | None = None,
+    max_all_labels_points: int | None = None,
 ) -> None:
-    """Validate chart dimensions, finite values, and highlight indices fail-fast."""
+    """Validate chart dimensions, finite values, label density, and highlight indices fail-fast."""
     _require(
         chart_type in _CHART_DATA_LABEL_POSITIONS,
         f"Unsupported chart_type: {chart_type}.",
     )
     _require(bool(categories), "Chart categories cannot be empty.")
+    if max_categories is not None:
+        _int(max_categories, min_val=1, name="max_categories")
+        _require(
+            len(categories) <= max_categories,
+            f"Chart allows at most {max_categories} categories, got {len(categories)}.",
+        )
     _require(
         1 <= len(series) <= MAX_CHART_SERIES,
         f"Chart series count must be between 1 and {MAX_CHART_SERIES}, got {len(series)}.",
     )
+    if max_all_labels_points is not None:
+        _int(max_all_labels_points, min_val=1, name="max_all_labels_points")
+        total_points = len(categories) * len(series)
+        _require(
+            not (
+                style.data_label_mode == "all"
+                and len(series) > 1
+                and total_points > max_all_labels_points
+            ),
+            f"data_label_mode='all' on multi-series charts allows at most "
+            f"{max_all_labels_points} total points, got {total_points}.",
+        )
     _require(
         all(len(values) == len(categories) for _, values in series),
         "All chart series values must match categories length.",
@@ -798,6 +833,10 @@ def validate_chart_inputs(
         "All chart series values must be finite numbers.",
     )
     if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
+        _require(
+            style.decimal_places is None or style.decimal_places in _CHART_PERCENT_FORMATS,
+            f"COLUMN_STACKED_100 decimal_places must be None, 0, or 1, got {style.decimal_places!r}.",
+        )
         _validate_stacked_100(series)
     if style.highlight_series_index is not None:
         _require(
@@ -1091,9 +1130,13 @@ class ShapeBuilder:
         else:
             chart_box = box
         number_format = (
-            _CHART_PERCENT_FORMATS[style.percent_decimals]
+            _CHART_PERCENT_FORMATS[0 if style.decimal_places is None else style.decimal_places]
             if is_stacked
-            else _CHART_GENERAL_NUMBER_FORMAT
+            else (
+                _CHART_GENERAL_NUMBER_FORMAT
+                if style.decimal_places is None
+                else _CHART_GENERAL_FORMATS[style.decimal_places]
+            )
         )
         chart_data = ChartData(number_format=number_format)
         chart_data.categories = list(categories)

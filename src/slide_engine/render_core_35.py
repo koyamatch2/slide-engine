@@ -25,6 +25,7 @@ from slide_engine.models import (
     FiniteFloat,
     ImmutableSeq,
     SafeText,
+    StrictIntLiteral,
     StrictModel,
     TemplateSpec,
 )
@@ -76,7 +77,7 @@ class Core35Payload(BasePayload):
         default="all",
         description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ, none: 非表示)",
     )
-    decimal_places: PercentDecimals = Field(
+    decimal_places: StrictIntLiteral[PercentDecimals] = Field(
         default=0,
         description="パーセント表示の小数桁数 (0: '0%', 1: '0.0%' [分割時はdata_label_mode='all'併用不可])",
     )
@@ -86,16 +87,18 @@ class Core35Payload(BasePayload):
         return ChartStyle(
             data_label_mode=self.data_label_mode,
             highlight_series_index=self.highlight_series_index,
-            percent_decimals=self.decimal_places,
+            decimal_places=self.decimal_places,
         )
 
     def validate_split_payload(self) -> None:
         """Restrict category count and 1-decimal dense labels in split panes."""
-        if len(self.categories) > MAX_SPLIT_CATEGORIES:
-            raise ValueError(
-                f"Split-pane 100% stacked composition chart allows at most "
-                f"{MAX_SPLIT_CATEGORIES} categories, got {len(self.categories)}."
-            )
+        validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_STACKED_100,
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+            max_categories=MAX_SPLIT_CATEGORIES,
+        )
         if self.data_label_mode == "all" and self.decimal_places == 1:
             raise ValueError(
                 "Split-pane 100% stacked composition chart with data_label_mode='all' "

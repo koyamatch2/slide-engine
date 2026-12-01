@@ -12,7 +12,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from itertools import combinations, pairwise
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 import pytest
 from pptx import Presentation
@@ -39,12 +39,14 @@ from slide_engine.core_base import (
     TableBorderSpec,
     TableCell,
     TableCellStyle,
+    observe_layout,
     validate_chart_inputs,
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
     FiniteFloat,
     SafeText,
+    StrictIntLiteral,
     TemplateSpec,
     natural_sort_key,
 )
@@ -395,6 +397,8 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: ChartStyle(highlight_series_index=-1),
         lambda: ChartStyle(highlight_series_index=cast(Any, False)),
         lambda: ChartStyle(data_label_mode="highlight_only"),
+        lambda: ChartStyle(decimal_places=cast(Any, 3)),
+        lambda: ChartStyle(decimal_places=cast(Any, True)),
         lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), (("S1", (1.0,)),), ChartStyle()),
         lambda: validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED, (), (("S1", ()),), ChartStyle()
@@ -441,6 +445,40 @@ def test_core_base_fail_fast_contracts() -> None:
             ("A",),
             (("S1", (1.0,)),),
             ChartStyle(highlight_category_index=1),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_STACKED_100,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(decimal_places=2),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A", "B"),
+            (("S1", (1.0, 2.0)),),
+            ChartStyle(),
+            max_categories=1,
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(),
+            max_categories=0,
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A", "B"),
+            (("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))),
+            ChartStyle(data_label_mode="all"),
+            max_all_labels_points=3,
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(),
+            max_all_labels_points=0,
         ),
         lambda: ShapeBuilder.add_table(
             slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
@@ -559,6 +597,58 @@ def test_chart_bar_clustered_axis_crosses_ooxml_contract() -> None:
     assert val_crosses is None or val_crosses.attrib.get("val") != "max"
 
 
+def test_chart_decimal_places_and_axis_format_ooxml_contract() -> None:
+    """Verify fixed decimal_places applies to data labels while valAx keeps variable '#,##0.##'."""
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
+    ShapeBuilder.add_chart(
+        slide,
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        ("Q1", "Q2"),
+        (("売上", (15.2, 16.0)),),
+        ChartStyle(data_label_mode="all", decimal_places=1),
+    )
+    buf = io.BytesIO()
+    prs.save(buf)
+    c_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(buf) as zf:
+        chart_xml = next(n for n in zf.namelist() if n.startswith("ppt/charts/chart"))
+        root = ET.fromstring(zf.read(chart_xml))
+    dl_num_fmt = root.find(".//c:ser/c:dLbls/c:numFmt", c_ns)
+    val_num_fmt = root.find(".//c:valAx/c:numFmt", c_ns)
+    assert dl_num_fmt is not None and dl_num_fmt.attrib.get("formatCode") == "#,##0.0"
+    assert val_num_fmt is not None and val_num_fmt.attrib.get("formatCode") == "#,##0.##"
+
+
+def test_chart_single_series_omits_legend_layout_notification() -> None:
+    """Verify observe_layout omits series names for single-series charts without legends."""
+    prs = controller.create_presentation()
+    single_seen: list[str] = []
+    with observe_layout(lambda _box, specs: single_seen.extend(s.text or "" for s in specs)):
+        ShapeBuilder.add_chart(
+            controller.add_clean_slide(prs),
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            SlideMaster.CONTENT_BOX,
+            ("C1", "C2"),
+            (("S1", (1.0, 2.0)),),
+            ChartStyle(data_label_mode="all"),
+        )
+    assert single_seen == ["C1", "C2"]
+
+    multi_seen: list[str] = []
+    with observe_layout(lambda _box, specs: multi_seen.extend(s.text or "" for s in specs)):
+        ShapeBuilder.add_chart(
+            controller.add_clean_slide(prs),
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            SlideMaster.CONTENT_BOX,
+            ("C1", "C2"),
+            (("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))),
+            ChartStyle(data_label_mode="all"),
+        )
+    assert multi_seen == ["C1", "C2", "S1", "S2"]
+
+
 def test_primitive_type_fail_fast_contracts() -> None:
     """Verify SafeText and FiniteFloat boundary contracts."""
     adapter: TypeAdapter[str] = TypeAdapter(SafeText)
@@ -574,6 +664,16 @@ def test_primitive_type_fail_fast_contracts() -> None:
             ff_adapter.validate_python(bad_num)
     with pytest.raises(ValidationError):
         ff_adapter.validate_json("1" + "0" * 400)
+
+    lit_adapter: TypeAdapter[int] = TypeAdapter(StrictIntLiteral[Literal[0, 1, 2]])
+    for ok_val in (0, 1, 2):
+        assert lit_adapter.validate_python(ok_val) == ok_val
+    for bad_bool in (True, False):
+        with pytest.raises(ValidationError):
+            lit_adapter.validate_python(bad_bool)
+    for bad_json in ("true", "false"):
+        with pytest.raises(ValidationError):
+            lit_adapter.validate_json(bad_json)
 
 
 def test_slide_definition_fail_fast_contracts() -> None:

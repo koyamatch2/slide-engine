@@ -12,6 +12,7 @@ from slide_engine.core_base import (
     BoundingBox,
     ChartStyle,
     DataLabelMode,
+    DecimalPlaces,
     ShapeBuilder,
     validate_chart_inputs,
 )
@@ -20,6 +21,7 @@ from slide_engine.models import (
     FiniteFloat,
     ImmutableSeq,
     SafeText,
+    StrictIntLiteral,
     StrictModel,
     TemplateSpec,
 )
@@ -73,6 +75,10 @@ class Core30Payload(BasePayload):
         default="all",
         description="データラベル表示モード (all: 全表示 [複数系列時は単体12点以下・分割8点以下のみ可], highlight_only: 強調対象のみ, none: 非表示)",
     )
+    decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
+        default=None,
+        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は可変表記)",
+    )
 
     def build_chart_style(self) -> ChartStyle:
         """Construct validated ChartStyle tokens for this payload."""
@@ -80,45 +86,30 @@ class Core30Payload(BasePayload):
             data_label_mode=self.data_label_mode,
             highlight_series_index=self.highlight_series_index,
             highlight_category_index=self.highlight_category_index,
+            decimal_places=self.decimal_places,
             unit=self.unit,
         )
 
     def validate_split_payload(self) -> None:
         """Restrict category count and multi-series label density in split panes."""
-        if len(self.categories) > MAX_SPLIT_CATEGORIES:
-            raise ValueError(
-                f"Split-pane clustered column chart allows at most {MAX_SPLIT_CATEGORIES} "
-                f"categories, got {len(self.categories)}."
-            )
-        total_points = len(self.categories) * len(self.series)
-        if (
-            self.data_label_mode == "all"
-            and len(self.series) > 1
-            and total_points > MAX_SPLIT_ALL_LABELS_POINTS
-        ):
-            raise ValueError(
-                f"Split-pane data_label_mode='all' on multi-series charts allows at most "
-                f"{MAX_SPLIT_ALL_LABELS_POINTS} total points, got {total_points}."
-            )
-
-    @model_validator(mode="after")
-    def validate_chart_integrity(self) -> Self:
-        """Validate template-specific bounds and shared chart contracts."""
-        total_points = len(self.categories) * len(self.series)
-        if (
-            self.data_label_mode == "all"
-            and len(self.series) > 1
-            and total_points > MAX_ALL_LABELS_POINTS
-        ):
-            raise ValueError(
-                f"data_label_mode='all' on multi-series charts allows at most "
-                f"{MAX_ALL_LABELS_POINTS} total points, got {total_points}."
-            )
         validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_CLUSTERED,
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
+            max_categories=MAX_SPLIT_CATEGORIES,
+            max_all_labels_points=MAX_SPLIT_ALL_LABELS_POINTS,
+        )
+
+    @model_validator(mode="after")
+    def validate_chart_integrity(self) -> Self:
+        """Validate template-specific bounds and shared chart contracts."""
+        validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+            max_all_labels_points=MAX_ALL_LABELS_POINTS,
         )
         return self
 
@@ -146,6 +137,7 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "none",
+    "decimal_places": 1,
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
@@ -171,6 +163,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "highlight_only",
+    "decimal_places": 1,
 }
 
 _VARIANT_SPARSE_COLUMN: dict[str, Any] = {
@@ -179,6 +172,7 @@ _VARIANT_SPARSE_COLUMN: dict[str, Any] = {
     "series": [{"name": "営業損益", "values": [-1.8, 0.9, 2.4, 4.6]}],
     "highlight_category_index": 0,
     "data_label_mode": "highlight_only",
+    "decimal_places": 1,
 }
 
 _VARIANT_GRADIENT_COLUMN: dict[str, Any] = {
@@ -191,6 +185,7 @@ _VARIANT_GRADIENT_COLUMN: dict[str, Any] = {
         {"name": "保守運用", "values": [35.3, 29.7, 22.8]},
     ],
     "data_label_mode": "all",
+    "decimal_places": 1,
 }
 
 SPEC = TemplateSpec(
@@ -202,7 +197,7 @@ SPEC = TemplateSpec(
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（index 0）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
-        "**異単位混載（2軸代替）の禁止とチャート選択:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列の同一チャート混載は軸スケールが破綻するため厳禁とする（左右分割で別チャートに分離するか、重ね合わせが不可欠な2軸複合グラフはガイド枠テンプレートへ誘導せよ）。長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択し、X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
+        "**チャート種別の選択とX軸短縮表記:** 長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択し、X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
     variant_payloads=(_VARIANT_SPARSE_COLUMN, _VARIANT_GRADIENT_COLUMN),
 )

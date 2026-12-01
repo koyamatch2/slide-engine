@@ -12,6 +12,7 @@ from slide_engine.core_base import (
     BoundingBox,
     ChartStyle,
     DataLabelMode,
+    DecimalPlaces,
     ShapeBuilder,
     validate_chart_inputs,
 )
@@ -20,6 +21,7 @@ from slide_engine.models import (
     FiniteFloat,
     ImmutableSeq,
     SafeText,
+    StrictIntLiteral,
     StrictModel,
     TemplateSpec,
 )
@@ -69,51 +71,40 @@ class Core32Payload(BasePayload):
         default="none",
         description="データラベル表示モード (all: 全表示 [複数系列時は単体12点以下・分割8点以下のみ可], highlight_only: 強調系列のみ, none: 非表示)",
     )
+    decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
+        default=None,
+        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は可変表記)",
+    )
 
     def build_chart_style(self) -> ChartStyle:
         """Construct validated ChartStyle tokens for this payload."""
         return ChartStyle(
             data_label_mode=self.data_label_mode,
             highlight_series_index=self.highlight_series_index,
+            decimal_places=self.decimal_places,
             unit=self.unit,
         )
 
     def validate_split_payload(self) -> None:
         """Restrict category count and multi-series label density in split panes."""
-        if len(self.categories) > MAX_SPLIT_CATEGORIES:
-            raise ValueError(
-                f"Split-pane line chart allows at most {MAX_SPLIT_CATEGORIES} "
-                f"categories, got {len(self.categories)}."
-            )
-        total_points = len(self.categories) * len(self.series)
-        if (
-            self.data_label_mode == "all"
-            and len(self.series) > 1
-            and total_points > MAX_SPLIT_ALL_LABELS_POINTS
-        ):
-            raise ValueError(
-                f"Split-pane data_label_mode='all' on multi-series charts allows at most "
-                f"{MAX_SPLIT_ALL_LABELS_POINTS} total points, got {total_points}."
-            )
-
-    @model_validator(mode="after")
-    def validate_chart_integrity(self) -> Self:
-        """Validate template-specific bounds and shared chart contracts."""
-        total_points = len(self.categories) * len(self.series)
-        if (
-            self.data_label_mode == "all"
-            and len(self.series) > 1
-            and total_points > MAX_ALL_LABELS_POINTS
-        ):
-            raise ValueError(
-                f"data_label_mode='all' on multi-series charts allows at most "
-                f"{MAX_ALL_LABELS_POINTS} total points, got {total_points}."
-            )
         validate_chart_inputs(
             XL_CHART_TYPE.LINE_MARKERS,
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
+            max_categories=MAX_SPLIT_CATEGORIES,
+            max_all_labels_points=MAX_SPLIT_ALL_LABELS_POINTS,
+        )
+
+    @model_validator(mode="after")
+    def validate_chart_integrity(self) -> Self:
+        """Validate template-specific bounds and shared chart contracts."""
+        validate_chart_inputs(
+            XL_CHART_TYPE.LINE_MARKERS,
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+            max_all_labels_points=MAX_ALL_LABELS_POINTS,
         )
         return self
 
@@ -141,6 +132,7 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "none",
+    "decimal_places": 1,
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
@@ -154,6 +146,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "highlight_only",
+    "decimal_places": 1,
 }
 
 _VARIANT_SINGLE_LINE: dict[str, Any] = {
@@ -161,6 +154,7 @@ _VARIANT_SINGLE_LINE: dict[str, Any] = {
     "categories": ["7月", "8月", "9月", "10月", "11月", "12月"],
     "series": [{"name": "解約率", "values": [3.2, 2.9, 2.5, 2.1, 1.8, 1.4]}],
     "data_label_mode": "all",
+    "decimal_places": 1,
 }
 
 _VARIANT_MULTI_LINE: dict[str, Any] = {
@@ -173,6 +167,7 @@ _VARIANT_MULTI_LINE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "highlight_only",
+    "decimal_places": 0,
 }
 
 SPEC = TemplateSpec(
@@ -184,7 +179,7 @@ SPEC = TemplateSpec(
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**系列ハイライトとラベル密度制御:** 複数系列の折れ線では原則 `highlight_only` または `none` を用いてマーカー上の数値重なりを防ぎ、1 系列のトレンドを主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
-        "**異単位混載の禁止とX軸短縮表記:** 売上高と利益率など単位・桁数が異なる系列の同一チャート混載は厳禁とする（左右分割で別チャートに分離するか、2軸複合グラフが必要な場合はガイド枠テンプレートへ誘導せよ）。X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
+        "**X軸ラベルの短縮表記:** X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
     variant_payloads=(_VARIANT_SINGLE_LINE, _VARIANT_MULTI_LINE),
 )

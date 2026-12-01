@@ -414,7 +414,8 @@
           }
         ],
         "highlight_category_index": 0,
-        "data_label_mode": "all"
+        "data_label_mode": "all",
+        "decimal_places": 1
       }
     },
     {
@@ -449,7 +450,8 @@
           {"name": "データ連携", "values": [18.5, 22.0, 26.4]},
           {"name": "保守運用", "values": [35.3, 29.7, 22.8]}
         ],
-        "data_label_mode": "all"
+        "data_label_mode": "all",
+        "decimal_places": 1
       }
     },
     {
@@ -467,7 +469,8 @@
           {"name": "九州・他", "values": [10.2, 11.4, 12.8, 14.5]}
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       }
     },
     {
@@ -484,7 +487,8 @@
           {"name": "B社", "values": [1.5, 2.0, 2.8, 2.5, 3.2, 3.9, 4.5, 5.1, 5.8, 5.4, 4.9, 5.5]}
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       }
     },
     {
@@ -565,7 +569,8 @@
           {"name": "FY25実績", "values": [32.0, 26.8, 20.5, 15.4, 13.0]}
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "all"
+        "data_label_mode": "all",
+        "decimal_places": 1
       }
     },
     {
@@ -928,7 +933,8 @@
           {"name": "外注保守費", "values": [15.5, 21.9, 30.0, 18.5]}
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "all"
+        "data_label_mode": "all",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-50",
       "right_payload": {
@@ -1016,7 +1022,8 @@
           {"name": "製品C", "values": [12.0, 11.8, 12.2, 11.9, 12.1, 12.4]}
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-90",
       "right_payload": {
@@ -1055,7 +1062,8 @@
           {"name": "競合B社", "values": [3.5, 3.4, 3.5, 3.3, 3.2, 3.2]}
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-90",
       "right_payload": {

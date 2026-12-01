@@ -11,6 +11,7 @@ from slide_engine.core_base import (
     BoundingBox,
     ChartStyle,
     DataLabelMode,
+    DecimalPlaces,
     ShapeBuilder,
     validate_chart_inputs,
 )
@@ -19,6 +20,7 @@ from slide_engine.models import (
     FiniteFloat,
     ImmutableSeq,
     SafeText,
+    StrictIntLiteral,
     StrictModel,
     TemplateSpec,
 )
@@ -69,6 +71,10 @@ class Core31Payload(BasePayload):
         default="all",
         description="データラベル表示モード (all: 全表示 [複数系列時は総データ点数12以下のみ可], highlight_only: 強調対象のみ, none: 非表示)",
     )
+    decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
+        default=None,
+        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は可変表記)",
+    )
 
     def build_chart_style(self) -> ChartStyle:
         """Construct validated ChartStyle tokens for this payload."""
@@ -76,27 +82,19 @@ class Core31Payload(BasePayload):
             data_label_mode=self.data_label_mode,
             highlight_series_index=self.highlight_series_index,
             highlight_category_index=self.highlight_category_index,
+            decimal_places=self.decimal_places,
             unit=self.unit,
         )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
         """Validate template-specific bounds and shared chart contracts."""
-        total_points = len(self.categories) * len(self.series)
-        if (
-            self.data_label_mode == "all"
-            and len(self.series) > 1
-            and total_points > MAX_ALL_LABELS_POINTS
-        ):
-            raise ValueError(
-                f"data_label_mode='all' on multi-series charts allows at most "
-                f"{MAX_ALL_LABELS_POINTS} total points, got {total_points}."
-            )
         validate_chart_inputs(
             XL_CHART_TYPE.BAR_CLUSTERED,
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
+            max_all_labels_points=MAX_ALL_LABELS_POINTS,
         )
         return self
 
@@ -118,6 +116,7 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "none",
+    "decimal_places": 1,
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
@@ -136,6 +135,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "highlight_only",
+    "decimal_places": 1,
 }
 
 _VARIANT_SINGLE_BAR: dict[str, Any] = {
@@ -144,6 +144,7 @@ _VARIANT_SINGLE_BAR: dict[str, Any] = {
     "series": [{"name": "増減率", "values": [-3.5, 1.2, 4.8, 8.4, 12.6]}],
     "highlight_category_index": 0,
     "data_label_mode": "highlight_only",
+    "decimal_places": 1,
 }
 
 _VARIANT_DUAL_BAR: dict[str, Any] = {
@@ -154,6 +155,7 @@ _VARIANT_DUAL_BAR: dict[str, Any] = {
         {"name": "FY25", "values": [49.0, 29.4, 17.2, 12.8]},
     ],
     "data_label_mode": "all",
+    "decimal_places": 1,
 }
 
 SPEC = TemplateSpec(
@@ -165,7 +167,6 @@ SPEC = TemplateSpec(
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**ランキング整列とハイライト整合:** 時系列以外の項目比較（部門・競合・施策別等）は原則として数値の降順（上から大→小）に並べ替え、1 系列の特定項目を強調する場合は `highlight_category_index`、複数系列で 1 系列を主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
-        "**異単位混載の禁止:** 単位・桁数が異なる系列の同一チャート混載は厳禁とする（左右分割で別チャートに分離するか、2軸複合グラフが必要な場合はガイド枠テンプレートへ誘導せよ）。",
     ),
     variant_payloads=(_VARIANT_SINGLE_BAR, _VARIANT_DUAL_BAR),
 )

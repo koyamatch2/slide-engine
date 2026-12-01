@@ -470,7 +470,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "none"
+        "data_label_mode": "none",
+        "decimal_places": 1
       }
     },
     {
@@ -525,7 +526,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "none"
+        "data_label_mode": "none",
+        "decimal_places": 1
       }
     },
     {
@@ -621,7 +623,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "none"
+        "data_label_mode": "none",
+        "decimal_places": 1
       }
     },
     {
@@ -935,7 +938,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-31",
       "right_payload": {
@@ -980,7 +984,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "split_ratio": "50:50"
     },
@@ -1057,7 +1062,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-35",
       "right_payload": {
@@ -1252,7 +1258,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "split_ratio": "50:50"
     },
@@ -1329,7 +1336,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-50",
       "right_payload": {
@@ -1386,7 +1394,8 @@
           }
         ],
         "highlight_series_index": 0,
-        "data_label_mode": "highlight_only"
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
       },
       "right_template_id": "CORE-90",
       "right_payload": {

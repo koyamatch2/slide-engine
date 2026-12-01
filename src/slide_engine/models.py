@@ -25,6 +25,7 @@ __all__ = [
     "ImmutableSeq",
     "SafeText",
     "SlideLayoutType",
+    "StrictIntLiteral",
     "StrictModel",
     "TemplateSpec",
     "natural_sort_key",
@@ -59,6 +60,12 @@ def _normalize_line_breaks(value: Any) -> Any:
     return "".join(merged)
 
 
+def _reject_bool(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("Boolean is not allowed for numeric literal field.")
+    return value
+
+
 def _coerce_strict_int_to_float(value: Any) -> Any:
     if type(value) is not int:
         return value
@@ -88,6 +95,7 @@ type FiniteFloat = Annotated[
     Field(strict=True),
     BeforeValidator(_coerce_strict_int_to_float),
 ]
+type StrictIntLiteral[T] = Annotated[T, BeforeValidator(_reject_bool)]
 type SlideLayoutType = Literal["cover", "body"]
 
 
