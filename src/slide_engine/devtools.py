@@ -32,6 +32,8 @@ from slide_engine.controller import (
 )
 from slide_engine.core_base import (
     BoundingBox,
+    DataLabelMode,
+    DecimalPlaces,
     ParagraphSpec,
     SlideMaster,
     observe_layout,
@@ -59,13 +61,14 @@ _HEIGHT_TOL_PT: Final[float] = 1e-6
 _HEADING_SAFETY: Final[float] = 0.90
 _BODY_SAFETY: Final[float] = 0.80
 _PAIR_LEN: Final[int] = 2
+_SEED_ROTATE_STEP: Final[int] = 7
 
 _JA_SEED: Final[str] = (
     "DX2026統合データ基盤刷新と段階的移行計画の策定により、KPI+15%の業務効率化と"
     "全社横断的なデータガバナンス体制を確立する。クラウドネイティブ構成の導入で運用負荷を圧縮し、"
     "ミッションクリティカルな要件にも耐えうる高可用性と堅牢なセキュリティ統制を両立させる。"
 )
-_ASCII_SEED: Final[str] = "123,456.78%+90.12%-34.56%"
+_ASCII_SEED: Final[str] = "1234567890+-%.,ABCDEFGHJK"
 
 
 def _resolve_repo_root() -> Path:
@@ -390,11 +393,12 @@ def _layout_box(
     spec: TemplateSpec, layout_mode: LayoutMode, *, with_takeaway: bool = False
 ) -> BoundingBox:
     """Return the canonical bounding box for a template and layout mode."""
-    base_box = SlideMaster.CONTENT_BOX if spec.renders_header else SlideMaster.FULL_CONTENT_BOX
     if with_takeaway:
-        base_box = base_box.split_vertical_bottom(
-            SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
-        )[0]
+        base_box = SlideMaster.TAKEAWAY_CONTENT_BOX
+    elif spec.renders_header:
+        base_box = SlideMaster.CONTENT_BOX
+    else:
+        base_box = SlideMaster.FULL_CONTENT_BOX
     if (split_cfg := _MODE_SPLITS[layout_mode]) is not None:
         weights, pane_idx = split_cfg
         return base_box.split_horizontal_weights(weights, SlideMaster.SPLIT_GAP)[pane_idx]
@@ -412,6 +416,8 @@ def _calculate_field_limits(
     spec = get_template_registry()[template_id]
     if layout_mode not in modes_for_spec(spec):
         raise ValueError(f"Template '{template_id}' does not support layout mode '{layout_mode}'.")
+    if with_takeaway and not spec.supports_takeaway:
+        raise ValueError(f"Template '{template_id}' does not support takeaway band.")
     box = _layout_box(spec, layout_mode, with_takeaway=with_takeaway)
     base_obj = spec.payload_type.model_validate(raw_payload)
     if layout_mode != "single":
@@ -506,9 +512,7 @@ def _spec_summary_line(all_limits: Sequence[FieldLimit]) -> str:
     hdr = {lim.field_path: lim for lim in all_limits if lim.template_id == "CORE-COMMON"}
     t_lim, l_lim, f_lim, tk_lim = hdr["title"], hdr["lead"], hdr["footnote"], hdr["takeaway"]
     body_h_in = SlideMaster.CONTENT_BOX.height.inches
-    tk_body_h_in = SlideMaster.CONTENT_BOX.split_vertical_bottom(
-        SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
-    )[0].height.inches
+    tk_body_h_in = SlideMaster.TAKEAWAY_CONTENT_BOX.height.inches
     hierarchy = " → ".join(
         f"{pt:g}"
         for pt in (
@@ -575,9 +579,7 @@ def _generate_rules_markdown(
     body_box = SlideMaster.CONTENT_BOX
     body_w_in = body_box.width.inches
     body_h_in = body_box.height.inches
-    tk_body_h_in = body_box.split_vertical_bottom(
-        SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
-    )[0].height.inches
+    tk_body_h_in = SlideMaster.TAKEAWAY_CONTENT_BOX.height.inches
     no_hdr = [
         f"`{t}`" for t in sorted(registry, key=natural_sort_key) if not registry[t].renders_header
     ]
@@ -594,6 +596,8 @@ def _generate_rules_markdown(
     takeaway_note = (
         f"{', '.join(takeaway_tids)} に対応" if takeaway_tids else "対応テンプレートなし"
     )
+    label_modes = " / ".join(f"`{m}`" for m in get_args(DataLabelMode.__value__))
+    dec_vals = " / ".join(f"`{d}`" for d in get_args(DecimalPlaces.__value__))
     layout_labels: dict[LayoutMode, str] = {
         "single": "単体全幅 (100%)",
         "split_wide": "左右分割・広 (60%)",
@@ -631,9 +635,10 @@ def _generate_rules_markdown(
         "5. **文字数超過時のフェイルセーフ運用:**",
         f"   {MAX_TEXT_LEN:,}文字以内の超過であればエンジン側でエラー停止せず素通し出力されるが、テキスト枠の溢れを防ぐため原則として上限文字数以内を維持すること。",
         "6. **チャート・定量データの共通規律:**",
-        "   - **異単位混載の禁止:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列の同一チャート混載は軸スケールが破綻するため厳禁とする（左右分割で別チャートに分離するか、単一プロット上の重ね合わせが不可欠な2軸複合グラフはガイド枠テンプレートへ誘導せよ）。",
+        "   - **異単位混載の禁止:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列の同一チャート混載は軸スケールが破綻するため厳禁とする（左右分割等で別チャートに分離せよ）。",
         "   - **系列名・カテゴリ名の重複禁止:** 同一チャート内の系列名（凡例）およびカテゴリ名は重複させず、すべて一意の名称を付与せよ。",
-        "   - **単位スケーリングと小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。また、小数データを含む実数チャートでは `decimal_places`（`0` / `1` / `2`、100%構成比チャートは `0` / `1` のみ）を明示指定し、データラベルの小数桁位置を揃えよ。",
+        f"   - **単位スケーリングと小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。また、小数データを含むチャートでは `decimal_places`（標準 {dec_vals}、テンプレート別制限は第7項参照）を明示指定し、データラベルの小数桁位置を揃えよ。",
+        f"   - **データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 全チャートで `data_label_mode`（{label_modes}）は必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、以下のテンプレート別規律（第7項）に従うこと。",
         *_template_prompt_rule_lines(registry),
         "\n---\n",
         f"## 2. テンプレート一覧カタログ（厳選{len(registry)}種）\n",
@@ -660,6 +665,7 @@ def _build_deck(
     registry: Mapping[str, TemplateSpec],
     payload_fn: Callable[[str, TemplateSpec, LayoutMode], Any],
     single_suffix: str,
+    footnote_limit: int,
 ) -> PresentationDeck:
     ordered = sorted(registry, key=natural_sort_key)
     slides: list[SlideDefinition] = []
@@ -717,17 +723,20 @@ def _build_deck(
     ]
     for left_tid, right_tid, ratio, l_mode, r_mode, tag in split_specs:
         left_spec, right_spec = registry[left_tid], registry[right_tid]
+        joined_footnote = " / ".join(
+            dict.fromkeys(f for f in (left_spec.sample_footnote, right_spec.sample_footnote) if f)
+        )
+        split_footnote = (
+            joined_footnote
+            if joined_footnote and len(joined_footnote) <= footnote_limit
+            else f"出典: {tag}レイアウト ({left_tid} × {right_tid})"
+        )
         slides.append(
             SlideDefinition(
                 template_id=left_tid,
                 title=f"{tag}: {left_tid} × {right_tid}",
                 lead=f"{left_tid} と {right_tid} を {ratio} で並列配置し、定量根拠と示唆の比較効率を高める。",
-                footnote=(
-                    " / ".join(
-                        f for f in (left_spec.sample_footnote, right_spec.sample_footnote) if f
-                    )
-                    or f"出典: {tag}レイアウト ({left_tid} × {right_tid})"
-                ),
+                footnote=split_footnote,
                 takeaway=(
                     "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。"
                     if left_spec.supports_takeaway and right_spec.supports_takeaway
@@ -742,9 +751,11 @@ def _build_deck(
     return PresentationDeck(slides=slides)
 
 
-def _fill_to_limit(lim: FieldLimit) -> str:
+def _fill_to_limit(lim: FieldLimit, occurrence: int = 0) -> str:
     seed = _ASCII_SEED if lim.ascii_only else _JA_SEED
-    return (seed * ((lim.rec_chars // len(seed)) + 1))[: lim.rec_chars]
+    offset = (occurrence * _SEED_ROTATE_STEP) % len(seed)
+    rotated = f"{seed[offset:]}{seed[:offset]}"
+    return (rotated * ((lim.rec_chars // len(rotated)) + 1))[: lim.rec_chars]
 
 
 def _fill_payload_to_limits(
@@ -754,8 +765,12 @@ def _fill_payload_to_limits(
     mode: LayoutMode,
     limits_map: Mapping[tuple[str, LayoutMode, str], FieldLimit],
 ) -> Any:
+    counts: dict[str, int] = {}
+
     def _fill(cpath: str, _val: str) -> str:
-        return _fill_to_limit(limits_map[(tid, mode, cpath)])
+        occ = counts.get(cpath, 0)
+        counts[cpath] = occ + 1
+        return _fill_to_limit(limits_map[(tid, mode, cpath)], occ)
 
     return _transform_payload_strings(
         raw_payload, _extract_field_metadata(spec.payload_type), _fill
@@ -793,7 +808,8 @@ def _build_visual_audit_deck() -> PresentationDeck:
     def _audit_payload(tid: str, spec: TemplateSpec, mode: LayoutMode) -> Any:
         return _fill_payload_to_limits(tid, spec, _sample_for_mode(spec, mode), mode, limits_map)
 
-    deck = _build_deck(registry, _audit_payload, "単体境界検証")
+    footnote_limit = limits_map[("CORE-COMMON", "single", "footnote")].rec_chars
+    deck = _build_deck(registry, _audit_payload, "単体境界検証", footnote_limit)
     hdr_updates = {
         key: _fill_to_limit(limits_map[("CORE-COMMON", "single", key)])
         for key in ("title", "lead", "footnote")
@@ -828,7 +844,14 @@ def _validate_common_frame_limits(
 def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
     registry = get_template_registry()
     all_limits = collect_all_rules()
-    sample_deck = _build_deck(registry, lambda _t, s, m: _sample_for_mode(s, m), "標準サンプル")
+    footnote_limit = next(
+        r.rec_chars
+        for r in all_limits
+        if r.template_id == "CORE-COMMON" and r.field_path == "footnote"
+    )
+    sample_deck = _build_deck(
+        registry, lambda _t, s, m: _sample_for_mode(s, m), "標準サンプル", footnote_limit
+    )
     _validate_common_frame_limits(sample_deck, all_limits)
     readme_path = repo_root / "README.md"
     return {

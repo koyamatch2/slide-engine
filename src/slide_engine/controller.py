@@ -167,12 +167,7 @@ class PresentationDeck(StrictModel):
     slides: ImmutableSeq[SlideDefinition] = Field(min_length=1, max_length=_MAX_SLIDES_PER_DECK)
 
 
-def _load_plugin_module(file_path: Path) -> tuple[str, TemplateSpec, RenderFunction]:
-    suffix = file_path.stem.removeprefix("render_core_")
-    if not (suffix.isascii() and suffix.isdigit()) or int(suffix) <= 0:
-        raise ValueError(
-            f"Invalid template module filename '{file_path.name}': expected positive numeric suffix."
-        )
+def _load_plugin_module(file_path: Path, suffix: str) -> tuple[str, TemplateSpec, RenderFunction]:
     mod_name = f"slide_engine.{file_path.stem}"
     try:
         mod = importlib.import_module(mod_name)
@@ -180,31 +175,47 @@ def _load_plugin_module(file_path: Path) -> tuple[str, TemplateSpec, RenderFunct
         raise RuntimeError(f"Failed to import template module '{mod_name}': {exc}") from exc
     spec = vars(mod).get("SPEC")
     if not isinstance(spec, TemplateSpec):
-        raise ValueError(f"Module '{mod_name}' must export 'SPEC' as a TemplateSpec instance.")
+        raise RuntimeError(f"Module '{mod_name}' must export 'SPEC' as a TemplateSpec instance.")
     if spec.payload_type.__module__ != mod.__name__:
-        raise ValueError(
+        raise RuntimeError(
             f"Template '{mod_name}' SPEC.payload_type must be defined inside '{mod_name}'."
         )
     fn_name = f"render_core_{suffix}"
     render_fn = vars(mod).get(fn_name)
     if not callable(render_fn):
-        raise ValueError(f"Module '{mod_name}' must export callable '{fn_name}'.")
+        raise RuntimeError(f"Module '{mod_name}' must export callable '{fn_name}'.")
     return f"CORE-{suffix}", spec, cast(RenderFunction, render_fn)
 
 
 @cache
 def _load_plugins() -> tuple[Mapping[str, TemplateSpec], Mapping[str, RenderFunction]]:
     """Lazily discover, verify, and cache immutable template specs and render callables."""
+    candidates: list[tuple[Path, str]] = []
+    seen_nums: dict[int, Path] = {}
+    for file_path in sorted(
+        Path(__file__).resolve().parent.glob("render_core_*.py"),
+        key=lambda p: (natural_sort_key(p), p.name),
+    ):
+        suffix = file_path.stem.removeprefix("render_core_")
+        if not (suffix.isascii() and suffix.isdigit()) or int(suffix) <= 0:
+            raise RuntimeError(
+                f"Invalid template module filename '{file_path.name}': expected positive numeric suffix."
+            )
+        num_id = int(suffix)
+        if num_id in seen_nums:
+            raise RuntimeError(
+                f"Duplicate numeric template ID {num_id}: '{seen_nums[num_id].name}' and '{file_path.name}'."
+            )
+        seen_nums[num_id] = file_path
+        candidates.append((file_path, suffix))
+    if not candidates:
+        raise RuntimeError("No template plugins (render_core_*.py) discovered.")
     registry: dict[str, TemplateSpec] = {}
     dispatch_table: dict[str, RenderFunction] = {}
-    for file_path in sorted(
-        Path(__file__).resolve().parent.glob("render_core_*.py"), key=natural_sort_key
-    ):
-        tid, spec, render_fn = _load_plugin_module(file_path)
+    for file_path, suffix in candidates:
+        tid, spec, render_fn = _load_plugin_module(file_path, suffix)
         registry[tid] = spec
         dispatch_table[tid] = render_fn
-    if not registry:
-        raise RuntimeError("No template plugins (render_core_*.py) discovered.")
     return MappingProxyType(registry), MappingProxyType(dispatch_table)
 
 
@@ -327,9 +338,7 @@ def render_standard_frame(
     ShapeBuilder.add_slide_number(slide, _PAGE_NUMBER_BOX)
     if not takeaway or not takeaway.strip():
         return SlideMaster.CONTENT_BOX
-    body_box, takeaway_box = SlideMaster.CONTENT_BOX.split_vertical_bottom(
-        SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP
-    )
+    body_box, takeaway_box = SlideMaster.TAKEAWAY_CONTENT_BOX, SlideMaster.TAKEAWAY_BOX
     accent_box, card_box = takeaway_box.split_horizontal_left(
         SlideMaster.ACCENT_BAR_WIDTH, Length(0)
     )

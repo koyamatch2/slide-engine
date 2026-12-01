@@ -92,6 +92,8 @@ def _run() -> _ExitCode:
     except ValidationError as exc:
         sys.stderr.write(f"Schema Validation Error: {exc}\n")
         return _ExitCode.VALIDATION_ERROR
+    except Exception as exc:
+        return _emit_fatal_engine_error(exc)
 
     try:
         prs, summary = generate_presentation(deck)

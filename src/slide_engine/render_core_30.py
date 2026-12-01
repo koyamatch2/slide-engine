@@ -72,8 +72,10 @@ class Core30Payload(BasePayload):
         description="単一系列で強調表示するカテゴリインデックス (0始まり・highlight_series_indexと排他)",
     )
     data_label_mode: DataLabelMode = Field(
-        default="all",
-        description="データラベル表示モード (all: 全表示 [複数系列時は単体12点以下・分割8点以下のみ可], highlight_only: 強調対象のみ, none: 非表示)",
+        description=(
+            f"データラベル表示モード (all: 全表示 [複数系列時は単体{MAX_ALL_LABELS_POINTS}点以下・"
+            f"分割{MAX_SPLIT_ALL_LABELS_POINTS}点以下のみ可], highlight_only: 強調対象のみ, none: 非表示)"
+        ),
     )
     decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
         default=None,
@@ -188,6 +190,15 @@ _VARIANT_GRADIENT_COLUMN: dict[str, Any] = {
     "decimal_places": 1,
 }
 
+_VARIANT_SINGLE_HIGHLIGHT_ALL: dict[str, Any] = {
+    "unit": "億円",
+    "categories": ["Q1", "Q2", "Q3", "Q4"],
+    "series": [{"name": "新規ARR", "values": [3.0, 4.5, 5.8, 7.0]}],
+    "highlight_category_index": 3,
+    "data_label_mode": "all",
+    "decimal_places": 1,
+}
+
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_takeaway=True,
@@ -197,9 +208,18 @@ SPEC = TemplateSpec(
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（index 0）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
+        (
+            "**データラベル密度制御:** 複数系列で `data_label_mode='all'` を指定できるのは"
+            f"総データ点数（カテゴリ数×系列数）が単体 {MAX_ALL_LABELS_POINTS} 点以下・"
+            f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
+        ),
         "**チャート種別の選択とX軸短縮表記:** 長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択し、X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
-    variant_payloads=(_VARIANT_SPARSE_COLUMN, _VARIANT_GRADIENT_COLUMN),
+    variant_payloads=(
+        _VARIANT_SPARSE_COLUMN,
+        _VARIANT_GRADIENT_COLUMN,
+        _VARIANT_SINGLE_HIGHLIGHT_ALL,
+    ),
 )
 
 

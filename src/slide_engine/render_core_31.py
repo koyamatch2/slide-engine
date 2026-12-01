@@ -31,8 +31,11 @@ if TYPE_CHECKING:
 
 MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 6
+MAX_SPLIT_CATEGORIES: Final[int] = 5
 MAX_SERIES: Final[int] = 3
+MAX_SPLIT_SERIES: Final[int] = 2
 MAX_ALL_LABELS_POINTS: Final[int] = 12
+MAX_SPLIT_ALL_LABELS_POINTS: Final[int] = 8
 
 
 class BarChartSeries(StrictModel):
@@ -54,10 +57,12 @@ class Core31Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="Y軸項目ラベル (2〜6項目・上から順に表示)",
+        description="Y軸項目ラベル (単体2〜6項目・分割時2〜5項目・上から順に表示)",
     )
     series: ImmutableSeq[BarChartSeries] = Field(
-        min_length=1, max_length=MAX_SERIES, description="データ系列リスト (1〜3系列)"
+        min_length=1,
+        max_length=MAX_SERIES,
+        description="データ系列リスト (単体1〜3系列・分割時1〜2系列)",
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
@@ -68,8 +73,10 @@ class Core31Payload(BasePayload):
         description="単一系列で強調表示するカテゴリインデックス (0始まり・highlight_series_indexと排他)",
     )
     data_label_mode: DataLabelMode = Field(
-        default="all",
-        description="データラベル表示モード (all: 全表示 [複数系列時は総データ点数12以下のみ可], highlight_only: 強調対象のみ, none: 非表示)",
+        description=(
+            f"データラベル表示モード (all: 全表示 [複数系列時は単体{MAX_ALL_LABELS_POINTS}点以下・"
+            f"分割{MAX_SPLIT_ALL_LABELS_POINTS}点以下のみ可], highlight_only: 強調対象のみ, none: 非表示)"
+        ),
     )
     decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
         default=None,
@@ -85,6 +92,22 @@ class Core31Payload(BasePayload):
             decimal_places=self.decimal_places,
             unit=self.unit,
         )
+
+    def validate_split_payload(self) -> None:
+        """Restrict category count, series count, and multi-series label density in split panes."""
+        validate_chart_inputs(
+            XL_CHART_TYPE.BAR_CLUSTERED,
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+            max_categories=MAX_SPLIT_CATEGORIES,
+            max_all_labels_points=MAX_SPLIT_ALL_LABELS_POINTS,
+        )
+        if len(self.series) > MAX_SPLIT_SERIES:
+            raise ValueError(
+                f"Split-pane horizontal bar chart allows at most {MAX_SPLIT_SERIES} series, "
+                f"got {len(self.series)}."
+            )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
@@ -130,8 +153,7 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
     ],
     "series": [
         {"name": "自社", "values": [44.0, 38.5, 31.2, 27.4, 19.8]},
-        {"name": "競合A社", "values": [31.5, 29.0, 25.4, 24.1, 22.0]},
-        {"name": "競合B社", "values": [24.5, 21.0, 20.8, 19.5, 26.2]},
+        {"name": "競合平均", "values": [28.0, 25.0, 23.1, 21.8, 24.1]},
     ],
     "highlight_series_index": 0,
     "data_label_mode": "highlight_only",
@@ -141,8 +163,8 @@ _SECONDARY_SAMPLE: dict[str, Any] = {
 _VARIANT_SINGLE_BAR: dict[str, Any] = {
     "unit": "%",
     "categories": ["A案", "B案", "C案", "D案", "E案"],
-    "series": [{"name": "増減率", "values": [-3.5, 1.2, 4.8, 8.4, 12.6]}],
-    "highlight_category_index": 0,
+    "series": [{"name": "増減率", "values": [12.6, 8.4, 4.8, 1.2, -3.5]}],
+    "highlight_category_index": 4,
     "data_label_mode": "highlight_only",
     "decimal_places": 1,
 }
@@ -162,11 +184,16 @@ SPEC = TemplateSpec(
     payload_type=Core31Payload,
     supports_takeaway=True,
     description="Native Clustered Horizontal Bar Chart",
-    summary_ja="OpenXML 集合横棒グラフ (2〜6カテゴリ・1〜3系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調)",
+    summary_ja="OpenXML 集合横棒グラフ (単体2〜6カテゴリ・1〜3系列 / 分割時2〜5カテゴリ・1〜2系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調)",
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**ランキング整列とハイライト整合:** 時系列以外の項目比較（部門・競合・施策別等）は原則として数値の降順（上から大→小）に並べ替え、1 系列の特定項目を強調する場合は `highlight_category_index`、複数系列で 1 系列を主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
+        (
+            "**データラベル密度制御:** 複数系列で `data_label_mode='all'` を指定できるのは"
+            f"総データ点数（カテゴリ数×系列数）が単体 {MAX_ALL_LABELS_POINTS} 点以下・"
+            f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
+        ),
     ),
     variant_payloads=(_VARIANT_SINGLE_BAR, _VARIANT_DUAL_BAR),
 )

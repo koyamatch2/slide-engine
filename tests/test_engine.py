@@ -33,6 +33,7 @@ from slide_engine.core_base import (
     BoundingBox,
     CardStyle,
     ChartStyle,
+    DataLabelMode,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -130,9 +131,12 @@ def _map_text_fields(
 def _pane_box(
     spec: TemplateSpec, mode: devtools.LayoutMode, *, with_takeaway: bool = False
 ) -> BoundingBox:
-    base = SlideMaster.CONTENT_BOX if spec.renders_header else SlideMaster.FULL_CONTENT_BOX
     if with_takeaway:
-        base = base.split_vertical_bottom(SlideMaster.TAKEAWAY_HEIGHT, SlideMaster.TAKEAWAY_GAP)[0]
+        base = SlideMaster.TAKEAWAY_CONTENT_BOX
+    elif spec.renders_header:
+        base = SlideMaster.CONTENT_BOX
+    else:
+        base = SlideMaster.FULL_CONTENT_BOX
     if (split_cfg := MODE_SPLITS[mode]) is not None:
         weights, pane_idx = split_cfg
         return base.split_horizontal_weights(weights, SlideMaster.SPLIT_GAP)[pane_idx]
@@ -538,8 +542,11 @@ def test_core_base_fail_fast_contracts() -> None:
             call()
 
 
-def test_chart_category_highlight_ooxml_contract() -> None:
-    """Verify category highlight with highlight_only enables showVal on the highlighted point."""
+@pytest.mark.parametrize(("mode", "expected_ser_show_val"), [("highlight_only", "0"), ("all", "1")])
+def test_chart_category_highlight_ooxml_contract(
+    mode: DataLabelMode, expected_ser_show_val: str
+) -> None:
+    """Verify category highlight enables bold showVal on the highlighted point for both modes."""
     prs = controller.create_presentation()
     slide = controller.add_clean_slide(prs)
     ShapeBuilder.add_chart(
@@ -548,24 +555,32 @@ def test_chart_category_highlight_ooxml_contract() -> None:
         SlideMaster.CONTENT_BOX,
         ("Q1", "Q2"),
         (("売上", (-1.5, 3.0)),),
-        ChartStyle(data_label_mode="highlight_only", highlight_category_index=0),
+        ChartStyle(data_label_mode=mode, highlight_category_index=0),
     )
     buf = io.BytesIO()
     prs.save(buf)
-    c_ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    ns = {
+        "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+        "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
+    }
     with zipfile.ZipFile(buf) as zf:
         chart_xml = next(n for n in zf.namelist() if n.startswith("ppt/charts/chart"))
         root = ET.fromstring(zf.read(chart_xml))
-    d_lbls = root.find(".//c:ser/c:dLbls", c_ns)
+    d_lbls = root.find(".//c:ser/c:dLbls", ns)
     assert d_lbls is not None
-    ser_show_val = d_lbls.find("c:showVal", c_ns)
-    assert ser_show_val is not None and ser_show_val.attrib.get("val") == "0"
-    pt_dl = d_lbls.find("c:dLbl", c_ns)
+    ser_show_val = d_lbls.find("c:showVal", ns)
+    assert ser_show_val is not None and ser_show_val.attrib.get("val") == expected_ser_show_val
+    pt_dl = d_lbls.find("c:dLbl", ns)
     assert pt_dl is not None
-    pt_idx = pt_dl.find("c:idx", c_ns)
-    pt_show_val = pt_dl.find("c:showVal", c_ns)
+    pt_idx = pt_dl.find("c:idx", ns)
+    pt_show_val = pt_dl.find("c:showVal", ns)
+    pt_rpr = pt_dl.find(".//a:defRPr", ns)
     assert pt_idx is not None and pt_idx.attrib.get("val") == "0"
     assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
+    assert pt_rpr is not None and pt_rpr.attrib.get("b") == "1"
+    if mode == "all":
+        ser_rpr = d_lbls.find("c:txPr//a:defRPr", ns)
+        assert ser_rpr is not None and ser_rpr.attrib.get("b") == "0"
 
 
 def test_chart_bar_clustered_axis_crosses_ooxml_contract() -> None:
@@ -827,6 +842,7 @@ def test_template_spec_fail_fast_contracts() -> None:
         ).validate_samples()
     for base_spec, overrides in (
         (no_hdr_spec, {"renders_header": False, "supports_takeaway": True}),
+        (no_hdr_spec, {"renders_header": False, "supports_split": True}),
         (no_hdr_spec, {"renders_header": False, "sample_footnote": "出典: テスト"}),
         (no_split_spec, {"supports_split": False, "supports_narrow_pane": True}),
         (no_split_spec, {"supports_split": False, "secondary_sample_payload": {"_alt": 1}}),

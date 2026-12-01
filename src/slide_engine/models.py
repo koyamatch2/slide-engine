@@ -152,6 +152,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("secondary_sample_payload must differ from sample_payload.")
         if not self.supports_split and self.secondary_sample_payload is not None:
             raise ValueError("secondary_sample_payload requires supports_split=True.")
+        if self.supports_split and not self.renders_header:
+            raise ValueError("supports_split requires renders_header=True.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:

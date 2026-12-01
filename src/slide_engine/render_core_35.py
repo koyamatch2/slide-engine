@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from fractions import Fraction
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self, get_args
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -74,7 +74,6 @@ class Core35Payload(BasePayload):
         description="強調表示する注力構成要素の系列インデックス (0始まり・両端のみ可・中段不可)",
     )
     data_label_mode: DataLabelMode = Field(
-        default="all",
         description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ, none: 非表示)",
     )
     decimal_places: StrictIntLiteral[PercentDecimals] = Field(
@@ -184,7 +183,12 @@ SPEC = TemplateSpec(
     prompt_rules=(
         "**母数（総数・実数）の明記:** 構成比グラフ単独では分母の増減が隠蔽されるため、原則 `footnote` に各カテゴリの母数（総数・実数）を明記せよ（単体全幅かつ短名時のみカテゴリラベルへ `FY22 (80億)` 形式で1行併記可）。総額推移と構成比の両方が主役の場合は、実数グラフまたは左右分割を選択せよ。",
         "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（最下段または最上段・両端のみ可）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
-        '**極小セグメント・分割時の衝突回避:** 5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。左右分割時はカテゴリ最大 4 項目までとし、`data_label_mode="all"` と `decimal_places=1` の併用は禁止（`decimal_places=0` または `highlight_only` / `none` を選択せよ）。',
+        (
+            "**小数桁・極小セグメント・分割時の衝突回避:** `decimal_places` は "
+            f"{' / '.join(f'`{d}`' for d in get_args(PercentDecimals.__value__))} のみ指定可（既定 `0`、`2` は不可）。"
+            "5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（0% セグメントのラベルは描画時に自動非表示となる）。"
+            f'左右分割時はカテゴリ最大 {MAX_SPLIT_CATEGORIES} 項目までとし、`data_label_mode="all"` と `decimal_places=1` の併用は禁止（`decimal_places=0` または `highlight_only` / `none` を選択せよ）。'
+        ),
     ),
     variant_payloads=(_VARIANT_ZERO_SEGMENT, _VARIANT_COLUMN_GRADIENT_NONE),
 )

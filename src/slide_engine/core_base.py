@@ -257,6 +257,12 @@ class SlideMaster:
         CONTENT_BOX.width,
         Length(SLIDE_HEIGHT - _COVER_MARGIN_Y * 2),
     )
+    TAKEAWAY_CONTENT_BOX: Final[BoundingBox] = CONTENT_BOX.split_vertical_bottom(
+        TAKEAWAY_HEIGHT, TAKEAWAY_GAP
+    )[0]
+    TAKEAWAY_BOX: Final[BoundingBox] = CONTENT_BOX.split_vertical_bottom(
+        TAKEAWAY_HEIGHT, TAKEAWAY_GAP
+    )[1]
 
     GRID_GAP: Final[Length] = Inches(0.200)
     CARD_PADDING_X: Final[Length] = Inches(0.180)

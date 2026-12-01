@@ -45,7 +45,9 @@
 - **1ファイル完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` 1ファイル＋`python -m slide_engine.devtools` 実行で完結させる。基盤層（`core_base.py` / `models.py` / `controller.py`）および `tests/` は変更しない。
 - **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py` および `src/slide_engine/models.py` の実装を直接参照すること。
 - **最小契約**:
+  - `render_core_<正の整数>.py` の数値 ID は既存テンプレートと重複させない（ゼロ埋めの有無が異なる `01` と `1` の併存も禁止）。
   - ペイロードは `BasePayload`、文字列は `SafeText` を使用し、`SPEC = TemplateSpec(...)` と `render_core_<数値>(slide, payload, box) -> None` を定義する。
+  - `sample_payload` および `secondary_sample_payload` は、各配置モードにおける最小枠のワーストケース（最大要素数・最小期間スパン・最多系列数等）で構成する。
   - 共通の寸法・余白・色・フォントサイズは `SlideMaster` 定数と `ColorKey` を参照し、テンプレート固有の局所ジオメトリ寸法のみモジュール先頭の `Final[Length]` 定数として定義する（インラインのマジックナンバーや `Length` への `Inches()` 二重スケーリングは禁止）。
   - 図形・テキスト・チャートの描画はすべて `ShapeBuilder` プリミティブ経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
 

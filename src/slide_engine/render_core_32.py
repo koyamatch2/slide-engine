@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 12
 MAX_SPLIT_CATEGORIES: Final[int] = 8
-MAX_ALL_LABELS_POINTS: Final[int] = 12
-MAX_SPLIT_ALL_LABELS_POINTS: Final[int] = 8
 
 
 class LineChartSeries(StrictModel):
@@ -68,8 +66,7 @@ class Core32Payload(BasePayload):
         description="強調表示する系列インデックス (0始まり)",
     )
     data_label_mode: DataLabelMode = Field(
-        default="none",
-        description="データラベル表示モード (all: 全表示 [複数系列時は単体12点以下・分割8点以下のみ可], highlight_only: 強調系列のみ, none: 非表示)",
+        description="データラベル表示モード (all: 全表示 [単一系列のみ可・複数系列時は禁止], highlight_only: 強調系列のみ, none: 非表示)",
     )
     decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
         default=None,
@@ -86,14 +83,13 @@ class Core32Payload(BasePayload):
         )
 
     def validate_split_payload(self) -> None:
-        """Restrict category count and multi-series label density in split panes."""
+        """Restrict category count in split panes."""
         validate_chart_inputs(
             XL_CHART_TYPE.LINE_MARKERS,
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
             max_categories=MAX_SPLIT_CATEGORIES,
-            max_all_labels_points=MAX_SPLIT_ALL_LABELS_POINTS,
         )
 
     @model_validator(mode="after")
@@ -104,8 +100,11 @@ class Core32Payload(BasePayload):
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
-            max_all_labels_points=MAX_ALL_LABELS_POINTS,
         )
+        if self.data_label_mode == "all" and len(self.series) > 1:
+            raise ValueError(
+                "Multi-series line charts forbid data_label_mode='all'; use 'highlight_only' or 'none'."
+            )
         return self
 
 
@@ -178,7 +177,7 @@ SPEC = TemplateSpec(
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
-        "**系列ハイライトとラベル密度制御:** 複数系列の折れ線では原則 `highlight_only` または `none` を用いてマーカー上の数値重なりを防ぎ、1 系列のトレンドを主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
+        "**系列ハイライトとラベル密度制御:** 複数系列の折れ線では `all` を禁止しているため、`highlight_only` または `none` を用いてマーカー上の数値重なりを防ぎ、1 系列のトレンドを主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
         "**X軸ラベルの短縮表記:** X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
     variant_payloads=(_VARIANT_SINGLE_LINE, _VARIANT_MULTI_LINE),
