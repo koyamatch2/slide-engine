@@ -32,6 +32,9 @@ __all__ = [
 ]
 
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
+_INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+)
 
 
 def natural_sort_key(value: object) -> tuple[tuple[int, int, str], ...]:
@@ -49,6 +52,8 @@ MAX_TEXT_LEN: Final[int] = 1000
 def _normalize_line_breaks(value: Any) -> Any:
     if not isinstance(value, str):
         return value
+    if _INVALID_XML_CHAR_RE.search(value):
+        raise ValueError("Text contains characters forbidden in XML 1.0.")
     parts = [stripped for line in value.splitlines() if (stripped := line.strip())]
     if not parts:
         return ""

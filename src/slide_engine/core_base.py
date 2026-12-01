@@ -798,38 +798,17 @@ def validate_chart_inputs(
     categories: Sequence[str],
     series: Sequence[tuple[str, Sequence[float]]],
     style: ChartStyle,
-    *,
-    max_categories: int | None = None,
-    max_all_labels_points: int | None = None,
 ) -> None:
-    """Validate chart dimensions, finite values, label density, and highlight indices fail-fast."""
+    """Validate chart dimensions, finite values, and highlight indices fail-fast."""
     _require(
         chart_type in _CHART_DATA_LABEL_POSITIONS,
         f"Unsupported chart_type: {chart_type}.",
     )
     _require(bool(categories), "Chart categories cannot be empty.")
-    if max_categories is not None:
-        _int(max_categories, min_val=1, name="max_categories")
-        _require(
-            len(categories) <= max_categories,
-            f"Chart allows at most {max_categories} categories, got {len(categories)}.",
-        )
     _require(
         1 <= len(series) <= MAX_CHART_SERIES,
         f"Chart series count must be between 1 and {MAX_CHART_SERIES}, got {len(series)}.",
     )
-    if max_all_labels_points is not None:
-        _int(max_all_labels_points, min_val=1, name="max_all_labels_points")
-        total_points = len(categories) * len(series)
-        _require(
-            not (
-                style.data_label_mode == "all"
-                and len(series) > 1
-                and total_points > max_all_labels_points
-            ),
-            f"data_label_mode='all' on multi-series charts allows at most "
-            f"{max_all_labels_points} total points, got {total_points}.",
-        )
     _require(
         all(len(values) == len(categories) for _, values in series),
         "All chart series values must match categories length.",

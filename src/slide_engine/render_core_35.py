@@ -91,13 +91,11 @@ class Core35Payload(BasePayload):
 
     def validate_split_payload(self) -> None:
         """Restrict category count and 1-decimal dense labels in split panes."""
-        validate_chart_inputs(
-            XL_CHART_TYPE.COLUMN_STACKED_100,
-            self.categories,
-            [(s.name, s.values) for s in self.series],
-            self.build_chart_style(),
-            max_categories=MAX_SPLIT_CATEGORIES,
-        )
+        if len(self.categories) > MAX_SPLIT_CATEGORIES:
+            raise ValueError(
+                f"Split-pane 100% stacked composition chart allows at most {MAX_SPLIT_CATEGORIES} "
+                f"categories, got {len(self.categories)}."
+            )
         if self.data_label_mode == "all" and self.decimal_places == 1:
             raise ValueError(
                 "Split-pane 100% stacked composition chart with data_label_mode='all' "

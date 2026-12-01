@@ -84,13 +84,11 @@ class Core32Payload(BasePayload):
 
     def validate_split_payload(self) -> None:
         """Restrict category count in split panes."""
-        validate_chart_inputs(
-            XL_CHART_TYPE.LINE_MARKERS,
-            self.categories,
-            [(s.name, s.values) for s in self.series],
-            self.build_chart_style(),
-            max_categories=MAX_SPLIT_CATEGORIES,
-        )
+        if len(self.categories) > MAX_SPLIT_CATEGORIES:
+            raise ValueError(
+                f"Split-pane line chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
+                f"got {len(self.categories)}."
+            )
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:

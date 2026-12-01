@@ -456,34 +456,6 @@ def test_core_base_fail_fast_contracts() -> None:
             (("S1", (1.0,)),),
             ChartStyle(decimal_places=2),
         ),
-        lambda: validate_chart_inputs(
-            XL_CHART_TYPE.COLUMN_CLUSTERED,
-            ("A", "B"),
-            (("S1", (1.0, 2.0)),),
-            ChartStyle(),
-            max_categories=1,
-        ),
-        lambda: validate_chart_inputs(
-            XL_CHART_TYPE.COLUMN_CLUSTERED,
-            ("A",),
-            (("S1", (1.0,)),),
-            ChartStyle(),
-            max_categories=0,
-        ),
-        lambda: validate_chart_inputs(
-            XL_CHART_TYPE.COLUMN_CLUSTERED,
-            ("A", "B"),
-            (("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))),
-            ChartStyle(data_label_mode="all"),
-            max_all_labels_points=3,
-        ),
-        lambda: validate_chart_inputs(
-            XL_CHART_TYPE.COLUMN_CLUSTERED,
-            ("A",),
-            (("S1", (1.0,)),),
-            ChartStyle(),
-            max_all_labels_points=0,
-        ),
         lambda: ShapeBuilder.add_table(
             slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
         ),
@@ -667,7 +639,18 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
 def test_primitive_type_fail_fast_contracts() -> None:
     """Verify SafeText and FiniteFloat boundary contracts."""
     adapter: TypeAdapter[str] = TypeAdapter(SafeText)
-    for bad in ("\u2028 \u2029 \x85", "A" * (MAX_TEXT_LEN + 1)):
+    for bad in (
+        "\u2028 \u2029 \x85",
+        "A" * (MAX_TEXT_LEN + 1),
+        "\x00",
+        "a\x08b",
+        "a\x0bb",
+        "a\x0eb",
+        "a\x1fb",
+        "a\ud800b",
+        "a\ufffeb",
+        "a\uffffb",
+    ):
         with pytest.raises(ValidationError):
             adapter.validate_python(bad)
 

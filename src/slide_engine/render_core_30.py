@@ -92,16 +92,22 @@ class Core30Payload(BasePayload):
             unit=self.unit,
         )
 
+    def _validate_label_density(self, max_points: int) -> None:
+        total_points = len(self.categories) * len(self.series)
+        if self.data_label_mode == "all" and len(self.series) > 1 and total_points > max_points:
+            raise ValueError(
+                f"data_label_mode='all' on multi-series charts allows at most "
+                f"{max_points} total points, got {total_points}."
+            )
+
     def validate_split_payload(self) -> None:
         """Restrict category count and multi-series label density in split panes."""
-        validate_chart_inputs(
-            XL_CHART_TYPE.COLUMN_CLUSTERED,
-            self.categories,
-            [(s.name, s.values) for s in self.series],
-            self.build_chart_style(),
-            max_categories=MAX_SPLIT_CATEGORIES,
-            max_all_labels_points=MAX_SPLIT_ALL_LABELS_POINTS,
-        )
+        if len(self.categories) > MAX_SPLIT_CATEGORIES:
+            raise ValueError(
+                f"Split-pane chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
+                f"got {len(self.categories)}."
+            )
+        self._validate_label_density(MAX_SPLIT_ALL_LABELS_POINTS)
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
@@ -111,8 +117,8 @@ class Core30Payload(BasePayload):
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
-            max_all_labels_points=MAX_ALL_LABELS_POINTS,
         )
+        self._validate_label_density(MAX_ALL_LABELS_POINTS)
         return self
 
 
