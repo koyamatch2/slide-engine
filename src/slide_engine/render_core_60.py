@@ -20,7 +20,14 @@ from slide_engine.core_base import (
     TableCell,
     TableCellStyle,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
+from slide_engine.models import (
+    ASCII_PRINTABLE_PATTERN,
+    BasePayload,
+    ImmutableSeq,
+    SafeText,
+    StrictModel,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -30,7 +37,7 @@ class KpiMetric(StrictModel):
     """Metric item for KPI summary card."""
 
     value: SafeText = Field(
-        pattern=r"^[\x20-\x7e]+$",
+        pattern=ASCII_PRINTABLE_PATTERN,
         description="KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)",
     )
     unit: SafeText | None = Field(

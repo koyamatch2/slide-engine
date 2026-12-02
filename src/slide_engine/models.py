@@ -19,6 +19,7 @@ from pydantic import (
 from pydantic import FiniteFloat as _PydanticFiniteFloat
 
 __all__ = [
+    "ASCII_PRINTABLE_PATTERN",
     "MAX_TEXT_LEN",
     "BasePayload",
     "FiniteFloat",
@@ -31,6 +32,7 @@ __all__ = [
     "natural_sort_key",
 ]
 
+ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
@@ -165,6 +167,8 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_takeaway requires renders_header=True.")
         if not self.renders_header and self.sample_footnote is not None:
             raise ValueError("sample_footnote requires renders_header=True.")
+        if self.layout_type == "cover" and self.renders_header:
+            raise ValueError("layout_type='cover' requires renders_header=False.")
         return self
 
     def validate_samples(self) -> None:

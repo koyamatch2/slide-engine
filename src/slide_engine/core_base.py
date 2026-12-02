@@ -9,8 +9,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass, replace
+from decimal import Decimal
+from fractions import Fraction
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, final
+from typing import TYPE_CHECKING, Any, Final, Literal, final, get_args
 
 from pptx.chart.data import ChartData
 from pptx.chart.plot import BarPlot
@@ -60,10 +62,10 @@ def _require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def _emu(value: int | float | Length, *, min_val: int | None = None) -> int:
+def _emu(value: int | Length, *, min_val: int | None = None) -> int:
     _require(
-        not isinstance(value, bool) and math.isfinite(value),
-        f"Expected finite numeric EMU length, got {value!r}.",
+        not isinstance(value, bool) and isinstance(value, int),
+        f"Expected integer EMU length, got {value!r}.",
     )
     ival = int(value)
     if min_val is not None and ival < min_val:
@@ -380,6 +382,16 @@ class ParagraphSpec:
             self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
             f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.",
         )
+        if self.space_after_pt is not None:
+            _require(
+                not isinstance(self.space_after_pt, bool)
+                and isinstance(self.space_after_pt, (int, float))
+                and math.isfinite(self.space_after_pt)
+                and self.space_after_pt >= 0.0,
+                f"ParagraphSpec space_after_pt must be a finite number >= 0, got {self.space_after_pt!r}.",
+            )
+        if self.max_lines is not None:
+            _int(self.max_lines, min_val=1, name="ParagraphSpec max_lines")
 
     @property
     def has_content(self) -> bool:
@@ -588,6 +600,8 @@ _CHART_GENERAL_FORMATS: Final[Mapping[DecimalPlaces, str]] = MappingProxyType(
     {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
 )
 _CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType({0: '0%;;""', 1: '0.0%;;""'})
+_CHART_PERCENT_SCALES: Final[Mapping[int, int]] = MappingProxyType({0: 100, 1: 1000})
+_DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(DataLabelMode.__value__))
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
 
 
@@ -602,6 +616,15 @@ class ChartStyle:
     unit: str | None = None
 
     def __post_init__(self) -> None:
+        _require(
+            self.data_label_mode in _DATA_LABEL_MODES,
+            f"data_label_mode must be one of {sorted(_DATA_LABEL_MODES)}, got {self.data_label_mode!r}.",
+        )
+        if self.unit is not None:
+            _require(
+                isinstance(self.unit, str) and bool(self.unit.strip()),
+                f"ChartStyle unit must be a non-empty string when specified, got {self.unit!r}.",
+            )
         _require(
             self.highlight_series_index is None or self.highlight_category_index is None,
             "Cannot specify both highlight_series_index and highlight_category_index.",
@@ -764,11 +787,11 @@ def _notify_chart_labels(
         if chart_type == XL_CHART_TYPE.BAR_CLUSTERED
         else _CHART_CAT_WIDTH_RATIO / len(categories)
     )
-    cat_w = Length(_emu(chart_box.width * cat_ratio, min_val=1))
+    cat_w = Length(_emu(round(chart_box.width * cat_ratio), min_val=1))
     label_groups: list[tuple[Sequence[str], Length]] = [(categories, cat_w)]
     if len(series_names) > 1:
         ser_w = Length(
-            _emu((chart_box.width * _CHART_SER_WIDTH_RATIO) / len(series_names), min_val=1)
+            _emu(round((chart_box.width * _CHART_SER_WIDTH_RATIO) / len(series_names)), min_val=1)
         )
         label_groups.append((series_names, ser_w))
     for items, lbl_w in label_groups:
@@ -791,6 +814,30 @@ def _validate_stacked_100(series: Sequence[tuple[str, Sequence[float]]]) -> None
         ),
         "Each COLUMN_STACKED_100 category total must be finite and > 0.",
     )
+
+
+def _normalize_stacked_100_series(
+    series: Sequence[tuple[str, Sequence[float]]],
+    category_count: int,
+    decimal_places: int,
+) -> list[tuple[str, list[float]]]:
+    """Normalize each category column to sum to 1.0 using the largest remainder method."""
+    scale = _CHART_PERCENT_SCALES[decimal_places]
+    col_ratios: list[list[float]] = []
+    for cat_idx in range(category_count):
+        vals = [Fraction(Decimal(str(values[cat_idx]))) for _, values in series]
+        total = sum(vals, Fraction(0))
+        exact = [(v * scale) / total for v in vals]
+        units = [math.floor(v) for v in exact]
+        deficit = scale - sum(units)
+        ranked = sorted(range(len(series)), key=lambda i: (-(exact[i] - units[i]), -exact[i], i))
+        for i in ranked[:deficit]:
+            units[i] += 1
+        col_ratios.append([u / scale for u in units])
+    return [
+        (name, [col_ratios[cat_idx][s_idx] for cat_idx in range(category_count)])
+        for s_idx, (name, _) in enumerate(series)
+    ]
 
 
 def validate_chart_inputs(
@@ -1114,8 +1161,9 @@ class ShapeBuilder:
             )
         else:
             chart_box = box
+        percent_decimals = 0 if style.decimal_places is None else style.decimal_places
         number_format = (
-            _CHART_PERCENT_FORMATS[0 if style.decimal_places is None else style.decimal_places]
+            _CHART_PERCENT_FORMATS[percent_decimals]
             if is_stacked
             else (
                 _CHART_GENERAL_NUMBER_FORMAT
@@ -1123,9 +1171,14 @@ class ShapeBuilder:
                 else _CHART_GENERAL_FORMATS[style.decimal_places]
             )
         )
+        plot_series = (
+            _normalize_stacked_100_series(series, len(categories), percent_decimals)
+            if is_stacked
+            else series
+        )
         chart_data = ChartData(number_format=number_format)
         chart_data.categories = list(categories)
-        for name, values in series:
+        for name, values in plot_series:
             chart_data.add_series(name, list(values))
         frame: Any = slide.shapes.add_chart(
             chart_type, chart_box.left, chart_box.top, chart_box.width, chart_box.height, chart_data

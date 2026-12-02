@@ -39,6 +39,7 @@ from slide_engine.core_base import (
     observe_layout,
 )
 from slide_engine.models import (
+    ASCII_PRINTABLE_PATTERN,
     MAX_TEXT_LEN,
     TemplateSpec,
     natural_sort_key,
@@ -162,7 +163,7 @@ def _collect_ascii_paths(model_cls: type[BaseModel], prefix: str = "") -> set[st
 
     for name, finfo in model_cls.model_fields.items():
         path = f"{pfx}{name}"
-        if any(getattr(m, "pattern", None) == r"^[\x20-\x7e]+$" for m in finfo.metadata):
+        if any(getattr(m, "pattern", None) == ASCII_PRINTABLE_PATTERN for m in finfo.metadata):
             paths.add(path)
         _walk_ann(finfo.annotation, path)
     return paths
@@ -335,8 +336,10 @@ def _calculate_stack_limits(
     results: list[FieldLimit] = []
     for spec in active:
         raw_tokens = _FIELD_MARKER_RE.findall(spec.text or "")
-        is_ascii = bool(raw_tokens) and all(
-            metas[bytes.fromhex(tok).decode("utf-8")].ascii_only for tok in raw_tokens
+        is_ascii = (
+            bool(raw_tokens)
+            and _FIELD_MARKER_RE.sub("", spec.text or "").isascii()
+            and all(metas[bytes.fromhex(tok).decode("utf-8")].ascii_only for tok in raw_tokens)
         )
         max_c = _compute_spec_max_chars(box, spec, body_h_pt, ascii_only=is_ascii)
         safety = _HEADING_SAFETY if spec.is_heading else _BODY_SAFETY

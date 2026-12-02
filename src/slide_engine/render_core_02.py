@@ -17,7 +17,14 @@ from slide_engine.core_base import (
     TableCell,
     TableCellStyle,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
+from slide_engine.models import (
+    ASCII_PRINTABLE_PATTERN,
+    BasePayload,
+    ImmutableSeq,
+    SafeText,
+    StrictModel,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -27,7 +34,7 @@ class SummaryItem(StrictModel):
     """Single storyline row with right-aligned quantitative impact anchor."""
 
     number: SafeText = Field(
-        pattern=r"^[\x20-\x7e]+$",
+        pattern=ASCII_PRINTABLE_PATTERN,
         description="章番号 (例: '01'〜'05'、半角英数記号のみ)",
     )
     title: SafeText = Field(description="主張見出し ('ラベル：結論' 形式、1行厳守)")

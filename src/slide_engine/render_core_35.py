@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping
-from decimal import Decimal
-from fractions import Fraction
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -183,7 +178,7 @@ SPEC = TemplateSpec(
         "**両端系列限定の強調:** 強調対象（`highlight_series_index`）は比較しやすいよう両端系列（先頭 `0` または末尾）のみ指定可（中段系列は不可）。",
         (
             "**小数桁・極小セグメント・分割時の衝突回避:** `decimal_places` は "
-            f"{' / '.join(f'`{d}`' for d in get_args(PercentDecimals.__value__))} のみ指定可（既定 `0`、`2` は不可）。"
+            "`0` / `1` のみ指定可（既定 `0`、`2` は不可）。"
             "5% 未満の極小セグメントが含まれる場合は「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ（丸め後に 0% となる極小セグメントは描画時に 0 扱い・ラベル非表示となる）。"
             "左右分割時の `data_label_mode='all'` と `decimal_places=1` の併用は禁止（`decimal_places=0` または `highlight_only` / `none` を選択せよ）。"
         ),
@@ -192,43 +187,13 @@ SPEC = TemplateSpec(
 )
 
 
-_PERCENT_SCALES: Final[Mapping[PercentDecimals, int]] = MappingProxyType({0: 100, 1: 1000})
-
-
-def _normalize_to_ratios(
-    series: ImmutableSeq[CompositionSeries],
-    category_count: int,
-    decimal_places: PercentDecimals,
-) -> list[tuple[str, list[float]]]:
-    """Normalize each category column to sum to 1.0 using the largest remainder method."""
-    scale = _PERCENT_SCALES[decimal_places]
-    col_ratios: list[list[float]] = []
-    for cat_idx in range(category_count):
-        vals = [Fraction(Decimal(str(s.values[cat_idx]))) for s in series]
-        total = sum(vals, Fraction(0))
-        exact = [(v * scale) / total for v in vals]
-        units = [math.floor(v) for v in exact]
-        deficit = scale - sum(units)
-        ranked = sorted(range(len(series)), key=lambda i: (-(exact[i] - units[i]), -exact[i], i))
-        for i in ranked[:deficit]:
-            units[i] += 1
-        col_ratios.append([u / scale for u in units])
-    return [
-        (s.name, [col_ratios[cat_idx][s_idx] for cat_idx in range(category_count)])
-        for s_idx, s in enumerate(series)
-    ]
-
-
 def render_core_35(slide: Slide, payload: Core35Payload, box: BoundingBox) -> None:
     """Render a 100% stacked column composition chart with normalized percentage labels."""
-    normalized_series = _normalize_to_ratios(
-        payload.series, len(payload.categories), payload.decimal_places
-    )
     ShapeBuilder.add_chart(
         slide=slide,
         chart_type=XL_CHART_TYPE.COLUMN_STACKED_100,
         box=box,
         categories=payload.categories,
-        series=normalized_series,
+        series=[(s.name, s.values) for s in payload.series],
         style=payload.build_chart_style(),
     )
