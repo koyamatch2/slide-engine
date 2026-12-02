@@ -129,7 +129,6 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
     ],
     "highlight_series_index": 0,
     "data_label_mode": "none",
-    "decimal_places": 1,
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {

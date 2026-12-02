@@ -397,6 +397,7 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: cbox.sub_grid(0, 1, Inches(0)),
         lambda: cbox.sub_grid(cast(Any, True), 1, Inches(0)),
         lambda: cbox.center_vertical(Length(0)),
+        lambda: cbox.align_left(Length(0)),
         lambda: cbox.align_right(Length(0)),
         lambda: cbox.inset((Length(-1), Length(0)), Length(0)),
         lambda: cbox.inset(cbox.width, Length(0)),
@@ -517,13 +518,20 @@ def test_chart_category_highlight_ooxml_contract(
     assert pt_dl is not None
     pt_idx = pt_dl.find("c:idx", OOXML_NS)
     pt_show_val = pt_dl.find("c:showVal", OOXML_NS)
+    ser_num_fmt = d_lbls.find("c:numFmt", OOXML_NS)
     pt_rpr = pt_dl.find(".//a:defRPr", OOXML_NS)
     assert pt_idx is not None and pt_idx.attrib.get("val") == "0"
     assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
+    assert ser_num_fmt is not None and ser_num_fmt.attrib.get("formatCode") == "General"
     assert pt_rpr is not None and pt_rpr.attrib.get("b") == "1"
     if mode == "all":
         ser_rpr = d_lbls.find("c:txPr//a:defRPr", OOXML_NS)
         assert ser_rpr is not None and ser_rpr.attrib.get("b") == "0"
+
+
+def _xml_val(root: ET.Element, xpath: str, attr: str = "val") -> str | None:
+    el = root.find(xpath, OOXML_NS)
+    return el.attrib.get(attr) if el is not None else None
 
 
 def test_chart_type_ooxml_contracts() -> None:
@@ -534,19 +542,11 @@ def test_chart_type_ooxml_contracts() -> None:
         (("売上", (15.2, 16.0)),),
         ChartStyle(data_label_mode="all", decimal_places=1),
     )
-    cat_ax = bar_root.find(".//c:catAx", OOXML_NS)
-    val_ax = bar_root.find(".//c:valAx", OOXML_NS)
-    assert cat_ax is not None and val_ax is not None
-    orient = cat_ax.find("c:scaling/c:orientation", OOXML_NS)
-    cat_crosses = cat_ax.find("c:crosses", OOXML_NS)
-    val_crosses = val_ax.find("c:crosses", OOXML_NS)
-    dl_num_fmt = bar_root.find(".//c:ser/c:dLbls/c:numFmt", OOXML_NS)
-    val_num_fmt = val_ax.find("c:numFmt", OOXML_NS)
-    assert orient is not None and orient.attrib.get("val") == "maxMin"
-    assert cat_crosses is not None and cat_crosses.attrib.get("val") == "max"
-    assert val_crosses is None or val_crosses.attrib.get("val") != "max"
-    assert dl_num_fmt is not None and dl_num_fmt.attrib.get("formatCode") == "#,##0.0"
-    assert val_num_fmt is not None and val_num_fmt.attrib.get("formatCode") == "#,##0.##"
+    assert _xml_val(bar_root, ".//c:catAx/c:scaling/c:orientation") == "maxMin"
+    assert _xml_val(bar_root, ".//c:catAx/c:crosses") == "max"
+    assert _xml_val(bar_root, ".//c:valAx/c:crosses") != "max"
+    assert _xml_val(bar_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == "#,##0.0"
+    assert _xml_val(bar_root, ".//c:valAx/c:numFmt", "formatCode") == "General"
 
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
@@ -554,16 +554,40 @@ def test_chart_type_ooxml_contracts() -> None:
         (("S1", (1.0, 2.0)), ("S2", (2.0, 4.0))),
         ChartStyle(data_label_mode="all", decimal_places=0),
     )
+    assert _xml_val(stk_root, ".//c:legend/c:overlay") == "0"
     series_vals = [
-        [
-            float(v.text)
-            for v in ser.findall("c:val/c:numRef/c:numCache/c:pt/c:v", OOXML_NS)
-            if v.text
-        ]
+        [float(v.text) for v in ser.findall("c:val//c:pt/c:v", OOXML_NS) if v.text]
         for ser in stk_root.findall(".//c:ser", OOXML_NS)
     ]
     assert series_vals == [[0.33, 0.33], [0.67, 0.67]]
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("chart_type", "values", "expected_dl_fmt", "expected_val_fmt", "expected_min", "expected_max"),
+    [
+        (XL_CHART_TYPE.COLUMN_CLUSTERED, (3380.0, 6420.0), "#,##0", "#,##0", "0.0", None),
+        (XL_CHART_TYPE.BAR_CLUSTERED, (-30.0, -10.0), "#,##0", "General", None, "0.0"),
+        (XL_CHART_TYPE.COLUMN_CLUSTERED, (0.0, 0.0), "#,##0", "General", None, None),
+        (XL_CHART_TYPE.LINE_MARKERS, (1000.1, 1000.3), "General", "General", None, None),
+    ],
+)
+def test_chart_number_format_and_zero_baseline_contracts(
+    chart_type: XL_CHART_TYPE,
+    values: tuple[float, float],
+    expected_dl_fmt: str,
+    expected_val_fmt: str,
+    expected_min: str | None,
+    expected_max: str | None,
+) -> None:
+    """Verify deterministic number formats and zero-baseline guards on bar/line charts."""
+    root = _render_chart_xml(
+        chart_type, ("A", "B"), (("S1", values),), ChartStyle(data_label_mode="all")
+    )
+    assert _xml_val(root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == expected_dl_fmt
+    assert _xml_val(root, ".//c:valAx/c:numFmt", "formatCode") == expected_val_fmt
+    assert _xml_val(root, ".//c:valAx/c:scaling/c:min") == expected_min
+    assert _xml_val(root, ".//c:valAx/c:scaling/c:max") == expected_max
 
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:

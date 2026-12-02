@@ -195,6 +195,11 @@ class BoundingBox:
             self.left, Length(int(self.top) + (int(self.height) - int(h)) // 2), self.width, h
         )
 
+    def align_left(self, max_width: Length) -> BoundingBox:
+        """Return a left-aligned sub-box clamped to at most max_width."""
+        w = Length(min(_emu(max_width, min_val=1), int(self.width)))
+        return BoundingBox(self.left, self.top, w, self.height)
+
     def align_right(self, max_width: Length) -> BoundingBox:
         """Return a right-aligned sub-box clamped to at most max_width."""
         w = Length(min(_emu(max_width, min_val=1), int(self.width)))
@@ -595,7 +600,10 @@ _CHART_DATA_LABEL_POSITIONS: Final[Mapping[XL_CHART_TYPE, XL_LABEL_POSITION]] = 
     }
 )
 _CHART_GAP_WIDTH: Final[int] = 80
-_CHART_GENERAL_NUMBER_FORMAT: Final[str] = "#,##0.##"
+_CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
+_CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
+_CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
+_CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
 _CHART_GENERAL_FORMATS: Final[Mapping[DecimalPlaces, str]] = MappingProxyType(
     {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
 )
@@ -603,6 +611,9 @@ _CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType({0: '0%;;""'
 _CHART_PERCENT_SCALES: Final[Mapping[int, int]] = MappingProxyType({0: 100, 1: 1000})
 _DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(DataLabelMode.__value__))
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
+_ZERO_BASELINE_CHART_TYPES: Final[frozenset[XL_CHART_TYPE]] = frozenset(
+    {XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -661,8 +672,47 @@ def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[
     return SlideMaster.CHART_SERIES_COLORS[:series_count]
 
 
-def _style_chart_axes(chart: Chart, chart_type: XL_CHART_TYPE, *, has_negative: bool) -> None:
-    """Style category/value axes and hide value axis on 100% stacked charts."""
+def _resolve_chart_number_formats(
+    chart_type: XL_CHART_TYPE,
+    series: Sequence[tuple[str, Sequence[float]]],
+    style: ChartStyle,
+) -> tuple[str, str]:
+    """Resolve deterministic (data_label_format, axis_format) strings for a chart."""
+    if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
+        percent_decimals = 0 if style.decimal_places is None else style.decimal_places
+        return _CHART_PERCENT_FORMATS[percent_decimals], _CHART_AUTO_NUMBER_FORMAT
+
+    all_vals = [v for _, values in series for v in values]
+    if style.decimal_places is not None:
+        data_label_fmt = _CHART_GENERAL_FORMATS[style.decimal_places]
+    elif all(float(v).is_integer() for v in all_vals):
+        data_label_fmt = _CHART_INT_NUMBER_FORMAT
+    else:
+        data_label_fmt = _CHART_AUTO_NUMBER_FORMAT
+
+    min_v, max_v = min(all_vals), max(all_vals)
+    if chart_type in _ZERO_BASELINE_CHART_TYPES:
+        eff_min, eff_max = min(min_v, 0.0), max(max_v, 0.0)
+    else:
+        eff_min, eff_max = min_v, max_v
+    axis_fmt = (
+        _CHART_INT_NUMBER_FORMAT
+        if max(abs(eff_min), abs(eff_max)) >= _CHART_AXIS_COMMA_THRESHOLD
+        and (eff_max - eff_min) >= _CHART_AXIS_MIN_INT_SPAN
+        else _CHART_AUTO_NUMBER_FORMAT
+    )
+    return data_label_fmt, axis_fmt
+
+
+def _style_chart_axes(
+    chart: Chart,
+    chart_type: XL_CHART_TYPE,
+    *,
+    has_positive: bool,
+    has_negative: bool,
+    axis_number_format: str,
+) -> None:
+    """Style category/value axes, pin zero baseline on bar charts, and hide 100% stacked axis."""
     cat_axis, val_axis = chart.category_axis, chart.value_axis
     cat_axis.major_tick_mark = cat_axis.minor_tick_mark = XL_TICK_MARK.NONE
     _configure_font(cat_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
@@ -682,8 +732,13 @@ def _style_chart_axes(chart: Chart, chart_type: XL_CHART_TYPE, *, has_negative: 
     if chart_type == XL_CHART_TYPE.BAR_CLUSTERED:
         cat_axis.reverse_order = True
         val_axis.crosses = XL_AXIS_CROSSES.MAXIMUM
+    if chart_type in _ZERO_BASELINE_CHART_TYPES:
+        if has_positive and not has_negative:
+            val_axis.minimum_scale = 0.0
+        elif has_negative and not has_positive:
+            val_axis.maximum_scale = 0.0
     _configure_font(val_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
-    val_axis.tick_labels.number_format = _CHART_GENERAL_NUMBER_FORMAT
+    val_axis.tick_labels.number_format = axis_number_format
     _set_line(val_axis.format.line, "border", SlideMaster.BORDER_WIDTH_THIN_PT)
     val_axis.has_major_gridlines = True
     _set_line(val_axis.major_gridlines.format.line, "border", _BORDER_WIDTH_HAIRLINE_PT)
@@ -701,6 +756,7 @@ def _style_chart_series(
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
         chart.legend.position = XL_LEGEND_POSITION.TOP
+        # False emits <c:overlay val="0"/> (do not overlap plot area).
         chart.legend.include_in_layout = False
         _configure_font(chart.legend.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
 
@@ -1143,34 +1199,30 @@ class ShapeBuilder:
         validate_chart_inputs(chart_type, categories, series, style)
         series_colors = _resolve_chart_series_colors(len(series), style)
         is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
+        has_positive = not is_stacked and any(v > 0 for _, values in series for v in values)
         has_negative = not is_stacked and any(v < 0 for _, values in series for v in values)
         if style.unit:
             unit_row, chart_box = box.split_vertical_top(
                 SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
             )
+            is_hbar = chart_type == XL_CHART_TYPE.BAR_CLUSTERED
             cls.add_textbox(
                 slide,
-                unit_row.align_right(_CHART_UNIT_WIDTH),
+                unit_row.align_right(_CHART_UNIT_WIDTH)
+                if is_hbar
+                else unit_row.align_left(_CHART_UNIT_WIDTH),
                 ParagraphSpec(
                     f"(単位: {style.unit})",
                     SlideMaster.FONT_PT_CAPTION,
                     "text_muted",
-                    alignment=PP_ALIGN.RIGHT,
+                    alignment=PP_ALIGN.RIGHT if is_hbar else PP_ALIGN.LEFT,
                     max_lines=1,
                 ),
             )
         else:
             chart_box = box
+        number_format, axis_number_format = _resolve_chart_number_formats(chart_type, series, style)
         percent_decimals = 0 if style.decimal_places is None else style.decimal_places
-        number_format = (
-            _CHART_PERCENT_FORMATS[percent_decimals]
-            if is_stacked
-            else (
-                _CHART_GENERAL_NUMBER_FORMAT
-                if style.decimal_places is None
-                else _CHART_GENERAL_FORMATS[style.decimal_places]
-            )
-        )
         plot_series = (
             _normalize_stacked_100_series(series, len(categories), percent_decimals)
             if is_stacked
@@ -1186,7 +1238,13 @@ class ShapeBuilder:
         chart = frame.chart
         chart.has_title = False
         _configure_font(chart.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
-        _style_chart_axes(chart, chart_type, has_negative=has_negative)
+        _style_chart_axes(
+            chart,
+            chart_type,
+            has_positive=has_positive,
+            has_negative=has_negative,
+            axis_number_format=axis_number_format,
+        )
         _style_chart_series(chart, chart_type, style, series_colors)
         _style_chart_data_labels(
             chart, chart_type, style, series_colors, number_format=number_format

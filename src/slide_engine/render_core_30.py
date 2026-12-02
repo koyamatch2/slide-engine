@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 12
 MAX_SPLIT_CATEGORIES: Final[int] = 8
+MAX_TOTAL_BARS: Final[int] = 24
+MAX_SPLIT_TOTAL_BARS: Final[int] = 16
 MAX_ALL_LABELS_POINTS: Final[int] = 12
 MAX_SPLIT_ALL_LABELS_POINTS: Final[int] = 8
 
@@ -92,6 +94,14 @@ class Core30Payload(BasePayload):
             unit=self.unit,
         )
 
+    def _validate_bar_budget(self, max_bars: int) -> None:
+        total_bars = len(self.categories) * len(self.series)
+        if total_bars > max_bars:
+            raise ValueError(
+                f"Clustered column chart allows at most {max_bars} total bars "
+                f"(categories * series), got {total_bars}."
+            )
+
     def _validate_label_density(self, max_points: int) -> None:
         total_points = len(self.categories) * len(self.series)
         if self.data_label_mode == "all" and len(self.series) > 1 and total_points > max_points:
@@ -101,12 +111,13 @@ class Core30Payload(BasePayload):
             )
 
     def validate_split_payload(self) -> None:
-        """Restrict category count and multi-series label density in split panes."""
+        """Restrict category count, total bars, and multi-series label density in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
             raise ValueError(
                 f"Split-pane chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
                 f"got {len(self.categories)}."
             )
+        self._validate_bar_budget(MAX_SPLIT_TOTAL_BARS)
         self._validate_label_density(MAX_SPLIT_ALL_LABELS_POINTS)
 
     @model_validator(mode="after")
@@ -118,56 +129,32 @@ class Core30Payload(BasePayload):
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
         )
+        self._validate_bar_budget(MAX_TOTAL_BARS)
         self._validate_label_density(MAX_ALL_LABELS_POINTS)
         return self
 
 
 _PRIMARY_SAMPLE: dict[str, Any] = {
     "unit": "億円",
-    "categories": [f"{m}月" for m in range(1, MAX_CATEGORIES + 1)],
+    "categories": [f"{m}月" for m in range(7, 13)],
     "series": [
-        {
-            "name": "主力製品",
-            "values": [12.4, 13.1, 14.5, 13.8, 15.2, 16.0, 16.8, 15.9, 17.4, 18.2, 19.1, 20.5],
-        },
-        {
-            "name": "クラウド",
-            "values": [5.2, 5.8, 6.4, 7.1, 7.9, 8.6, 9.4, 10.2, 11.1, 12.0, 13.2, 14.5],
-        },
-        {
-            "name": "保守運用",
-            "values": [8.1, 8.0, 8.2, 7.9, 8.1, 8.3, 8.0, 7.8, 8.2, 8.1, 8.4, 8.5],
-        },
-        {
-            "name": "新規事業",
-            "values": [1.2, 1.5, 1.8, 2.1, 2.4, 2.9, 3.3, 3.8, 4.2, 4.8, 5.5, 6.2],
-        },
+        {"name": "主力製品", "values": [16.8, 15.9, 17.4, 18.2, 19.1, 20.5]},
+        {"name": "クラウド", "values": [9.4, 10.2, 11.1, 12.0, 13.2, 14.5]},
+        {"name": "保守運用", "values": [8.0, 7.8, 8.2, 8.1, 8.4, 8.5]},
+        {"name": "新規事業", "values": [3.3, 3.8, 4.2, 4.8, 5.5, 6.2]},
     ],
     "highlight_series_index": 0,
     "data_label_mode": "none",
-    "decimal_places": 1,
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
     "unit": "億円",
-    "categories": ["19年", "20年", "21年", "22年", "23年", "24年", "25年", "26年"],
+    "categories": ["23年", "24年", "25年", "26年"],
     "series": [
-        {
-            "name": "首都圏",
-            "values": [32.0, 34.5, 37.2, 40.8, 44.1, 48.0, 52.6, 58.2],
-        },
-        {
-            "name": "関西圏",
-            "values": [18.5, 19.8, 21.0, 22.8, 24.5, 27.1, 30.0, 33.1],
-        },
-        {
-            "name": "中部圏",
-            "values": [10.2, 11.0, 11.8, 12.9, 14.2, 15.8, 17.6, 19.6],
-        },
-        {
-            "name": "九州他",
-            "values": [7.5, 8.0, 8.6, 9.4, 10.3, 11.5, 12.9, 14.5],
-        },
+        {"name": "首都圏", "values": [44.1, 48.0, 52.6, 58.2]},
+        {"name": "関西圏", "values": [24.5, 27.1, 30.0, 33.1]},
+        {"name": "中部圏", "values": [14.2, 15.8, 17.6, 19.6]},
+        {"name": "九州他", "values": [10.3, 11.5, 12.9, 14.5]},
     ],
     "highlight_series_index": 0,
     "data_label_mode": "highlight_only",
@@ -209,14 +196,18 @@ SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_takeaway=True,
     description="Native Clustered Column Chart",
-    summary_ja="OpenXML 集合縦棒グラフ (単体2〜12カテゴリ・分割時2〜8カテゴリ・1〜4系列・系列または単一系列カテゴリ強調)",
+    summary_ja=(
+        f"OpenXML 集合縦棒グラフ (単体2〜12カテゴリ・最大{MAX_TOTAL_BARS}本 / "
+        f"分割時2〜8カテゴリ・最大{MAX_SPLIT_TOTAL_BARS}本・1〜4系列・系列または単一系列カテゴリ強調)"
+    ),
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択せよ。",
         (
-            "**データラベル密度制御:** 複数系列で `data_label_mode='all'` を指定できるのは"
-            f"総データ点数（カテゴリ数×系列数）が単体 {MAX_ALL_LABELS_POINTS} 点以下・"
+            "**総バー数とラベル密度の制限:** 総バー数（カテゴリ数×系列数）は"
+            f"単体 {MAX_TOTAL_BARS} 本以下・分割 {MAX_SPLIT_TOTAL_BARS} 本以下とし、"
+            f"複数系列で `data_label_mode='all'` を指定できるのは単体 {MAX_ALL_LABELS_POINTS} 点以下・"
             f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
         ),
     ),
