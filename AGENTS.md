@@ -42,7 +42,7 @@
 
 ## 3. テンプレート開発契約（`src/slide_engine/render_core_XX.py`）
 
-- **1ファイル完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` 1ファイル＋`python -m slide_engine.devtools` 実行で完結させる。基盤層（`core_base.py` / `models.py` / `controller.py`）および `tests/` は変更しない。
+- **1ファイル完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` 1ファイル＋`python -m slide_engine.devtools` 実行で完結させる。基盤層（`core_base.py` / `models.py` / `controller.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
 - **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py` および `src/slide_engine/models.py` の実装を直接参照すること。
 - **最小契約**:
   - `render_core_<正の整数>.py` の数値 ID は既存テンプレートと重複させない（ゼロ埋めの有無が異なる `01` と `1` の併存も禁止）。

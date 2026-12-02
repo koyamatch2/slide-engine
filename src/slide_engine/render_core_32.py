@@ -175,8 +175,7 @@ SPEC = TemplateSpec(
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
-        "**系列ハイライトとラベル密度制御:** 複数系列の折れ線では `all` を禁止しているため、`highlight_only` または `none` を用いてマーカー上の数値重なりを防ぎ、1 系列のトレンドを主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
-        "**X軸ラベルの短縮表記:** X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
+        "**複数系列時のラベル密度制御:** 複数系列の折れ線では `data_label_mode='all'` を禁止しているため、`highlight_only` または `none` を用いてマーカー上の数値重なりを防げ。",
     ),
     variant_payloads=(_VARIANT_SINGLE_LINE, _VARIANT_MULTI_LINE),
 )

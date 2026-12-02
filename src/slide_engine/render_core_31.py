@@ -194,7 +194,7 @@ SPEC = TemplateSpec(
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
-        "**ランキング整列とハイライト整合:** 時系列以外の項目比較（部門・競合・施策別等）は原則として数値の降順（上から大→小）に並べ替え、1 系列の特定項目を強調する場合は `highlight_category_index`、複数系列で 1 系列を主役にする場合は先頭系列（index 0）に `highlight_series_index` を指定せよ。",
+        "**ランキング整列と単一系列カテゴリ強調:** 時系列以外の項目比較（部門・競合・施策別等）は原則として数値の降順（上から大→小）に並べ替え、1 系列の特定項目を強調する場合は `highlight_category_index` を指定せよ。",
         (
             "**データラベル密度制御:** 複数系列で `data_label_mode='all'` を指定できるのは"
             f"総データ点数（カテゴリ数×系列数）が単体 {MAX_ALL_LABELS_POINTS} 点以下・"

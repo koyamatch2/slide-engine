@@ -213,13 +213,12 @@ SPEC = TemplateSpec(
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
-        "**系列ハイライトとメッセージ整合:** 強調色（単一系列ハイライト）は 1 系列の推移・格差を語る場合のみ使用し、比較しやすいよう強調対象は原則先頭系列（index 0）に配置せよ。リード文で 2 系列以上に言及する場合はハイライトを指定せず、グラデーション配色を用いよ。",
+        "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択せよ。",
         (
             "**データラベル密度制御:** 複数系列で `data_label_mode='all'` を指定できるのは"
             f"総データ点数（カテゴリ数×系列数）が単体 {MAX_ALL_LABELS_POINTS} 点以下・"
             f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
         ),
-        "**チャート種別の選択とX軸短縮表記:** 長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択し、X軸ラベルは `FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
     ),
     variant_payloads=(
         _VARIANT_SPARSE_COLUMN,
