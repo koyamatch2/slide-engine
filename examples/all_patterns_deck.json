@@ -1165,7 +1165,7 @@
       "template_id": "CORE-50",
       "title": "左右分割(40:60)：システム画面イメージと月次効果",
       "lead": "左枠の新営業支援画面UI刷新により入力負荷を半減した結果、右記のとおり月次新規商談数が7月以降にかけ急伸した。",
-      "footnote": "出典：営業DXプロジェクト 定量効果トラッキング（FY26上期）",
+      "footnote": "出典：営業DXプロジェクト 定量効果トラッキング（FY26・6〜9月）",
       "payload": {
         "placeholder_label": "新営業支援ダッシュボードUI画面",
         "brief": "顧客情報・商談履歴・AI推奨アクションが1画面に集約されたプロトタイプ画面画像を貼付",
@@ -1174,11 +1174,11 @@
       "right_template_id": "CORE-30",
       "right_payload": {
         "unit": "件",
-        "categories": ["4月", "5月", "6月", "7月", "8月", "9月"],
+        "categories": ["6月", "7月", "8月", "9月"],
         "series": [
-          {"name": "商談件数", "values": [410, 435, 460, 590, 680, 765]}
+          {"name": "商談件数", "values": [460, 590, 680, 765]}
         ],
-        "highlight_category_index": 5,
+        "highlight_category_index": 3,
         "data_label_mode": "all"
       },
       "split_ratio": "40:60"

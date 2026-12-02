@@ -524,9 +524,13 @@ def test_chart_category_highlight_ooxml_contract(
     assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
     assert ser_num_fmt is not None and ser_num_fmt.attrib.get("formatCode") == "General"
     assert pt_rpr is not None and pt_rpr.attrib.get("b") == "1"
+    assert _xml_val(pt_dl, ".//a:defRPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["accent"])
     if mode == "all":
         ser_rpr = d_lbls.find("c:txPr//a:defRPr", OOXML_NS)
         assert ser_rpr is not None and ser_rpr.attrib.get("b") == "0"
+        assert _xml_val(d_lbls, "c:txPr//a:defRPr/a:solidFill/a:srgbClr") == str(
+            SlideMaster.COLORS["text_muted"]
+        )
 
 
 def _xml_val(root: ET.Element, xpath: str, attr: str = "val") -> str | None:
@@ -547,6 +551,10 @@ def test_chart_type_ooxml_contracts() -> None:
     assert _xml_val(bar_root, ".//c:valAx/c:crosses") != "max"
     assert _xml_val(bar_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == "#,##0.0"
     assert _xml_val(bar_root, ".//c:valAx/c:numFmt", "formatCode") == "General"
+    assert _xml_val(bar_root, ".//c:barChart/c:gapWidth") == "140"
+    val_del = bar_root.find(".//c:valAx/c:delete", OOXML_NS)
+    assert val_del is not None and val_del.attrib.get("val") in (None, "1")
+    assert bar_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is None
 
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
@@ -555,12 +563,34 @@ def test_chart_type_ooxml_contracts() -> None:
         ChartStyle(data_label_mode="all", decimal_places=0),
     )
     assert _xml_val(stk_root, ".//c:legend/c:overlay") == "0"
+    assert _xml_val(stk_root, ".//c:barChart/c:gapWidth") == "80"
+    assert _xml_val(stk_root, ".//c:barChart/c:overlap") == "100"
     series_vals = [
         [float(v.text) for v in ser.findall("c:val//c:pt/c:v", OOXML_NS) if v.text]
         for ser in stk_root.findall(".//c:ser", OOXML_NS)
     ]
     assert series_vals == [[0.33, 0.33], [0.67, 0.67]]
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
+
+
+def test_chart_clustered_column_ooxml_contracts() -> None:
+    """Verify multi-series clustered column gapWidth, overlap, spine removal, and label color."""
+    col_root = _render_chart_xml(
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        ("Q1", "Q2"),
+        (("S1", (10.0, 20.0)), ("S2", (5.0, 8.0))),
+        ChartStyle(data_label_mode="highlight_only", highlight_series_index=0),
+    )
+    assert _xml_val(col_root, ".//c:barChart/c:gapWidth") == "80"
+    overlap_el = col_root.find(".//c:barChart/c:overlap", OOXML_NS)
+    assert overlap_el is not None and overlap_el.attrib.get("val") in (None, "0")
+    assert _xml_val(col_root, ".//c:valAx/c:delete") == "0"
+    assert col_root.find(".//c:valAx/c:spPr/a:ln/a:noFill", OOXML_NS) is not None
+    hl_ser = col_root.findall(".//c:ser", OOXML_NS)[0]
+    assert _xml_val(hl_ser, "c:dLbls/c:txPr//a:defRPr", "b") == "1"
+    assert _xml_val(hl_ser, "c:dLbls/c:txPr//a:defRPr/a:solidFill/a:srgbClr") == str(
+        SlideMaster.COLORS["accent"]
+    )
 
 
 @pytest.mark.parametrize(

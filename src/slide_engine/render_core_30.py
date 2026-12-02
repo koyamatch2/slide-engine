@@ -31,10 +31,8 @@ if TYPE_CHECKING:
 
 
 MIN_CATEGORIES: Final[int] = 2
-MAX_CATEGORIES: Final[int] = 12
-MAX_SPLIT_CATEGORIES: Final[int] = 8
-MAX_TOTAL_BARS: Final[int] = 24
-MAX_SPLIT_TOTAL_BARS: Final[int] = 16
+MAX_CATEGORIES: Final[int] = 6
+MAX_SPLIT_CATEGORIES: Final[int] = 4
 MAX_ALL_LABELS_POINTS: Final[int] = 12
 MAX_SPLIT_ALL_LABELS_POINTS: Final[int] = 8
 
@@ -58,7 +56,7 @@ class Core30Payload(BasePayload):
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="X軸カテゴリラベル (単体2〜12・分割時2〜8)",
+        description=f"X軸カテゴリラベル (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}・分割時{MIN_CATEGORIES}〜{MAX_SPLIT_CATEGORIES})",
     )
     series: ImmutableSeq[ChartSeries] = Field(
         min_length=1,
@@ -94,14 +92,6 @@ class Core30Payload(BasePayload):
             unit=self.unit,
         )
 
-    def _validate_bar_budget(self, max_bars: int) -> None:
-        total_bars = len(self.categories) * len(self.series)
-        if total_bars > max_bars:
-            raise ValueError(
-                f"Clustered column chart allows at most {max_bars} total bars "
-                f"(categories * series), got {total_bars}."
-            )
-
     def _validate_label_density(self, max_points: int) -> None:
         total_points = len(self.categories) * len(self.series)
         if self.data_label_mode == "all" and len(self.series) > 1 and total_points > max_points:
@@ -111,13 +101,12 @@ class Core30Payload(BasePayload):
             )
 
     def validate_split_payload(self) -> None:
-        """Restrict category count, total bars, and multi-series label density in split panes."""
+        """Restrict category count and multi-series label density in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
             raise ValueError(
                 f"Split-pane chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
                 f"got {len(self.categories)}."
             )
-        self._validate_bar_budget(MAX_SPLIT_TOTAL_BARS)
         self._validate_label_density(MAX_SPLIT_ALL_LABELS_POINTS)
 
     @model_validator(mode="after")
@@ -129,7 +118,6 @@ class Core30Payload(BasePayload):
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
         )
-        self._validate_bar_budget(MAX_TOTAL_BARS)
         self._validate_label_density(MAX_ALL_LABELS_POINTS)
         return self
 
@@ -197,16 +185,20 @@ SPEC = TemplateSpec(
     supports_takeaway=True,
     description="Native Clustered Column Chart",
     summary_ja=(
-        f"OpenXML 集合縦棒グラフ (単体2〜12カテゴリ・最大{MAX_TOTAL_BARS}本 / "
-        f"分割時2〜8カテゴリ・最大{MAX_SPLIT_TOTAL_BARS}本・1〜4系列・系列または単一系列カテゴリ強調)"
+        f"OpenXML 集合縦棒グラフ (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}カテゴリ / "
+        f"分割時{MIN_CATEGORIES}〜{MAX_SPLIT_CATEGORIES}カテゴリ・1〜{MAX_CHART_SERIES}系列・系列または単一系列カテゴリ強調)"
     ),
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
-        "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、連続推移のトレンド強調は折れ線グラフを選択せよ。",
         (
-            "**総バー数とラベル密度の制限:** 総バー数（カテゴリ数×系列数）は"
-            f"単体 {MAX_TOTAL_BARS} 本以下・分割 {MAX_SPLIT_TOTAL_BARS} 本以下とし、"
+            "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、"
+            f"{MAX_CATEGORIES + 1}期間以上の連続推移やトレンド強調は折れ線グラフを選択せよ"
+            f"（{MAX_CATEGORIES + 1}項目以上の離散比較は上位項目＋「その他」へ"
+            f"{MAX_CATEGORIES}項目以内に集約せよ）。"
+        ),
+        (
+            "**ラベル密度の制限:** "
             f"複数系列で `data_label_mode='all'` を指定できるのは単体 {MAX_ALL_LABELS_POINTS} 点以下・"
             f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
         ),

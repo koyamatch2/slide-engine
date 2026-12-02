@@ -314,8 +314,8 @@ class SlideMaster:
     )
     CHART_MUTED_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
         COLORS["text_muted"],
-        RGBColor(144, 154, 166),
-        RGBColor(186, 194, 204),
+        RGBColor(136, 146, 158),
+        RGBColor(168, 176, 186),
     )
 
     FONT_FAMILY_PRIMARY: Final[str] = "BIZ UDPGothic"
@@ -599,7 +599,10 @@ _CHART_DATA_LABEL_POSITIONS: Final[Mapping[XL_CHART_TYPE, XL_LABEL_POSITION]] = 
         XL_CHART_TYPE.COLUMN_STACKED_100: XL_LABEL_POSITION.CENTER,
     }
 )
-_CHART_GAP_WIDTH: Final[int] = 80
+_CHART_BASELINE_COLOR: Final[RGBColor] = RGBColor(140, 150, 162)
+_CHART_SINGLE_GAP_WIDTH: Final[int] = 140
+_CHART_MULTI_GAP_WIDTH: Final[int] = 80
+_CHART_CLUSTER_OVERLAP: Final[int] = 0
 _CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
 _CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
 _CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
@@ -707,6 +710,7 @@ def _resolve_chart_number_formats(
 def _style_chart_axes(
     chart: Chart,
     chart_type: XL_CHART_TYPE,
+    style: ChartStyle,
     *,
     has_positive: bool,
     has_negative: bool,
@@ -718,7 +722,7 @@ def _style_chart_axes(
     _configure_font(cat_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
     _set_line(
         cat_axis.format.line,
-        "text_muted" if has_negative else "border",
+        "text_muted" if has_negative else _CHART_BASELINE_COLOR,
         SlideMaster.BORDER_WIDTH_THIN_PT,
     )
     cat_axis.has_major_gridlines = False
@@ -739,7 +743,11 @@ def _style_chart_axes(
             val_axis.maximum_scale = 0.0
     _configure_font(val_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
     val_axis.tick_labels.number_format = axis_number_format
-    _set_line(val_axis.format.line, "border", SlideMaster.BORDER_WIDTH_THIN_PT)
+    if chart_type in _ZERO_BASELINE_CHART_TYPES and style.data_label_mode == "all":
+        val_axis.has_major_gridlines = False
+        val_axis.visible = False
+        return
+    val_axis.format.line.fill.background()
     val_axis.has_major_gridlines = True
     _set_line(val_axis.major_gridlines.format.line, "border", _BORDER_WIDTH_HAIRLINE_PT)
 
@@ -752,7 +760,16 @@ def _style_chart_series(
 ) -> None:
     """Style chart legend, series fills, line weights/markers, and stacked boundaries."""
     if isinstance(plot := chart.plots[0], BarPlot):
-        plot.gap_width = _CHART_GAP_WIDTH
+        if chart_type in _ZERO_BASELINE_CHART_TYPES:
+            plot.gap_width = (
+                _CHART_SINGLE_GAP_WIDTH if len(chart.series) == 1 else _CHART_MULTI_GAP_WIDTH
+            )
+            if len(chart.series) > 1:
+                # plot.overlap = 0 removes <c:overlap>, making PowerPoint fall back to -27.
+                plot_el: Any = plot._element
+                plot_el.get_or_add_overlap().val = _CHART_CLUSTER_OVERLAP
+        else:
+            plot.gap_width = _CHART_MULTI_GAP_WIDTH
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
         chart.legend.position = XL_LEGEND_POSITION.TOP
@@ -798,6 +815,9 @@ def _style_chart_data_labels(
         return
     is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
     label_pos = _CHART_DATA_LABEL_POSITIONS[chart_type]
+    has_highlight = (
+        style.highlight_series_index is not None or style.highlight_category_index is not None
+    )
     target_indices: Sequence[int] = ()
     if style.data_label_mode == "highlight_only" and style.highlight_category_index is not None:
         ser_dls = chart.series[0].data_labels
@@ -809,10 +829,17 @@ def _style_chart_data_labels(
         target_indices = (hl_idx,)
 
     for idx in target_indices:
-        fg_key: ColorKey = (
-            "text_light" if is_stacked and series_colors[idx] in _DARK_CHART_COLORS else "text_dark"
-        )
         is_hl = style.data_label_mode == "highlight_only" or idx == style.highlight_series_index
+        if is_stacked:
+            fg_key: ColorKey = (
+                "text_light" if series_colors[idx] in _DARK_CHART_COLORS else "text_dark"
+            )
+        elif is_hl:
+            fg_key = "accent"
+        elif has_highlight:
+            fg_key = "text_muted"
+        else:
+            fg_key = "text_dark"
         dl = chart.series[idx].data_labels
         dl.show_value = True
         dl.position = label_pos
@@ -822,7 +849,7 @@ def _style_chart_data_labels(
         pt_dl = chart.series[0].points[style.highlight_category_index].data_label
         # Setting position creates <c:dLbl> with default <c:showVal val="1"/>.
         pt_dl.position = label_pos
-        _configure_font(pt_dl.font, SlideMaster.FONT_PT_LABEL, "text_dark", bold=True)
+        _configure_font(pt_dl.font, SlideMaster.FONT_PT_LABEL, "accent", bold=True)
 
 
 def _notify_chart_labels(
@@ -1241,6 +1268,7 @@ class ShapeBuilder:
         _style_chart_axes(
             chart,
             chart_type,
+            style,
             has_positive=has_positive,
             has_negative=has_negative,
             axis_number_format=axis_number_format,
