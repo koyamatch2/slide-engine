@@ -417,6 +417,8 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: ShapeBuilder.set_first_slide_number(prs, -1),
         lambda: ChartStyle(data_label_mode=cast(Any, "invalid")),
         lambda: ChartStyle(unit="   "),
+        lambda: ChartStyle(subtitle=""),
+        lambda: ChartStyle(subtitle="   "),
         lambda: ChartStyle(highlight_series_index=0, highlight_category_index=0),
         lambda: ChartStyle(highlight_series_index=-1),
         lambda: ChartStyle(data_label_mode="highlight_only"),
@@ -575,8 +577,12 @@ def test_chart_type_ooxml_contracts() -> None:
         ChartStyle(data_label_mode="all", decimal_places=0),
     )
     assert _xml_val(stk_root, ".//c:legend/c:overlay") == "0"
-    assert _xml_val(stk_root, ".//c:barChart/c:gapWidth") == "80"
+    assert _xml_val(stk_root, ".//c:barChart/c:gapWidth") == "200"
     assert _xml_val(stk_root, ".//c:barChart/c:overlap") == "100"
+    assert _xml_val(stk_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == '[>=0.05]0%;""'
+    stk_val_del = stk_root.find(".//c:valAx/c:delete", OOXML_NS)
+    assert stk_val_del is not None and stk_val_del.attrib.get("val") in (None, "1")
+    assert stk_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is None
     series_vals = [
         [float(v.text) for v in ser.findall("c:val//c:pt/c:v", OOXML_NS) if v.text]
         for ser in stk_root.findall(".//c:ser", OOXML_NS)
@@ -585,6 +591,27 @@ def test_chart_type_ooxml_contracts() -> None:
     assert series_vals[1] == pytest.approx([2.0 / 3.0, 0.996])
     assert series_vals[0][1] > 0.0
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
+
+    stk_none_root = _render_chart_xml(
+        XL_CHART_TYPE.COLUMN_STACKED_100,
+        ("C1", "C2", "C3"),
+        (("S1", (20.0, 30.0, 40.0)), ("S2", (80.0, 70.0, 60.0))),
+        ChartStyle(data_label_mode="none", decimal_places=1),
+    )
+    assert _xml_val(stk_none_root, ".//c:barChart/c:gapWidth") == "80"
+    assert _xml_val(stk_none_root, ".//c:valAx/c:delete") == "0"
+    assert _xml_val(stk_none_root, ".//c:valAx/c:numFmt", "formatCode") == "0%"
+    assert _xml_val(stk_none_root, ".//c:valAx/c:scaling/c:min") == "0.0"
+    assert _xml_val(stk_none_root, ".//c:valAx/c:scaling/c:max") == "1.0"
+    assert stk_none_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is not None
+
+    stk_dec1_root = _render_chart_xml(
+        XL_CHART_TYPE.COLUMN_STACKED_100,
+        ("C1", "C2"),
+        (("S1", (1.0, 0.04)), ("S2", (2.0, 99.96))),
+        ChartStyle(data_label_mode="all", decimal_places=1),
+    )
+    assert _xml_val(stk_dec1_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == '[>=0.05]0.0%;""'
 
 
 def test_chart_clustered_column_ooxml_contracts() -> None:
@@ -680,7 +707,7 @@ def test_chart_line_marker_ooxml_contracts(
 
 
 def test_chart_unit_header_uses_full_width() -> None:
-    """Verify chart unit header spans the full chart box width instead of truncating."""
+    """Verify chart subtitle and unit headers span the full chart box width."""
     prs = controller.create_presentation()
     slide = controller.add_clean_slide(prs)
     ShapeBuilder.add_chart(
@@ -689,11 +716,15 @@ def test_chart_unit_header_uses_full_width() -> None:
         SlideMaster.CONTENT_BOX,
         ("C1", "C2"),
         (("S1", (1.0, 2.0)),),
-        ChartStyle(data_label_mode="all", unit="百万円・前年比(%)"),
+        ChartStyle(data_label_mode="all", unit="百万円・前年比(%)", subtitle="国内市場"),
     )
     text_shapes = [s for s in slide.shapes if s.has_text_frame]
-    assert len(text_shapes) == 1
-    assert text_shapes[0].width == SlideMaster.CONTENT_BOX.width
+    assert len(text_shapes) == 2
+    assert all(s.width == SlideMaster.CONTENT_BOX.width for s in text_shapes)
+    assert [cast(Any, s).text_frame.text for s in text_shapes] == [
+        "国内市場",
+        "(単位: 百万円・前年比(%))",
+    ]
 
 
 def test_shape_builder_table_and_slidenum_contracts() -> None:

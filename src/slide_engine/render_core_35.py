@@ -54,6 +54,10 @@ type PercentDecimals = Literal[0, 1]
 class Core35Payload(BasePayload):
     """Payload for 100% Stacked Composition Chart slide (CORE-35)."""
 
+    subtitle: SafeText | None = Field(
+        default=None,
+        description="チャート上部の小見出し (左右並列比較時の識別ラベル: 国内市場・海外市場等)",
+    )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
@@ -69,7 +73,7 @@ class Core35Payload(BasePayload):
         description="強調表示する注力構成要素の系列インデックス (0始まり・両端のみ可・中段不可)",
     )
     data_label_mode: DataLabelMode = Field(
-        description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ, none: 非表示)",
+        description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ, none: 非表示 [0%〜100%値軸・グリッド自動表示])",
     )
     decimal_places: StrictIntLiteral[PercentDecimals] = Field(
         default=0,
@@ -82,6 +86,7 @@ class Core35Payload(BasePayload):
             data_label_mode=self.data_label_mode,
             highlight_series_index=self.highlight_series_index,
             decimal_places=self.decimal_places,
+            subtitle=self.subtitle,
         )
 
     def validate_split_payload(self) -> None:
@@ -118,6 +123,7 @@ class Core35Payload(BasePayload):
 
 
 _PRIMARY_SAMPLE: dict[str, Any] = {
+    "subtitle": "全社売上ポートフォリオ",
     "categories": ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26"],
     "series": [
         {"name": "クラウド", "values": [12.0, 18.0, 26.0, 35.0, 44.0, 52.0]},
@@ -131,6 +137,7 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
+    "subtitle": "国内市場",
     "categories": ["FY23", "FY24", "FY25", "FY26"],
     "series": [
         {"name": "クラウド", "values": [26.0, 35.0, 44.0, 52.0]},
@@ -172,15 +179,16 @@ SPEC = TemplateSpec(
     summary_ja="100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨)",
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
-    sample_footnote="出典: 社内データ基盤統括部（総売上推移：FY21 80億〜FY26 150億）",
+    sample_footnote="出典: 社内データ基盤統括部（総売上: FY21 80/22 92/23 105/24 118/25 134/26 150億）",
     prompt_rules=(
         "**母数（総数・実数）の明記:** 構成比グラフ単独では分母の増減が隠蔽されるため、原則 `footnote` に各カテゴリの母数（総数・実数）を明記せよ（単体全幅かつ短名時のみカテゴリラベルへ `FY22 (80億)` 形式で1行併記可）。総額推移と構成比の両方が主役の場合は、実数グラフまたは左右分割を選択せよ。",
         "**両端系列限定の強調:** 強調対象（`highlight_series_index`）は比較しやすいよう両端系列（先頭 `0` または末尾）のみ指定可（中段系列は不可）。",
         (
-            "**小数桁・極小セグメント・分割時の衝突回避:** `decimal_places` は "
+            "**小数桁・極小セグメント・並列比較・分割時の制約:** `decimal_places` は "
             "`0` / `1` のみ指定可（既定 `0`、`2` は不可）。"
-            "値 `0` のセグメントのみラベル非表示となる。5% 未満の極小セグメントが含まれる場合はラベル重なりを防ぐため「その他」へ統合するか、強調系列のみのラベル表示（`highlight_only`）を選択せよ。"
+            "`5%` 未満の極小セグメントはバー枠からのはみ出しを防ぐためラベル自動非表示となる（構成比を明示したい場合は「その他」へ統合するか `lead` / `footnote` に記載せよ）。端数処理により表示合計が 100% にならない場合がある。"
             "左右分割時の `data_label_mode='all'` と `decimal_places=1` の併用は禁止（`decimal_places=0` または `highlight_only` / `none` を選択せよ）。"
+            "左右分割で複数チャートを並列比較する際は各ペインに `subtitle`（例: `国内市場`・`海外市場`）を付与して比較対象を識別し、2 カテゴリ比較は極太化を避けるため左右分割ペインでの活用を推奨する。"
         ),
     ),
     variant_payloads=(_VARIANT_ZERO_SEGMENT, _VARIANT_COLUMN_GRADIENT_NONE),

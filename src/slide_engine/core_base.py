@@ -626,9 +626,12 @@ _CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType
 _CHART_BASELINE_COLOR: Final[RGBColor] = RGBColor(140, 150, 162)
 _CHART_SINGLE_GAP_WIDTH: Final[int] = 140
 _CHART_MULTI_GAP_WIDTH: Final[int] = 80
+_CHART_SPARSE_STACKED_GAP_WIDTH: Final[int] = 200
+_CHART_SPARSE_STACKED_MAX_CATS: Final[int] = 2
 _CHART_CLUSTER_OVERLAP: Final[int] = -15
 _CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
 _CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
+_CHART_PERCENT_AXIS_FORMAT: Final[str] = "0%"
 _CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
 _CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
 _CHART_AXIS_MIN_DEC1_SPAN: Final[float] = 0.5
@@ -636,7 +639,9 @@ _CHART_AXIS_MAX_DEC1_SPAN: Final[float] = 5.0
 _CHART_GENERAL_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
     {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
 )
-_CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType({0: '0%;;""', 1: '0.0%;;""'})
+_CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
+    {0: '[>=0.05]0%;""', 1: '[>=0.05]0.0%;""'}
+)
 _DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(DataLabelMode.__value__))
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
 
@@ -650,17 +655,19 @@ class ChartStyle:
     highlight_category_index: int | None = None
     decimal_places: DecimalPlaces | None = None
     unit: str | None = None
+    subtitle: str | None = None
 
     def __post_init__(self) -> None:
         _require(
             self.data_label_mode in _DATA_LABEL_MODES,
             f"data_label_mode must be one of {sorted(_DATA_LABEL_MODES)}, got {self.data_label_mode!r}.",
         )
-        if self.unit is not None:
-            _require(
-                isinstance(self.unit, str) and bool(self.unit.strip()),
-                f"ChartStyle unit must be a non-empty string when specified, got {self.unit!r}.",
-            )
+        for field_name, val in (("unit", self.unit), ("subtitle", self.subtitle)):
+            if val is not None:
+                _require(
+                    isinstance(val, str) and bool(val.strip()),
+                    f"ChartStyle {field_name} must be a non-empty string when specified, got {val!r}.",
+                )
         _require(
             self.highlight_series_index is None or self.highlight_category_index is None,
             "Cannot specify both highlight_series_index and highlight_category_index.",
@@ -705,7 +712,7 @@ def _resolve_chart_number_formats(
     """Resolve deterministic (data_label_format, axis_format) strings for a chart."""
     if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
         percent_decimals = 0 if style.decimal_places is None else style.decimal_places
-        return _CHART_PERCENT_FORMATS[percent_decimals], _CHART_AUTO_NUMBER_FORMAT
+        return _CHART_PERCENT_FORMATS[percent_decimals], _CHART_PERCENT_AXIS_FORMAT
 
     all_vals = [v for _, values in series for v in values]
     if style.decimal_places is not None:
@@ -773,9 +780,12 @@ def _style_chart_axes(
             else XL_TICK_LABEL_POSITION.LOW
         )
     if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
-        val_axis.has_major_gridlines = False
-        val_axis.visible = False
-        return
+        if style.data_label_mode != "none":
+            val_axis.has_major_gridlines = False
+            val_axis.visible = False
+            return
+        val_axis.minimum_scale = 0.0
+        val_axis.maximum_scale = 1.0
     val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
     if profile.horizontal_bar:
         cat_axis.reverse_order = True
@@ -817,7 +827,11 @@ def _style_chart_series(
                 plot_el: Any = plot._element
                 plot_el.get_or_add_overlap().val = _CHART_CLUSTER_OVERLAP
         else:
-            plot.gap_width = _CHART_MULTI_GAP_WIDTH
+            plot.gap_width = (
+                _CHART_SPARSE_STACKED_GAP_WIDTH
+                if len(plot.categories) <= _CHART_SPARSE_STACKED_MAX_CATS
+                else _CHART_MULTI_GAP_WIDTH
+            )
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
         chart.legend.position = XL_LEGEND_POSITION.TOP
@@ -1316,8 +1330,25 @@ class ShapeBuilder:
         is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
         all_vals = [v for _, values in series for v in values]
         min_val, max_val = min(all_vals), max(all_vals)
+        chart_box = box
+        if style.subtitle:
+            sub_row, chart_box = chart_box.split_vertical_top(
+                SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+            )
+            cls.add_textbox(
+                slide,
+                sub_row,
+                ParagraphSpec(
+                    style.subtitle,
+                    SlideMaster.FONT_PT_BODY,
+                    "primary",
+                    bold=True,
+                    alignment=PP_ALIGN.LEFT,
+                    is_heading=True,
+                ),
+            )
         if style.unit:
-            unit_row, chart_box = box.split_vertical_top(
+            unit_row, chart_box = chart_box.split_vertical_top(
                 SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
             )
             cls.add_textbox(
@@ -1331,8 +1362,6 @@ class ShapeBuilder:
                     max_lines=1,
                 ),
             )
-        else:
-            chart_box = box
         number_format, axis_number_format = _resolve_chart_number_formats(chart_type, series, style)
         plot_series = _normalize_stacked_100_series(series) if is_stacked else series
         chart_data = ChartData(number_format=number_format)
