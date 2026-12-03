@@ -453,6 +453,15 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: validate_chart_inputs(
             s100, ("A",), (("S1", (1.0,)),), ChartStyle(decimal_places=2)
         ),
+        lambda: validate_chart_inputs(
+            col, ("A", "B"), (("S1", (1.0, 2.0)),), ChartStyle(data_label_mode="endpoints")
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.LINE_MARKERS,
+            ("A",),
+            (("S1", (1.0,)),),
+            ChartStyle(data_label_mode="endpoints"),
+        ),
         lambda: ShapeBuilder.add_table(
             slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
         ),
@@ -714,6 +723,50 @@ def test_chart_line_marker_ooxml_contracts(
     series_els = root.findall(".//c:ser", OOXML_NS)
     assert [_xml_val(ser, "c:marker/c:symbol") for ser in series_els] == ["circle", "circle"]
     assert [_xml_val(ser, "c:marker/c:size") for ser in series_els] == expected_sizes
+
+
+@pytest.mark.parametrize(
+    ("series", "highlight_idx"),
+    [
+        ((("S1", (1.0, 2.0, 3.0)),), None),
+        ((("S1", (1.0, 2.0, 3.0)), ("S2", (4.0, 5.0, 6.0))), 0),
+    ],
+)
+def test_chart_line_data_label_ooxml_contracts(
+    series: tuple[tuple[str, tuple[float, ...]], ...], highlight_idx: int | None
+) -> None:
+    """Verify LINE_MARKERS emits white-backed labels for highlight_only and endpoints modes."""
+    hl_root = _render_chart_xml(
+        XL_CHART_TYPE.LINE_MARKERS,
+        ("Q1", "Q2", "Q3"),
+        (("S1", (1.0, 2.0, 3.0)), ("S2", (4.0, 5.0, 6.0))),
+        ChartStyle(data_label_mode="highlight_only", highlight_series_index=0),
+    )
+    hl_ser0 = hl_root.findall(".//c:ser", OOXML_NS)[0]
+    assert _xml_val(hl_ser0, "c:dLbls/c:spPr/a:solidFill/a:srgbClr") == str(
+        SlideMaster.COLORS["bg_white"]
+    )
+    assert hl_ser0.find("c:dLbls/c:spPr/a:ln/a:noFill", OOXML_NS) is not None
+
+    ep_root = _render_chart_xml(
+        XL_CHART_TYPE.LINE_MARKERS,
+        ("Q1", "Q2", "Q3"),
+        series,
+        ChartStyle(data_label_mode="endpoints", highlight_series_index=highlight_idx),
+    )
+    ep_ser_els = ep_root.findall(".//c:ser", OOXML_NS)
+    assert _xml_val(ep_ser_els[0], "c:dLbls/c:showVal") == "0"
+    pt_lbls = ep_ser_els[0].findall("c:dLbls/c:dLbl", OOXML_NS)
+    assert [_xml_val(lbl, "c:idx") for lbl in pt_lbls] == ["0", "2"]
+    assert all(_xml_val(lbl, "c:showVal") == "1" for lbl in pt_lbls)
+    assert all(_xml_val(lbl, "c:numFmt", "formatCode") == "#,##0" for lbl in pt_lbls)
+    assert all(
+        _xml_val(lbl, "c:spPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["bg_white"])
+        for lbl in pt_lbls
+    )
+    assert all(lbl.find("c:spPr/a:ln/a:noFill", OOXML_NS) is not None for lbl in pt_lbls)
+    if len(ep_ser_els) > 1:
+        assert ep_ser_els[1].find("c:dLbls/c:dLbl", OOXML_NS) is None
 
 
 def test_chart_unit_header_uses_full_width() -> None:

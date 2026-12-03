@@ -222,7 +222,7 @@ type ColorKey = Literal[
     "border",
     "highlight_bg",
 ]
-type DataLabelMode = Literal["all", "highlight_only", "none"]
+type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
 type DecimalPlaces = Literal[0, 1, 2]
 
 _MARGIN_RIGHT: Final[Length] = Inches(0.500)
@@ -604,6 +604,7 @@ class _ChartProfile:
     zero_baseline: bool = False
     horizontal_bar: bool = False
     supports_category_highlight: bool = False
+    supports_endpoints: bool = False
 
 
 _CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType(
@@ -619,7 +620,10 @@ _CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType
             horizontal_bar=True,
             supports_category_highlight=True,
         ),
-        XL_CHART_TYPE.LINE_MARKERS: _ChartProfile(XL_LABEL_POSITION.ABOVE),
+        XL_CHART_TYPE.LINE_MARKERS: _ChartProfile(
+            XL_LABEL_POSITION.ABOVE,
+            supports_endpoints=True,
+        ),
         XL_CHART_TYPE.COLUMN_STACKED_100: _ChartProfile(XL_LABEL_POSITION.CENTER),
     }
 )
@@ -628,11 +632,15 @@ _CHART_SINGLE_GAP_WIDTH: Final[int] = 140
 _CHART_SPARSE_SINGLE_GAP_WIDTH: Final[int] = 250
 _CHART_MULTI_GAP_WIDTH: Final[int] = 80
 _CHART_SPARSE_STACKED_GAP_WIDTH: Final[int] = 200
+_STACKED_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType(
+    {2: _CHART_SPARSE_STACKED_GAP_WIDTH, 3: _CHART_SINGLE_GAP_WIDTH}
+)
 _CHART_SPARSE_MAX_CATS: Final[int] = 2
 _CHART_CLUSTER_OVERLAP: Final[int] = -15
 _CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
 _CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
 _CHART_PERCENT_AXIS_FORMAT: Final[str] = "0%"
+_CHART_PERCENT_MAJOR_UNIT: Final[float] = 0.2
 _CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
 _CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
 _CHART_AXIS_MIN_DEC1_SPAN: Final[float] = 0.5
@@ -789,6 +797,7 @@ def _style_chart_axes(
             return
         val_axis.minimum_scale = 0.0
         val_axis.maximum_scale = 1.0
+        val_axis.major_unit = _CHART_PERCENT_MAJOR_UNIT
     val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
     if profile.horizontal_bar:
         cat_axis.reverse_order = True
@@ -833,9 +842,7 @@ def _style_chart_series(
                 plot_el: Any = plot._element
                 plot_el.get_or_add_overlap().val = _CHART_CLUSTER_OVERLAP
         else:
-            plot.gap_width = (
-                _CHART_SPARSE_STACKED_GAP_WIDTH if is_sparse else _CHART_MULTI_GAP_WIDTH
-            )
+            plot.gap_width = _STACKED_GAP_BY_CATS.get(len(plot.categories), _CHART_MULTI_GAP_WIDTH)
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
         chart.legend.position = XL_LEGEND_POSITION.TOP
@@ -889,6 +896,119 @@ def _style_chart_series(
             )
 
 
+def _apply_d_lbl_white_bg(el: Any) -> None:
+    """Apply an opaque white knockout fill and zero border to a chart data-label container."""
+    el.remove_all("c:spPr")
+    el.insert_element_before(
+        parse_xml(
+            f"<c:spPr {nsdecls('c', 'a')}>"
+            f'<a:solidFill><a:srgbClr val="{SlideMaster.COLORS["bg_white"]}"/></a:solidFill>'
+            "<a:ln><a:noFill/></a:ln>"
+            "</c:spPr>"
+        ),
+        "c:txPr",
+        "c:dLblPos",
+        "c:showLegendKey",
+        "c:showVal",
+        "c:showCatName",
+        "c:showSerName",
+        "c:showPercent",
+        "c:showBubbleSize",
+        "c:separator",
+        "c:showLeaderLines",
+        "c:leaderLines",
+        "c:extLst",
+    )
+
+
+def _style_point_data_label(
+    pt_dl: Any,
+    label_pos: XL_LABEL_POSITION,
+    number_format: str,
+    fg_key: ColorKey,
+    *,
+    bold: bool = False,
+    white_bg: bool = False,
+) -> None:
+    """Style a single chart data-point label with explicit format, value flag, and optional white fill."""
+    pt_dl.position = label_pos
+    d_lbl: Any = pt_dl._get_or_add_dLbl()
+    d_lbl.remove_all("c:numFmt", "c:showVal")
+    d_lbl.insert_element_before(
+        parse_xml(
+            f'<c:numFmt {nsdecls("c")} formatCode={quoteattr(number_format)} sourceLinked="0"/>'
+        ),
+        "c:spPr",
+        "c:txPr",
+        "c:dLblPos",
+        "c:showLegendKey",
+        "c:showVal",
+        "c:showCatName",
+        "c:showSerName",
+        "c:showPercent",
+        "c:showBubbleSize",
+        "c:separator",
+        "c:extLst",
+    )
+    if white_bg:
+        _apply_d_lbl_white_bg(d_lbl)
+    d_lbl.insert_element_before(
+        parse_xml(f'<c:showVal {nsdecls("c")} val="1"/>'),
+        "c:showCatName",
+        "c:showSerName",
+        "c:showPercent",
+        "c:showBubbleSize",
+        "c:separator",
+        "c:extLst",
+    )
+    _configure_font(pt_dl.font, SlideMaster.FONT_PT_LABEL, fg_key, bold=bold)
+
+
+def _style_endpoint_data_labels(
+    chart: Chart,
+    style: ChartStyle,
+    label_pos: XL_LABEL_POSITION,
+    *,
+    number_format: str,
+) -> None:
+    """Show white-backed data labels on start and end points of targeted line series."""
+    targets = (
+        (style.highlight_series_index,)
+        if style.highlight_series_index is not None
+        else range(len(chart.series))
+    )
+    for idx in targets:
+        ser = chart.series[idx]
+        ser.data_labels.show_value = False
+        ser.data_labels.number_format = number_format
+        is_hl = idx == style.highlight_series_index
+        fg_key: ColorKey = "accent" if is_hl else "text_dark"
+        for pt_idx in (0, len(ser.points) - 1):
+            _style_point_data_label(
+                ser.points[pt_idx].data_label,
+                label_pos,
+                number_format,
+                fg_key,
+                bold=is_hl,
+                white_bg=True,
+            )
+
+
+def _resolve_label_fg_key(
+    series_color: RGBColor,
+    *,
+    is_stacked: bool,
+    is_hl: bool,
+    has_highlight: bool,
+) -> ColorKey:
+    """Resolve contrast-aware data label color token for a series."""
+    if is_stacked:
+        return "text_light" if series_color in _DARK_CHART_COLORS else "text_dark"
+    if is_hl:
+        return "accent"
+    return "text_muted" if has_highlight else "text_dark"
+
+
 def _style_chart_data_labels(
     chart: Chart,
     chart_type: XL_CHART_TYPE,
@@ -902,7 +1022,11 @@ def _style_chart_data_labels(
     if style.data_label_mode == "none":
         return
     is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
+    is_line = chart_type == XL_CHART_TYPE.LINE_MARKERS
     label_pos = _CHART_PROFILES[chart_type].label_position
+    if style.data_label_mode == "endpoints":
+        _style_endpoint_data_labels(chart, style, label_pos, number_format=number_format)
+        return
     has_highlight = (
         style.highlight_series_index is not None or style.highlight_category_index is not None
     )
@@ -918,52 +1042,24 @@ def _style_chart_data_labels(
 
     for idx in target_indices:
         is_hl = style.data_label_mode == "highlight_only" or idx == style.highlight_series_index
-        if is_stacked:
-            fg_key: ColorKey = (
-                "text_light" if series_colors[idx] in _DARK_CHART_COLORS else "text_dark"
-            )
-        elif is_hl:
-            fg_key = "accent"
-        elif has_highlight:
-            fg_key = "text_muted"
-        else:
-            fg_key = "text_dark"
+        fg_key = _resolve_label_fg_key(
+            series_colors[idx], is_stacked=is_stacked, is_hl=is_hl, has_highlight=has_highlight
+        )
         dl = chart.series[idx].data_labels
         dl.show_value = True
         dl.position = label_pos
         dl.number_format = number_format
         _configure_font(dl.font, SlideMaster.FONT_PT_LABEL, fg_key, bold=is_hl)
+        if is_line:
+            _apply_d_lbl_white_bg(dl._element)
     if style.highlight_category_index is not None:
-        pt_dl = chart.series[0].points[style.highlight_category_index].data_label
-        pt_dl.position = label_pos
-        d_lbl: Any = pt_dl._get_or_add_dLbl()
-        d_lbl.remove_all("c:numFmt", "c:showVal")
-        d_lbl.insert_element_before(
-            parse_xml(
-                f'<c:numFmt {nsdecls("c")} formatCode={quoteattr(number_format)} sourceLinked="0"/>'
-            ),
-            "c:spPr",
-            "c:txPr",
-            "c:dLblPos",
-            "c:showLegendKey",
-            "c:showVal",
-            "c:showCatName",
-            "c:showSerName",
-            "c:showPercent",
-            "c:showBubbleSize",
-            "c:separator",
-            "c:extLst",
+        _style_point_data_label(
+            chart.series[0].points[style.highlight_category_index].data_label,
+            label_pos,
+            number_format,
+            "accent",
+            bold=True,
         )
-        d_lbl.insert_element_before(
-            parse_xml(f'<c:showVal {nsdecls("c")} val="1"/>'),
-            "c:showCatName",
-            "c:showSerName",
-            "c:showPercent",
-            "c:showBubbleSize",
-            "c:separator",
-            "c:extLst",
-        )
-        _configure_font(pt_dl.font, SlideMaster.FONT_PT_LABEL, "accent", bold=True)
 
 
 def _notify_chart_labels(
@@ -1073,6 +1169,15 @@ def validate_chart_inputs(
         _require(
             style.highlight_category_index < len(categories),
             f"highlight_category_index ({style.highlight_category_index}) out of bounds for {len(categories)} categories.",
+        )
+    if style.data_label_mode == "endpoints":
+        _require(
+            _CHART_PROFILES[chart_type].supports_endpoints,
+            f"data_label_mode='endpoints' is only supported for line charts, got {chart_type}.",
+        )
+        _require(
+            len(categories) >= _CHART_SPARSE_MAX_CATS,
+            f"data_label_mode='endpoints' requires at least {_CHART_SPARSE_MAX_CATS} categories.",
         )
 
 
@@ -1337,8 +1442,11 @@ class ShapeBuilder:
         min_val, max_val = min(all_vals), max(all_vals)
         chart_box = box
         if style.subtitle:
+            sub_gap = (
+                Length(0) if (not style.unit and len(series) > 1) else SlideMaster.UNIT_HEADER_GAP
+            )
             sub_row, chart_box = chart_box.split_vertical_top(
-                SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+                SlideMaster.UNIT_HEADER_HEIGHT, sub_gap
             )
             cls.add_textbox(
                 slide,
