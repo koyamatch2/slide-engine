@@ -197,6 +197,7 @@ SPEC = TemplateSpec(
             f"総データ点数（カテゴリ数×系列数）が {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ"
             "（超過時は `highlight_only` を選択せよ）。"
         ),
+        "**単位・精度の整合:** `unit` は原則明示し、省略する場合はタイトルに単位を含めること。また `decimal_places` はリード文の数値表記と有効数字を一致させ、不要な過剰精度を避けること。",
     ),
     variant_payloads=(_VARIANT_SINGLE_BAR, _VARIANT_DUAL_BAR),
 )

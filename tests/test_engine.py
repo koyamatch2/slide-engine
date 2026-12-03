@@ -565,10 +565,18 @@ def test_chart_type_ooxml_contracts() -> None:
     assert _xml_val(bar_root, ".//c:valAx/c:crosses") == "max"
     assert _xml_val(bar_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == "#,##0.0"
     assert _xml_val(bar_root, ".//c:valAx/c:numFmt", "formatCode") == "General"
-    assert _xml_val(bar_root, ".//c:barChart/c:gapWidth") == "140"
+    assert _xml_val(bar_root, ".//c:barChart/c:gapWidth") == "250"
     val_del = bar_root.find(".//c:valAx/c:delete", OOXML_NS)
     assert val_del is not None and val_del.attrib.get("val") in (None, "1")
     assert bar_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is None
+
+    bar3_root = _render_chart_xml(
+        XL_CHART_TYPE.BAR_CLUSTERED,
+        ("A", "B", "C"),
+        (("売上", (15.2, 16.0, 12.0)),),
+        ChartStyle(data_label_mode="all", decimal_places=1),
+    )
+    assert _xml_val(bar3_root, ".//c:barChart/c:gapWidth") == "140"
 
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
@@ -664,6 +672,8 @@ def test_chart_number_format_and_zero_baseline_contracts(
     if chart_type == XL_CHART_TYPE.BAR_CLUSTERED and min(values) < 0.0:
         expected_pos = "high" if max(values) < 0.0 else "low"
         assert _xml_val(root, ".//c:catAx/c:tickLblPos") == expected_pos
+        has_cat_grid = root.find(".//c:catAx/c:majorGridlines", OOXML_NS) is not None
+        assert has_cat_grid == (max(values) > 0.0)
 
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:

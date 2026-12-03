@@ -179,7 +179,7 @@ def _build_block_row(
         border_bottom=b_bot,
         pad_x=SlideMaster.CARD_PADDING_X,
         pad_y=SlideMaster.CARD_PADDING_Y,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
+        vertical_anchor=MSO_ANCHOR.TOP,
     )
     bullet_specs = [
         ParagraphSpec(pt, bold_lead_in=True, is_bullet=True, max_lines=POINT_MAX_LINES)

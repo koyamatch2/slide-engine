@@ -49,6 +49,10 @@ class ChartSeries(StrictModel):
 class Core30Payload(BasePayload):
     """Payload for Native Clustered Column Chart slide (CORE-30)."""
 
+    subtitle: SafeText | None = Field(
+        default=None,
+        description="チャート上部の小見出し (左右並列比較時の識別ラベル: 国内市場・海外市場等)",
+    )
     unit: SafeText | None = Field(
         default=None,
         description="チャート共通単位表記 (億円, 件等)",
@@ -90,6 +94,7 @@ class Core30Payload(BasePayload):
             highlight_category_index=self.highlight_category_index,
             decimal_places=self.decimal_places,
             unit=self.unit,
+            subtitle=self.subtitle,
         )
 
     def _validate_label_density(self, max_points: int) -> None:
@@ -123,6 +128,7 @@ class Core30Payload(BasePayload):
 
 
 _PRIMARY_SAMPLE: dict[str, Any] = {
+    "subtitle": "事業別月次売上",
     "unit": "億円",
     "categories": [f"{m}月" for m in range(7, 13)],
     "series": [
@@ -136,6 +142,7 @@ _PRIMARY_SAMPLE: dict[str, Any] = {
 }
 
 _SECONDARY_SAMPLE: dict[str, Any] = {
+    "subtitle": "地域別年度売上",
     "unit": "億円",
     "categories": ["23年", "24年", "25年", "26年"],
     "series": [
@@ -201,6 +208,11 @@ SPEC = TemplateSpec(
             "**ラベル密度の制限:** "
             f"複数系列で `data_label_mode='all'` を指定できるのは単体 {MAX_ALL_LABELS_POINTS} 点以下・"
             f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
+        ),
+        (
+            "**左右並列比較と2カテゴリ比較:** 左右分割で複数チャートを並列比較する際は各ペインに "
+            "`subtitle`（例: `国内市場`・`海外市場`）を付与して比較対象を識別し、"
+            "2カテゴリ比較は極太化を避けるため左右分割ペインでの活用を推奨せよ。"
         ),
     ),
     variant_payloads=(

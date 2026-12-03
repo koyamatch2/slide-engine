@@ -625,9 +625,10 @@ _CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType
 )
 _CHART_BASELINE_COLOR: Final[RGBColor] = RGBColor(140, 150, 162)
 _CHART_SINGLE_GAP_WIDTH: Final[int] = 140
+_CHART_SPARSE_SINGLE_GAP_WIDTH: Final[int] = 250
 _CHART_MULTI_GAP_WIDTH: Final[int] = 80
 _CHART_SPARSE_STACKED_GAP_WIDTH: Final[int] = 200
-_CHART_SPARSE_STACKED_MAX_CATS: Final[int] = 2
+_CHART_SPARSE_MAX_CATS: Final[int] = 2
 _CHART_CLUSTER_OVERLAP: Final[int] = -15
 _CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
 _CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
@@ -766,17 +767,19 @@ def _style_chart_axes(
     has_positive = max_val > 0.0
     cat_axis, val_axis = chart.category_axis, chart.value_axis
     cat_axis.major_tick_mark = cat_axis.minor_tick_mark = XL_TICK_MARK.NONE
-    _configure_font(cat_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
+    _configure_font(cat_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
     _set_line(
         cat_axis.format.line,
         "text_muted" if has_negative else _CHART_BASELINE_COLOR,
         SlideMaster.BORDER_WIDTH_THIN_PT,
     )
-    cat_axis.has_major_gridlines = False
+    cat_axis.has_major_gridlines = profile.horizontal_bar and has_negative and has_positive
+    if cat_axis.has_major_gridlines:
+        _set_line(cat_axis.major_gridlines.format.line, "border", _BORDER_WIDTH_HAIRLINE_PT)
     if has_negative:
         cat_axis.tick_label_position = (
             XL_TICK_LABEL_POSITION.HIGH
-            if profile.horizontal_bar and max_val < 0.0
+            if profile.zero_baseline and max_val < 0.0
             else XL_TICK_LABEL_POSITION.LOW
         )
     if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
@@ -818,9 +821,12 @@ def _style_chart_series(
     """Style chart legend, series fills, line weights/markers, and stacked boundaries."""
     profile = _CHART_PROFILES[chart_type]
     if isinstance(plot := chart.plots[0], BarPlot):
+        is_sparse = len(plot.categories) <= _CHART_SPARSE_MAX_CATS
         if profile.zero_baseline:
             plot.gap_width = (
-                _CHART_SINGLE_GAP_WIDTH if len(chart.series) == 1 else _CHART_MULTI_GAP_WIDTH
+                (_CHART_SPARSE_SINGLE_GAP_WIDTH if is_sparse else _CHART_SINGLE_GAP_WIDTH)
+                if len(chart.series) == 1
+                else _CHART_MULTI_GAP_WIDTH
             )
             if len(chart.series) > 1:
                 # plot.overlap = 0 removes <c:overlap>, making PowerPoint fall back to -27.
@@ -828,9 +834,7 @@ def _style_chart_series(
                 plot_el.get_or_add_overlap().val = _CHART_CLUSTER_OVERLAP
         else:
             plot.gap_width = (
-                _CHART_SPARSE_STACKED_GAP_WIDTH
-                if len(plot.categories) <= _CHART_SPARSE_STACKED_MAX_CATS
-                else _CHART_MULTI_GAP_WIDTH
+                _CHART_SPARSE_STACKED_GAP_WIDTH if is_sparse else _CHART_MULTI_GAP_WIDTH
             )
     chart.has_legend = len(chart.series) > 1
     if chart.has_legend:
@@ -1327,6 +1331,7 @@ class ShapeBuilder:
         """Add styled OpenXML chart and notify label observers."""
         validate_chart_inputs(chart_type, categories, series, style)
         series_colors = _resolve_chart_series_colors(len(series), style)
+        profile = _CHART_PROFILES[chart_type]
         is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
         all_vals = [v for _, values in series for v in values]
         min_val, max_val = min(all_vals), max(all_vals)
@@ -1348,8 +1353,9 @@ class ShapeBuilder:
                 ),
             )
         if style.unit:
+            unit_gap = Length(0) if len(series) > 1 else SlideMaster.UNIT_HEADER_GAP
             unit_row, chart_box = chart_box.split_vertical_top(
-                SlideMaster.UNIT_HEADER_HEIGHT, SlideMaster.UNIT_HEADER_GAP
+                SlideMaster.UNIT_HEADER_HEIGHT, unit_gap
             )
             cls.add_textbox(
                 slide,
@@ -1358,7 +1364,7 @@ class ShapeBuilder:
                     f"(単位: {style.unit})",
                     SlideMaster.FONT_PT_CAPTION,
                     "text_muted",
-                    alignment=PP_ALIGN.LEFT,
+                    alignment=PP_ALIGN.RIGHT if profile.horizontal_bar else PP_ALIGN.LEFT,
                     max_lines=1,
                 ),
             )

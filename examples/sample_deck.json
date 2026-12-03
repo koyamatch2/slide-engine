@@ -384,6 +384,7 @@
       "footnote": "出典: 社内データ基盤統括部 (CORE-30 サンプル)",
       "takeaway": "次アクション：主要ボトルネックへ次期予算を集中配分し、半年以内の効果創出を優先する。",
       "payload": {
+        "subtitle": "事業別月次売上",
         "unit": "億円",
         "categories": [
           "7月",
@@ -830,6 +831,7 @@
       "footnote": "出典: 左右分割レイアウト (CORE-30 × CORE-31)",
       "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
+        "subtitle": "地域別年度売上",
         "unit": "億円",
         "categories": [
           "23年",
@@ -1121,6 +1123,7 @@
       },
       "right_template_id": "CORE-30",
       "right_payload": {
+        "subtitle": "地域別年度売上",
         "unit": "億円",
         "categories": [
           "23年",
@@ -1179,6 +1182,7 @@
       "footnote": "出典: 60:40分割レイアウト (CORE-30 × CORE-50)",
       "takeaway": "次アクション：左右の定量根拠に基づき、優先領域へ経営資源を段階的に再配分する。",
       "payload": {
+        "subtitle": "地域別年度売上",
         "unit": "億円",
         "categories": [
           "23年",
