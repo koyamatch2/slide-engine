@@ -7,11 +7,11 @@
 ## 1. アーキテクチャ憲法
 
 ### 4層分離と単方向 DAG・OCP
-1. **第1層 SSOT (`core_base.py`, `models.py`, `render_core_*.py`)**: `SlideMaster`（寸法・余白・色・固定フォント）、プラグイン基底契約、および各テンプレートの自己完結定義を保持する。
+1. **第1層 SSOT (`_ooxml.py`, `core_base.py`, `core_charts.py`, `models.py`, `render_core_*.py`)**: `_ooxml.py`（OOXML 低レベル操作の腐敗防止層）、`SlideMaster`（寸法・余白・色・固定フォント）と汎用図形・表プリミティブ（`core_base.py`）、ネイティブチャート描画・検証サブシステム（`core_charts.py`）、プラグイン基底契約（`models.py`）、および各テンプレートの自己完結定義を保持する。
 2. **第2層 Build-time 逆算 (`devtools.py`)**: `observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期する。
 3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、上限文字数内に要約した構造化 JSON を出力する。
 4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。
-- **DAG 原則**: 依存方向は `(core_base, models) ← render_core_* ← controller ← __main__ / devtools` に厳格固定し、テンプレート間の横参照を禁ずる。
+- **DAG 原則**: 依存方向は `_ooxml ← core_base ← core_charts` および `(core_base, core_charts, models) ← render_core_* ← controller ← __main__ / devtools` に厳格固定する（`_ooxml` への直接参照は `core_base` と `core_charts` に限定し、`controller` から `core_charts` への依存およびテンプレート間の横参照を禁ずる）。
 
 ### Dumb Renderer と二元バリデーション
 - **Dumb Renderer 原則**: 実行時の文字幅推測・禁則シミュレーション・入力文字数に応じた動的フォント縮小やスタイル分岐は全面禁止。`SlideMaster` 定数に従って決定論的に描画する。
@@ -42,14 +42,14 @@
 
 ## 3. テンプレート開発契約（`src/slide_engine/render_core_XX.py`）
 
-- **1ファイル完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` 1ファイル＋`python -m slide_engine.devtools` 実行で完結させる。基盤層（`core_base.py` / `models.py` / `controller.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
-- **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py` および `src/slide_engine/models.py` の実装を直接参照すること。
+- **1ファイル完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` 1ファイル＋`python -m slide_engine.devtools` 実行で完結させる。基盤層（`_ooxml.py` / `core_base.py` / `core_charts.py` / `models.py` / `controller.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `core_charts.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
+- **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py`、`src/slide_engine/core_charts.py` および `src/slide_engine/models.py` の実装を直接参照すること。
 - **最小契約**:
   - `render_core_<正の整数>.py` の数値 ID は既存テンプレートと重複させない（ゼロ埋めの有無が異なる `01` と `1` の併存も禁止）。
   - ペイロードは `BasePayload`、文字列は `SafeText` を使用し、`SPEC = TemplateSpec(...)` と `render_core_<数値>(slide, payload, box) -> None` を定義する。
   - `sample_payload` および `secondary_sample_payload` は、各配置モードにおける最小枠のワーストケース（最大要素数・最小期間スパン・最多系列数等）で構成する。
   - 共通の寸法・余白・色・フォントサイズは `SlideMaster` 定数と `ColorKey` を参照し、テンプレート固有の局所ジオメトリ寸法のみモジュール先頭の `Final[Length]` 定数として定義する（インラインのマジックナンバーや `Length` への `Inches()` 二重スケーリングは禁止）。
-  - 図形・テキスト・チャートの描画はすべて `ShapeBuilder` プリミティブ経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
+  - 図形・テキスト・表の描画は `ShapeBuilder` プリミティブ経由、ネイティブチャートの描画は `add_chart()` 経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
 
 ---
 

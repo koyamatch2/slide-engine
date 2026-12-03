@@ -23,21 +23,20 @@ from slide_engine.controller import (
     PresentationDeck,
     SlideDefinition,
     SplitRatio,
-    add_clean_slide,
     build_dynamic_dispatch_table,
-    create_presentation,
     generate_presentation,
     get_template_registry,
     render_standard_frame,
 )
 from slide_engine.core_base import (
     BoundingBox,
-    DataLabelMode,
-    DecimalPlaces,
     ParagraphSpec,
     SlideMaster,
+    add_clean_slide,
+    create_presentation,
     observe_layout,
 )
+from slide_engine.core_charts import DataLabelMode, DecimalPlaces
 from slide_engine.models import (
     ASCII_PRINTABLE_PATTERN,
     MAX_TEXT_LEN,

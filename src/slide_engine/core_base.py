@@ -2,59 +2,54 @@
 
 from __future__ import annotations
 
-import copy
 import math
-import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass, replace
-from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, final, get_args
-from xml.sax.saxutils import quoteattr
+from typing import TYPE_CHECKING, Any, Final, Literal, final
 
-from pptx.chart.data import ChartData
-from pptx.chart.plot import BarPlot
-from pptx.chart.series import BarSeries
-from pptx.dml.color import RGBColor
-from pptx.enum.chart import (
-    XL_AXIS_CROSSES,
-    XL_CHART_TYPE,
-    XL_LABEL_POSITION,
-    XL_LEGEND_POSITION,
-    XL_MARKER_STYLE,
-    XL_TICK_LABEL_POSITION,
-    XL_TICK_MARK,
-)
+from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.oxml import parse_xml
-from pptx.oxml.ns import nsdecls, qn
-from pptx.util import Centipoints, Inches, Length, Pt
+from pptx.util import Inches, Length
+
+from slide_engine._ooxml import (
+    OoxmlColor,
+    append_paragraph,
+    apply_native_bullet_xml,
+    apply_table_cell_tc_pr,
+    configure_font,
+    insert_slidenum_field_xml,
+    pt_length,
+    purge_slide_shapes,
+    rgb_color,
+    set_first_slide_number_xml,
+    set_solid_fill,
+    strip_table_style_id,
+)
 
 if TYPE_CHECKING:
-    from pptx.chart.chart import Chart
     from pptx.presentation import Presentation as PresentationType
     from pptx.slide import Slide
     from pptx.text.text import TextFrame
 
 __all__ = [
-    "MAX_CHART_SERIES",
     "BoundingBox",
     "CardStyle",
-    "ChartStyle",
     "ColorKey",
-    "DataLabelMode",
-    "DecimalPlaces",
     "ParagraphSpec",
     "ShapeBuilder",
     "SlideMaster",
     "TableBorderSpec",
     "TableCell",
     "TableCellStyle",
+    "add_clean_slide",
+    "create_presentation",
+    "has_layout_observers",
+    "notify_layout",
     "observe_layout",
-    "validate_chart_inputs",
 ]
 
 
@@ -196,11 +191,6 @@ class BoundingBox:
             self.left, Length(int(self.top) + (int(self.height) - int(h)) // 2), self.width, h
         )
 
-    def align_left(self, max_width: Length) -> BoundingBox:
-        """Return a left-aligned sub-box clamped to at most max_width."""
-        w = Length(min(_emu(max_width, min_val=1), int(self.width)))
-        return BoundingBox(self.left, self.top, w, self.height)
-
     def align_right(self, max_width: Length) -> BoundingBox:
         """Return a right-aligned sub-box clamped to at most max_width."""
         w = Length(min(_emu(max_width, min_val=1), int(self.width)))
@@ -222,12 +212,16 @@ type ColorKey = Literal[
     "border",
     "highlight_bg",
 ]
-type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
-type DecimalPlaces = Literal[0, 1, 2]
 
 _MARGIN_RIGHT: Final[Length] = Inches(0.500)
 _COVER_MARGIN_Y: Final[Length] = Inches(0.500)
+_HEADER_HEIGHT: Final[Length] = Inches(1.240)
 _HEADER_BODY_GAP: Final[Length] = Inches(0.160)
+_TAKEAWAY_HEIGHT: Final[Length] = Inches(0.620)
+_TAKEAWAY_GAP: Final[Length] = Inches(0.140)
+_PAGE_NUMBER_WIDTH: Final[Length] = Inches(0.600)
+_PAGE_NUMBER_GAP: Final[Length] = Inches(0.120)
+_DEFAULT_BLANK_LAYOUT_INDEX: Final[int] = 6
 
 
 @final
@@ -239,23 +233,25 @@ class SlideMaster:
     MARGIN_LEFT: Final[Length] = Inches(0.500)
     MARGIN_TOP: Final[Length] = Inches(0.320)
     MARGIN_BOTTOM: Final[Length] = Inches(0.340)
-    HEADER_HEIGHT: Final[Length] = Inches(1.240)
-    TAKEAWAY_HEIGHT: Final[Length] = Inches(0.620)
-    TAKEAWAY_GAP: Final[Length] = Inches(0.140)
     FOOTNOTE_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
 
+    HEADER_BOX: Final[BoundingBox] = BoundingBox(
+        MARGIN_LEFT,
+        MARGIN_TOP,
+        Length(SLIDE_WIDTH - MARGIN_LEFT - _MARGIN_RIGHT),
+        _HEADER_HEIGHT,
+    )
     CONTENT_BOX: Final[BoundingBox] = BoundingBox(
         MARGIN_LEFT,
-        Length(MARGIN_TOP + HEADER_HEIGHT + _HEADER_BODY_GAP),
-        Length(SLIDE_WIDTH - MARGIN_LEFT - _MARGIN_RIGHT),
+        Length(HEADER_BOX.bottom + _HEADER_BODY_GAP),
+        HEADER_BOX.width,
         Length(
             SLIDE_HEIGHT
             - MARGIN_BOTTOM
             - FOOTNOTE_HEIGHT
             - FOOTNOTE_GAP
-            - MARGIN_TOP
-            - HEADER_HEIGHT
+            - HEADER_BOX.bottom
             - _HEADER_BODY_GAP
         ),
     )
@@ -266,11 +262,23 @@ class SlideMaster:
         Length(SLIDE_HEIGHT - _COVER_MARGIN_Y * 2),
     )
     TAKEAWAY_CONTENT_BOX: Final[BoundingBox] = CONTENT_BOX.split_vertical_bottom(
-        TAKEAWAY_HEIGHT, TAKEAWAY_GAP
+        _TAKEAWAY_HEIGHT, _TAKEAWAY_GAP
     )[0]
     TAKEAWAY_BOX: Final[BoundingBox] = CONTENT_BOX.split_vertical_bottom(
-        TAKEAWAY_HEIGHT, TAKEAWAY_GAP
+        _TAKEAWAY_HEIGHT, _TAKEAWAY_GAP
     )[1]
+    FOOTNOTE_BOX: Final[BoundingBox] = BoundingBox(
+        MARGIN_LEFT,
+        Length(CONTENT_BOX.bottom + FOOTNOTE_GAP),
+        Length(CONTENT_BOX.width - _PAGE_NUMBER_WIDTH - _PAGE_NUMBER_GAP),
+        FOOTNOTE_HEIGHT,
+    )
+    PAGE_NUMBER_BOX: Final[BoundingBox] = BoundingBox(
+        Length(FOOTNOTE_BOX.right + _PAGE_NUMBER_GAP),
+        FOOTNOTE_BOX.top,
+        _PAGE_NUMBER_WIDTH,
+        FOOTNOTE_HEIGHT,
+    )
 
     GRID_GAP: Final[Length] = Inches(0.200)
     CARD_PADDING_X: Final[Length] = Inches(0.180)
@@ -290,37 +298,27 @@ class SlideMaster:
     BORDER_WIDTH_DEFAULT_PT: Final[float] = 1.0
     BORDER_WIDTH_HIGHLIGHT_PT: Final[float] = 1.5
 
-    COLORS: Final[Mapping[ColorKey, RGBColor]] = MappingProxyType(
+    COLORS: Final[Mapping[ColorKey, OoxmlColor]] = MappingProxyType(
         {
-            "primary": RGBColor(16, 44, 87),
-            "secondary": RGBColor(45, 92, 143),
-            "accent": RGBColor(186, 70, 24),
-            "accent_bg": RGBColor(254, 233, 214),
-            "status_positive": RGBColor(16, 118, 110),
-            "status_negative": RGBColor(180, 40, 56),
-            "text_dark": RGBColor(30, 36, 43),
-            "text_light": RGBColor(255, 255, 255),
-            "text_muted": RGBColor(100, 110, 122),
-            "bg_light": RGBColor(244, 246, 249),
-            "bg_white": RGBColor(255, 255, 255),
-            "border": RGBColor(212, 218, 226),
-            "highlight_bg": RGBColor(232, 240, 250),
+            "primary": rgb_color(16, 44, 87),
+            "secondary": rgb_color(45, 92, 143),
+            "accent": rgb_color(186, 70, 24),
+            "accent_bg": rgb_color(254, 233, 214),
+            "status_positive": rgb_color(16, 118, 110),
+            "status_negative": rgb_color(180, 40, 56),
+            "text_dark": rgb_color(30, 36, 43),
+            "text_light": rgb_color(255, 255, 255),
+            "text_muted": rgb_color(100, 110, 122),
+            "bg_light": rgb_color(244, 246, 249),
+            "bg_white": rgb_color(255, 255, 255),
+            "border": rgb_color(212, 218, 226),
+            "highlight_bg": rgb_color(232, 240, 250),
         }
-    )
-    CHART_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
-        COLORS["primary"],
-        COLORS["secondary"],
-        RGBColor(106, 146, 188),
-        RGBColor(134, 168, 204),
-    )
-    CHART_MUTED_SERIES_COLORS: Final[tuple[RGBColor, ...]] = (
-        COLORS["text_muted"],
-        RGBColor(136, 146, 158),
-        RGBColor(168, 176, 186),
     )
 
     FONT_FAMILY_PRIMARY: Final[str] = "BIZ UDPGothic"
     FONT_FAMILY_SECONDARY: Final[str] = "Arial"
+    FONT_TYPEFACES: Final[tuple[str, str]] = (FONT_FAMILY_PRIMARY, FONT_FAMILY_SECONDARY)
     FONT_WIDTH_RATIO_SECONDARY: Final[float] = 0.60
 
     FONT_PT_COVER_TITLE: Final[float] = 36.0
@@ -353,18 +351,6 @@ class SlideMaster:
 # ======================================================================
 # Text, Typography & Layout Observation
 # ======================================================================
-
-_OOXML_BULLET_SIZE_PCT: Final[str] = "100000"
-_OOXML_LANG: Final[str] = "ja-JP"
-_SLIDE_NUM_NAMESPACE: Final[uuid.UUID] = uuid.UUID("b6f15528-f159-4107-2d45-c7b5e268a3e5")
-_P_PR_POST_BULLET_TAGS: Final[tuple[str, ...]] = ("a:tabLst", "a:defRPr", "a:extLst")
-_R_PR_POST_FONT_TAGS: Final[tuple[str, ...]] = (
-    "a:sym",
-    "a:hlinkClick",
-    "a:hlinkMouseOver",
-    "a:rtl",
-    "a:extLst",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,27 +419,19 @@ def observe_layout(observer: _LayoutObserver) -> Iterator[None]:
         _LAYOUT_OBSERVERS.reset(token)
 
 
-def _rgb(color: ColorKey | RGBColor) -> RGBColor:
-    return color if isinstance(color, RGBColor) else SlideMaster.COLORS[color]
+def has_layout_observers() -> bool:
+    """Return True when at least one layout observer is active in the current context."""
+    return bool(_LAYOUT_OBSERVERS.get())
 
 
-def _configure_font(
-    font: Any, font_pt: float, color: ColorKey | RGBColor, *, bold: bool = False
-) -> None:
-    """Apply East Asian/Latin font script separation, size, color, and bold weight tokens."""
-    latin = SlideMaster.FONT_FAMILY_SECONDARY
-    font.name = latin
-    r_pr = font._element
-    r_pr.set("lang", _OOXML_LANG)
-    r_pr.remove_all("a:ea", "a:cs")
-    for tag, typeface in (("ea", SlideMaster.FONT_FAMILY_PRIMARY), ("cs", latin)):
-        r_pr.insert_element_before(
-            parse_xml(f'<a:{tag} {nsdecls("a")} typeface="{typeface}"/>'),
-            *_R_PR_POST_FONT_TAGS,
-        )
-    font.size = Centipoints(round(font_pt * 100))
-    font.color.rgb = _rgb(color)
-    font.bold = bold
+def notify_layout(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[ParagraphSpec, ...]:
+    """Validate non-empty specs, extract active paragraphs, and notify layout observers."""
+    _require(bool(specs), "Paragraph stack specs cannot be empty.")
+    active = tuple(s for s in specs if s.has_content)
+    if active:
+        for observer in _LAYOUT_OBSERVERS.get():
+            observer(box, active)
+    return active
 
 
 def _split_lead_in(text: str) -> tuple[str, str] | None:
@@ -462,34 +440,6 @@ def _split_lead_in(text: str) -> tuple[str, str] | None:
     if not sep or not head.lstrip("• \t\u3000").strip() or not rest.strip():
         return None
     return head + sep, rest
-
-
-def _apply_native_bullet(p: Any, color_key: ColorKey) -> None:
-    """Apply hanging indent and OpenXML bullet properties before post-bullet paragraph elements."""
-    indent_emu = int(Pt(SlideMaster.BULLET_HANGING_INDENT_PT))
-    p_pr = p._p.get_or_add_pPr()
-    p_pr.set("marL", str(indent_emu))
-    p_pr.set("indent", str(-indent_emu))
-    color = SlideMaster.COLORS[color_key]
-    for xml in (
-        f'<a:buClr {nsdecls("a")}><a:srgbClr val="{color}"/></a:buClr>',
-        f'<a:buSzPct {nsdecls("a")} val="{_OOXML_BULLET_SIZE_PCT}"/>',
-        f'<a:buFont {nsdecls("a")} typeface="{SlideMaster.FONT_FAMILY_SECONDARY}"/>',
-        f'<a:buChar {nsdecls("a")} char="•"/>',
-    ):
-        p_pr.insert_element_before(parse_xml(xml), *_P_PR_POST_BULLET_TAGS)
-
-
-def _resolve_active_specs(
-    box: BoundingBox | None, specs: Sequence[ParagraphSpec]
-) -> tuple[ParagraphSpec, ...]:
-    """Validate non-empty specs, extract active paragraphs, and notify layout observers."""
-    _require(bool(specs), "Paragraph stack specs cannot be empty.")
-    active = tuple(s for s in specs if s.has_content)
-    if active and box is not None:
-        for observer in _LAYOUT_OBSERVERS.get():
-            observer(box, active)
-    return active
 
 
 _ZERO_LEN: Final[Length] = Length(0)
@@ -515,8 +465,11 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
     tf.word_wrap = True
     last_idx = len(specs) - 1
     for idx, spec in enumerate(specs):
-        p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
-        _configure_font(p.font, spec.font_pt, spec.color_key, bold=spec.bold)
+        p = tf.paragraphs[0] if idx == 0 else append_paragraph(tf)
+        color = SlideMaster.COLORS[spec.color_key]
+        configure_font(
+            p.font, spec.font_pt, color, typefaces=SlideMaster.FONT_TYPEFACES, bold=spec.bold
+        )
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         raw_text = spec.text or ""
         split_parts = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
@@ -528,12 +481,19 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
         for text_part, is_bold in run_parts:
             run = p.add_run()
             run.text = text_part
-            _configure_font(run.font, spec.font_pt, spec.color_key, bold=is_bold)
+            configure_font(
+                run.font, spec.font_pt, color, typefaces=SlideMaster.FONT_TYPEFACES, bold=is_bold
+            )
         p.alignment = PP_ALIGN.LEFT if spec.alignment is None else spec.alignment
         if (space_after := spec.effective_space_after_pt(is_last=idx == last_idx)) is not None:
-            p.space_after = Pt(space_after)
+            p.space_after = pt_length(space_after)
         if spec.is_bullet:
-            _apply_native_bullet(p, spec.color_key)
+            apply_native_bullet_xml(
+                p,
+                SlideMaster.BULLET_HANGING_INDENT_PT,
+                color,
+                SlideMaster.FONT_FAMILY_SECONDARY,
+            )
 
 
 # ======================================================================
@@ -556,629 +516,14 @@ class CardStyle:
         _emu(self.pad_y, min_val=0)
 
 
-def _set_line(line: Any, color: ColorKey | RGBColor, width_pt: float) -> None:
-    line.color.rgb = _rgb(color)
-    line.width = Pt(width_pt)
-
-
-def _set_solid_fill(fill: Any, color: ColorKey | RGBColor) -> None:
-    fill.solid()
-    fill.fore_color.rgb = _rgb(color)
-
-
 def _add_solid_shape(
     slide: Slide, shape_type: MSO_SHAPE, box: BoundingBox, bg_color: ColorKey
 ) -> Any:
     shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
     shape.shadow.inherit = False
-    _set_solid_fill(shape.fill, bg_color)
+    set_solid_fill(shape.fill, SlideMaster.COLORS[bg_color])
     shape.line.fill.background()
     return shape
-
-
-# ======================================================================
-# Charts
-# ======================================================================
-
-_BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
-_CHART_LINE_EMPHASIS_PT: Final[float] = 2.25
-MAX_CHART_SERIES: Final[int] = min(
-    len(SlideMaster.CHART_SERIES_COLORS), len(SlideMaster.CHART_MUTED_SERIES_COLORS) + 1
-)
-_DARK_CHART_COLORS: Final[frozenset[RGBColor]] = frozenset(
-    SlideMaster.COLORS[k] for k in ("primary", "secondary", "accent", "text_muted")
-)
-_CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
-_CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
-_CHART_SER_WIDTH_RATIO: Final[float] = 0.80
-_CHART_MARKER_SIZE_EMPHASIS: Final[int] = 7
-_CHART_MARKER_SIZE_DEFAULT: Final[int] = 6
-_CHART_MARKER_SIZE_MUTED: Final[int] = 5
-
-
-@dataclass(frozen=True, slots=True)
-class _ChartProfile:
-    """Chart-type specific layout, axis, and highlight capabilities."""
-
-    label_position: XL_LABEL_POSITION
-    zero_baseline: bool = False
-    horizontal_bar: bool = False
-    supports_category_highlight: bool = False
-    supports_endpoints: bool = False
-
-
-_CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType(
-    {
-        XL_CHART_TYPE.COLUMN_CLUSTERED: _ChartProfile(
-            XL_LABEL_POSITION.OUTSIDE_END,
-            zero_baseline=True,
-            supports_category_highlight=True,
-        ),
-        XL_CHART_TYPE.BAR_CLUSTERED: _ChartProfile(
-            XL_LABEL_POSITION.OUTSIDE_END,
-            zero_baseline=True,
-            horizontal_bar=True,
-            supports_category_highlight=True,
-        ),
-        XL_CHART_TYPE.LINE_MARKERS: _ChartProfile(
-            XL_LABEL_POSITION.ABOVE,
-            supports_endpoints=True,
-        ),
-        XL_CHART_TYPE.COLUMN_STACKED_100: _ChartProfile(XL_LABEL_POSITION.CENTER),
-    }
-)
-_CHART_BASELINE_COLOR: Final[RGBColor] = RGBColor(140, 150, 162)
-_CHART_SINGLE_GAP_WIDTH: Final[int] = 140
-_CHART_SPARSE_SINGLE_GAP_WIDTH: Final[int] = 250
-_CHART_MULTI_GAP_WIDTH: Final[int] = 80
-_CHART_SPARSE_STACKED_GAP_WIDTH: Final[int] = 200
-_STACKED_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType(
-    {2: _CHART_SPARSE_STACKED_GAP_WIDTH, 3: _CHART_SINGLE_GAP_WIDTH}
-)
-_CHART_SPARSE_MAX_CATS: Final[int] = 2
-_CHART_CLUSTER_OVERLAP: Final[int] = -15
-_CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
-_CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
-_CHART_PERCENT_AXIS_FORMAT: Final[str] = "0%"
-_CHART_PERCENT_MAJOR_UNIT: Final[float] = 0.2
-_CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
-_CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
-_CHART_AXIS_MIN_DEC1_SPAN: Final[float] = 0.5
-_CHART_AXIS_MAX_DEC1_SPAN: Final[float] = 5.0
-_CHART_GENERAL_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
-    {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
-)
-_CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
-    {0: '[>=0.05]0%;""', 1: '[>=0.05]0.0%;""'}
-)
-_DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(DataLabelMode.__value__))
-_STACKED_TOTAL_EPSILON: Final[float] = 1e-9
-
-
-@dataclass(frozen=True, slots=True)
-class ChartStyle:
-    """Visual styling tokens for native OpenXML charts."""
-
-    data_label_mode: DataLabelMode = "all"
-    highlight_series_index: int | None = None
-    highlight_category_index: int | None = None
-    decimal_places: DecimalPlaces | None = None
-    unit: str | None = None
-    subtitle: str | None = None
-
-    def __post_init__(self) -> None:
-        _require(
-            self.data_label_mode in _DATA_LABEL_MODES,
-            f"data_label_mode must be one of {sorted(_DATA_LABEL_MODES)}, got {self.data_label_mode!r}.",
-        )
-        for field_name, val in (("unit", self.unit), ("subtitle", self.subtitle)):
-            if val is not None:
-                _require(
-                    isinstance(val, str) and bool(val.strip()),
-                    f"ChartStyle {field_name} must be a non-empty string when specified, got {val!r}.",
-                )
-        _require(
-            self.highlight_series_index is None or self.highlight_category_index is None,
-            "Cannot specify both highlight_series_index and highlight_category_index.",
-        )
-        for idx in (self.highlight_series_index, self.highlight_category_index):
-            if idx is not None:
-                _int(idx, min_val=0, name="Highlight index")
-        _require(
-            self.data_label_mode != "highlight_only"
-            or self.highlight_series_index is not None
-            or self.highlight_category_index is not None,
-            "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index.",
-        )
-        _require(
-            self.decimal_places is None
-            or (
-                not isinstance(self.decimal_places, bool)
-                and self.decimal_places in _CHART_GENERAL_FORMATS
-            ),
-            f"decimal_places must be None, 0, 1, or 2, got {self.decimal_places!r}.",
-        )
-
-
-def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[RGBColor, ...]:
-    """Resolve deterministic color palette tokens for chart series based on highlight mode."""
-    if style.highlight_series_index is not None:
-        muted = iter(SlideMaster.CHART_MUTED_SERIES_COLORS)
-        return tuple(
-            SlideMaster.COLORS["accent"] if idx == style.highlight_series_index else next(muted)
-            for idx in range(series_count)
-        )
-    if style.highlight_category_index is not None:
-        return (SlideMaster.COLORS["text_muted"],)
-    return SlideMaster.CHART_SERIES_COLORS[:series_count]
-
-
-def _resolve_chart_number_formats(
-    chart_type: XL_CHART_TYPE,
-    series: Sequence[tuple[str, Sequence[float]]],
-    style: ChartStyle,
-) -> tuple[str, str]:
-    """Resolve deterministic (data_label_format, axis_format) strings for a chart."""
-    if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
-        percent_decimals = 0 if style.decimal_places is None else style.decimal_places
-        return _CHART_PERCENT_FORMATS[percent_decimals], _CHART_PERCENT_AXIS_FORMAT
-
-    all_vals = [v for _, values in series for v in values]
-    if style.decimal_places is not None:
-        base_fmt = _CHART_GENERAL_FORMATS[style.decimal_places]
-    elif all(float(v).is_integer() for v in all_vals):
-        base_fmt = _CHART_INT_NUMBER_FORMAT
-    else:
-        exps = [
-            -exp
-            for v in all_vals
-            if isinstance(exp := Decimal(str(v)).normalize().as_tuple().exponent, int)
-        ]
-        max_dec = max([0, *exps])
-        base_fmt = _CHART_GENERAL_FORMATS.get(max_dec, _CHART_AUTO_NUMBER_FORMAT)
-
-    min_v, max_v = min(all_vals), max(all_vals)
-    data_label_fmt = base_fmt
-
-    if _CHART_PROFILES[chart_type].zero_baseline:
-        eff_min, eff_max = min(min_v, 0.0), max(max_v, 0.0)
-    else:
-        eff_min, eff_max = min_v, max_v
-    span = eff_max - eff_min
-    if (
-        max(abs(eff_min), abs(eff_max)) >= _CHART_AXIS_COMMA_THRESHOLD
-        and span >= _CHART_AXIS_MIN_INT_SPAN
-    ):
-        axis_fmt = _CHART_INT_NUMBER_FORMAT
-    elif (
-        base_fmt == _CHART_GENERAL_FORMATS[1]
-        and _CHART_AXIS_MIN_DEC1_SPAN <= span < _CHART_AXIS_MAX_DEC1_SPAN
-    ):
-        axis_fmt = _CHART_GENERAL_FORMATS[1]
-    else:
-        axis_fmt = _CHART_AUTO_NUMBER_FORMAT
-    return data_label_fmt, axis_fmt
-
-
-def _style_chart_axes(
-    chart: Chart,
-    chart_type: XL_CHART_TYPE,
-    style: ChartStyle,
-    *,
-    min_val: float,
-    max_val: float,
-    axis_number_format: str,
-) -> None:
-    """Style category/value axes, pin zero baseline on bar charts, and hide 100% stacked axis."""
-    profile = _CHART_PROFILES[chart_type]
-    has_negative = min_val < 0.0
-    has_positive = max_val > 0.0
-    cat_axis, val_axis = chart.category_axis, chart.value_axis
-    cat_axis.major_tick_mark = cat_axis.minor_tick_mark = XL_TICK_MARK.NONE
-    _configure_font(cat_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
-    _set_line(
-        cat_axis.format.line,
-        "text_muted" if has_negative else _CHART_BASELINE_COLOR,
-        SlideMaster.BORDER_WIDTH_THIN_PT,
-    )
-    cat_axis.has_major_gridlines = profile.horizontal_bar and has_negative and has_positive
-    if cat_axis.has_major_gridlines:
-        _set_line(cat_axis.major_gridlines.format.line, "border", _BORDER_WIDTH_HAIRLINE_PT)
-    if has_negative:
-        cat_axis.tick_label_position = (
-            XL_TICK_LABEL_POSITION.HIGH
-            if profile.zero_baseline and max_val < 0.0
-            else XL_TICK_LABEL_POSITION.LOW
-        )
-    if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
-        if style.data_label_mode != "none":
-            val_axis.has_major_gridlines = False
-            val_axis.visible = False
-            return
-        val_axis.minimum_scale = 0.0
-        val_axis.maximum_scale = 1.0
-        val_axis.major_unit = _CHART_PERCENT_MAJOR_UNIT
-    val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
-    if profile.horizontal_bar:
-        cat_axis.reverse_order = True
-        # ValueAxis.crosses mutates <c:catAx>, so set <c:valAx>/<c:crosses> directly for bottom axis.
-        val_ax_el: Any = val_axis._element
-        val_ax_el._remove_crossesAt()
-        val_ax_el.get_or_add_crosses().val = XL_AXIS_CROSSES.MAXIMUM
-    if profile.zero_baseline:
-        if has_positive and not has_negative:
-            val_axis.minimum_scale = 0.0
-        elif has_negative and not has_positive:
-            val_axis.maximum_scale = 0.0
-    _configure_font(val_axis.tick_labels.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
-    val_axis.tick_labels.number_format = axis_number_format
-    if profile.zero_baseline and style.data_label_mode == "all":
-        val_axis.has_major_gridlines = False
-        val_axis.visible = False
-        return
-    val_axis.format.line.fill.background()
-    val_axis.has_major_gridlines = True
-    _set_line(val_axis.major_gridlines.format.line, "border", _BORDER_WIDTH_HAIRLINE_PT)
-
-
-def _style_chart_series(
-    chart: Chart,
-    chart_type: XL_CHART_TYPE,
-    style: ChartStyle,
-    series_colors: tuple[RGBColor, ...],
-) -> None:
-    """Style chart legend, series fills, line weights/markers, and stacked boundaries."""
-    profile = _CHART_PROFILES[chart_type]
-    if isinstance(plot := chart.plots[0], BarPlot):
-        is_sparse = len(plot.categories) <= _CHART_SPARSE_MAX_CATS
-        if profile.zero_baseline:
-            plot.gap_width = (
-                (_CHART_SPARSE_SINGLE_GAP_WIDTH if is_sparse else _CHART_SINGLE_GAP_WIDTH)
-                if len(chart.series) == 1
-                else _CHART_MULTI_GAP_WIDTH
-            )
-            if len(chart.series) > 1:
-                # plot.overlap = 0 removes <c:overlap>, making PowerPoint fall back to -27.
-                plot_el: Any = plot._element
-                plot_el.get_or_add_overlap().val = _CHART_CLUSTER_OVERLAP
-        else:
-            plot.gap_width = _STACKED_GAP_BY_CATS.get(len(plot.categories), _CHART_MULTI_GAP_WIDTH)
-    chart.has_legend = len(chart.series) > 1
-    if chart.has_legend:
-        chart.legend.position = XL_LEGEND_POSITION.TOP
-        # False emits <c:overlay val="0"/> (do not overlap plot area).
-        chart.legend.include_in_layout = False
-        _configure_font(chart.legend.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
-
-    for idx, (series, color) in enumerate(zip(chart.series, series_colors, strict=True)):
-        if chart_type == XL_CHART_TYPE.LINE_MARKERS:
-            line_w = (
-                SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
-                if style.highlight_series_index is None
-                else (
-                    _CHART_LINE_EMPHASIS_PT
-                    if idx == style.highlight_series_index
-                    else SlideMaster.BORDER_WIDTH_DEFAULT_PT
-                )
-            )
-            series.marker.style = XL_MARKER_STYLE.CIRCLE
-            series.marker.size = (
-                _CHART_MARKER_SIZE_DEFAULT
-                if style.highlight_series_index is None
-                else (
-                    _CHART_MARKER_SIZE_EMPHASIS
-                    if idx == style.highlight_series_index
-                    else _CHART_MARKER_SIZE_MUTED
-                )
-            )
-            _set_line(series.format.line, color, line_w)
-            _set_solid_fill(series.marker.format.fill, color)
-            _set_line(series.marker.format.line, color, SlideMaster.BORDER_WIDTH_DEFAULT_PT)
-            continue
-        if isinstance(series, BarSeries):
-            series.invert_if_negative = False
-        _set_solid_fill(series.format.fill, color)
-        if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
-            _set_line(series.format.line, "bg_white", _BORDER_WIDTH_HAIRLINE_PT)
-        elif style.highlight_category_index is not None:
-            pt = series.points[style.highlight_category_index]
-            _set_solid_fill(pt.format.fill, "accent")
-            d_pt: Any = series._element.get_or_add_dPt_for_point(style.highlight_category_index)
-            d_pt.remove_all("c:invertIfNegative")
-            d_pt.insert_element_before(
-                parse_xml(f'<c:invertIfNegative {nsdecls("c")} val="0"/>'),
-                "c:marker",
-                "c:bubble3D",
-                "c:explosion",
-                "c:spPr",
-                "c:pictureOptions",
-                "c:extLst",
-            )
-
-
-def _apply_d_lbl_white_bg(el: Any) -> None:
-    """Apply an opaque white knockout fill and zero border to a chart data-label container."""
-    el.remove_all("c:spPr")
-    el.insert_element_before(
-        parse_xml(
-            f"<c:spPr {nsdecls('c', 'a')}>"
-            f'<a:solidFill><a:srgbClr val="{SlideMaster.COLORS["bg_white"]}"/></a:solidFill>'
-            "<a:ln><a:noFill/></a:ln>"
-            "</c:spPr>"
-        ),
-        "c:txPr",
-        "c:dLblPos",
-        "c:showLegendKey",
-        "c:showVal",
-        "c:showCatName",
-        "c:showSerName",
-        "c:showPercent",
-        "c:showBubbleSize",
-        "c:separator",
-        "c:showLeaderLines",
-        "c:leaderLines",
-        "c:extLst",
-    )
-
-
-def _style_point_data_label(
-    pt_dl: Any,
-    label_pos: XL_LABEL_POSITION,
-    number_format: str,
-    fg_key: ColorKey,
-    *,
-    bold: bool = False,
-    white_bg: bool = False,
-) -> None:
-    """Style a single chart data-point label with explicit format, value flag, and optional white fill."""
-    pt_dl.position = label_pos
-    d_lbl: Any = pt_dl._get_or_add_dLbl()
-    d_lbl.remove_all("c:numFmt", "c:showVal")
-    d_lbl.insert_element_before(
-        parse_xml(
-            f'<c:numFmt {nsdecls("c")} formatCode={quoteattr(number_format)} sourceLinked="0"/>'
-        ),
-        "c:spPr",
-        "c:txPr",
-        "c:dLblPos",
-        "c:showLegendKey",
-        "c:showVal",
-        "c:showCatName",
-        "c:showSerName",
-        "c:showPercent",
-        "c:showBubbleSize",
-        "c:separator",
-        "c:extLst",
-    )
-    if white_bg:
-        _apply_d_lbl_white_bg(d_lbl)
-    d_lbl.insert_element_before(
-        parse_xml(f'<c:showVal {nsdecls("c")} val="1"/>'),
-        "c:showCatName",
-        "c:showSerName",
-        "c:showPercent",
-        "c:showBubbleSize",
-        "c:separator",
-        "c:extLst",
-    )
-    _configure_font(pt_dl.font, SlideMaster.FONT_PT_LABEL, fg_key, bold=bold)
-
-
-def _style_endpoint_data_labels(
-    chart: Chart,
-    style: ChartStyle,
-    label_pos: XL_LABEL_POSITION,
-    *,
-    number_format: str,
-) -> None:
-    """Show white-backed data labels on start and end points of targeted line series."""
-    targets = (
-        (style.highlight_series_index,)
-        if style.highlight_series_index is not None
-        else range(len(chart.series))
-    )
-    for idx in targets:
-        ser = chart.series[idx]
-        ser.data_labels.show_value = False
-        ser.data_labels.number_format = number_format
-        is_hl = idx == style.highlight_series_index
-        fg_key: ColorKey = "accent" if is_hl else "text_dark"
-        for pt_idx in (0, len(ser.points) - 1):
-            _style_point_data_label(
-                ser.points[pt_idx].data_label,
-                label_pos,
-                number_format,
-                fg_key,
-                bold=is_hl,
-                white_bg=True,
-            )
-
-
-def _resolve_label_fg_key(
-    series_color: RGBColor,
-    *,
-    is_stacked: bool,
-    is_hl: bool,
-    has_highlight: bool,
-) -> ColorKey:
-    """Resolve contrast-aware data label color token for a series."""
-    if is_stacked:
-        return "text_light" if series_color in _DARK_CHART_COLORS else "text_dark"
-    if is_hl:
-        return "accent"
-    return "text_muted" if has_highlight else "text_dark"
-
-
-def _style_chart_data_labels(
-    chart: Chart,
-    chart_type: XL_CHART_TYPE,
-    style: ChartStyle,
-    series_colors: tuple[RGBColor, ...],
-    *,
-    number_format: str,
-) -> None:
-    """Apply data label visibility, position, and contrast-aware font styling."""
-    chart.plots[0].has_data_labels = False
-    if style.data_label_mode == "none":
-        return
-    is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
-    is_line = chart_type == XL_CHART_TYPE.LINE_MARKERS
-    label_pos = _CHART_PROFILES[chart_type].label_position
-    if style.data_label_mode == "endpoints":
-        _style_endpoint_data_labels(chart, style, label_pos, number_format=number_format)
-        return
-    has_highlight = (
-        style.highlight_series_index is not None or style.highlight_category_index is not None
-    )
-    target_indices: Sequence[int] = ()
-    if style.data_label_mode == "highlight_only" and style.highlight_category_index is not None:
-        ser_dls = chart.series[0].data_labels
-        ser_dls.show_value = False
-        ser_dls.number_format = number_format
-    elif style.data_label_mode == "all":
-        target_indices = range(len(chart.series))
-    elif (hl_idx := style.highlight_series_index) is not None:
-        target_indices = (hl_idx,)
-
-    for idx in target_indices:
-        is_hl = style.data_label_mode == "highlight_only" or idx == style.highlight_series_index
-        fg_key = _resolve_label_fg_key(
-            series_colors[idx], is_stacked=is_stacked, is_hl=is_hl, has_highlight=has_highlight
-        )
-        dl = chart.series[idx].data_labels
-        dl.show_value = True
-        dl.position = label_pos
-        dl.number_format = number_format
-        _configure_font(dl.font, SlideMaster.FONT_PT_LABEL, fg_key, bold=is_hl)
-        if is_line:
-            _apply_d_lbl_white_bg(dl._element)
-    if style.highlight_category_index is not None:
-        _style_point_data_label(
-            chart.series[0].points[style.highlight_category_index].data_label,
-            label_pos,
-            number_format,
-            "accent",
-            bold=True,
-        )
-
-
-def _notify_chart_labels(
-    chart_box: BoundingBox,
-    chart_type: XL_CHART_TYPE,
-    categories: Sequence[str],
-    series_names: Sequence[str],
-) -> None:
-    """Notify active layout observers of approximate chart category and legend label bounding boxes.
-
-    OpenXML auto-layout computes actual plot bounds at render time, so conservative width ratios
-    approximate label bounds.
-    """
-    if not (observers := _LAYOUT_OBSERVERS.get()):
-        return
-    cat_ratio = (
-        _CHART_HBAR_CAT_WIDTH_RATIO
-        if _CHART_PROFILES[chart_type].horizontal_bar
-        else _CHART_CAT_WIDTH_RATIO / len(categories)
-    )
-    cat_w = Length(_emu(round(chart_box.width * cat_ratio), min_val=1))
-    label_groups: list[tuple[Sequence[str], Length]] = [(categories, cat_w)]
-    if len(series_names) > 1:
-        ser_w = Length(
-            _emu(round((chart_box.width * _CHART_SER_WIDTH_RATIO) / len(series_names)), min_val=1)
-        )
-        label_groups.append((series_names, ser_w))
-    for items, lbl_w in label_groups:
-        lbl_box = BoundingBox(chart_box.left, chart_box.top, lbl_w, chart_box.height)
-        for text in items:
-            specs = (ParagraphSpec(text, SlideMaster.FONT_PT_CAPTION, is_heading=True),)
-            for observer in observers:
-                observer(lbl_box, specs)
-
-
-def _validate_stacked_100(series: Sequence[tuple[str, Sequence[float]]]) -> None:
-    _require(
-        all(v >= 0.0 for _, values in series for v in values),
-        "COLUMN_STACKED_100 values must be >= 0.",
-    )
-    _require(
-        all(
-            _STACKED_TOTAL_EPSILON < sum(col) < math.inf
-            for col in zip(*(values for _, values in series), strict=True)
-        ),
-        "Each COLUMN_STACKED_100 category total must be finite and > 0.",
-    )
-
-
-def _normalize_stacked_100_series(
-    series: Sequence[tuple[str, Sequence[float]]],
-) -> list[tuple[str, list[float]]]:
-    """Normalize each category column to exact unquantized ratios summing to 1.0."""
-    col_ratios = [
-        [v / total for v in col]
-        for col in zip(*(values for _, values in series), strict=True)
-        for total in (sum(col),)
-    ]
-    return [
-        (name, [col_ratios[cat_idx][s_idx] for cat_idx in range(len(col_ratios))])
-        for s_idx, (name, _) in enumerate(series)
-    ]
-
-
-def validate_chart_inputs(
-    chart_type: XL_CHART_TYPE,
-    categories: Sequence[str],
-    series: Sequence[tuple[str, Sequence[float]]],
-    style: ChartStyle,
-) -> None:
-    """Validate chart dimensions, finite values, and highlight indices fail-fast."""
-    _require(
-        chart_type in _CHART_PROFILES,
-        f"Unsupported chart_type: {chart_type}.",
-    )
-    _require(bool(categories), "Chart categories cannot be empty.")
-    _require(
-        1 <= len(series) <= MAX_CHART_SERIES,
-        f"Chart series count must be between 1 and {MAX_CHART_SERIES}, got {len(series)}.",
-    )
-    _require(
-        all(len(values) == len(categories) for _, values in series),
-        "All chart series values must match categories length.",
-    )
-    _require(
-        all(math.isfinite(v) for _, values in series for v in values),
-        "All chart series values must be finite numbers.",
-    )
-    if chart_type == XL_CHART_TYPE.COLUMN_STACKED_100:
-        _require(
-            style.decimal_places is None or style.decimal_places in _CHART_PERCENT_FORMATS,
-            f"COLUMN_STACKED_100 decimal_places must be None, 0, or 1, got {style.decimal_places!r}.",
-        )
-        _validate_stacked_100(series)
-    if style.highlight_series_index is not None:
-        _require(len(series) > 1, "highlight_series_index requires multi-series chart.")
-        _require(
-            style.highlight_series_index < len(series),
-            f"highlight_series_index ({style.highlight_series_index}) out of bounds for {len(series)} series.",
-        )
-    if style.highlight_category_index is not None:
-        _require(len(series) == 1, "highlight_category_index requires single-series chart.")
-        _require(
-            _CHART_PROFILES[chart_type].supports_category_highlight,
-            f"highlight_category_index is only supported for clustered column/bar charts, got {chart_type}.",
-        )
-        _require(
-            style.highlight_category_index < len(categories),
-            f"highlight_category_index ({style.highlight_category_index}) out of bounds for {len(categories)} categories.",
-        )
-    if style.data_label_mode == "endpoints":
-        _require(
-            _CHART_PROFILES[chart_type].supports_endpoints,
-            f"data_label_mode='endpoints' is only supported for line charts, got {chart_type}.",
-        )
-        _require(
-            len(categories) >= _CHART_SPARSE_MAX_CATS,
-            f"data_label_mode='endpoints' requires at least {_CHART_SPARSE_MAX_CATS} categories.",
-        )
 
 
 # ======================================================================
@@ -1229,15 +574,8 @@ class TableCell:
         _int(self.col_span, min_val=1, name="TableCell col_span")
 
 
-def _border_xml(tag: str, spec: TableBorderSpec | None) -> str:
-    if spec is None:
-        return f"<a:{tag} {nsdecls('a')}><a:noFill/></a:{tag}>"
-    w_emu, rgb = int(Pt(spec.width_pt)), SlideMaster.COLORS[spec.color]
-    return (
-        f'<a:{tag} {nsdecls("a")} w="{w_emu}" cap="flat" cmpd="sng" algn="ctr">'
-        f'<a:solidFill><a:srgbClr val="{rgb}"/></a:solidFill>'
-        f'<a:prstDash val="solid"/></a:{tag}>'
-    )
+def _border_pair(spec: TableBorderSpec | None) -> tuple[float, OoxmlColor] | None:
+    return None if spec is None else (spec.width_pt, SlideMaster.COLORS[spec.color])
 
 
 def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
@@ -1245,21 +583,14 @@ def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
     cell.margin_left, cell.margin_right = _pad_pair(style.pad_x)
     cell.margin_top = cell.margin_bottom = style.pad_y
     cell.vertical_anchor = style.vertical_anchor
-    tc_pr = cell._tc.get_or_add_tcPr()
-    del tc_pr[:]
-    for tag, spec in (
-        ("lnL", style.border_left),
-        ("lnR", style.border_right),
-        ("lnT", style.border_top),
-        ("lnB", style.border_bottom),
-    ):
-        tc_pr.append(parse_xml(_border_xml(tag, spec)))
-    fill_xml = (
-        f'<a:solidFill {nsdecls("a")}><a:srgbClr val="{SlideMaster.COLORS[style.bg_color]}"/></a:solidFill>'
-        if style.bg_color is not None
-        else f"<a:noFill {nsdecls('a')}/>"
+    borders = (
+        ("lnL", _border_pair(style.border_left)),
+        ("lnR", _border_pair(style.border_right)),
+        ("lnT", _border_pair(style.border_top)),
+        ("lnB", _border_pair(style.border_bottom)),
     )
-    tc_pr.append(parse_xml(fill_xml))
+    fill_color = SlideMaster.COLORS[style.bg_color] if style.bg_color is not None else None
+    apply_table_cell_tc_pr(cell, borders, fill_color)
 
 
 def _merge_border(
@@ -1345,24 +676,40 @@ def _validate_table_inputs(
 
 
 # ======================================================================
+# Canvas Lifecycle
+# ======================================================================
+
+
+def create_presentation() -> PresentationType:
+    """Create a blank 16:9 presentation in memory."""
+    prs = Presentation()
+    prs.slide_width = SlideMaster.SLIDE_WIDTH
+    prs.slide_height = SlideMaster.SLIDE_HEIGHT
+    return prs
+
+
+def add_clean_slide(prs: PresentationType) -> Slide:
+    """Append a blank slide and purge default placeholder shapes."""
+    layouts = prs.slide_layouts
+    layout_idx = _DEFAULT_BLANK_LAYOUT_INDEX if len(layouts) > _DEFAULT_BLANK_LAYOUT_INDEX else 0
+    slide: Slide = prs.slides.add_slide(layouts[layout_idx])
+    purge_slide_shapes(slide)
+    return slide
+
+
+# ======================================================================
 # ShapeBuilder
 # ======================================================================
 
 
 class ShapeBuilder:
-    """Type-safe, self-validating primitives for OpenXML shapes, tables, and charts."""
-
-    @staticmethod
-    def clean_slide_canvas(slide: Slide) -> None:
-        """Purge all slide-level shapes from the slide canvas."""
-        for shape in list(slide.shapes):
-            shape.element.getparent().remove(shape.element)
+    """Type-safe, self-validating primitives for OpenXML shapes and tables."""
 
     @staticmethod
     def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
         """Set the starting slide number attribute (firstSlideNum) on presentation XML."""
         _int(first_num, min_val=0, name="first_num")
-        prs._element.set("firstSlideNum", str(first_num))
+        set_first_slide_number_xml(prs, first_num)
 
     @staticmethod
     def add_slide_number(slide: Slide, box: BoundingBox) -> None:
@@ -1374,17 +721,13 @@ class ShapeBuilder:
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.RIGHT
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
-        _configure_font(p.font, SlideMaster.FONT_PT_CAPTION, "text_muted")
-        fld_rpr = copy.deepcopy(p.font._element)
-        fld_rpr.tag = qn("a:rPr")
-        fld_id = (
-            f"{{{str(uuid.uuid5(_SLIDE_NUM_NAMESPACE, f'slidenum:{slide.slide_id}')).upper()}}}"
+        configure_font(
+            p.font,
+            SlideMaster.FONT_PT_CAPTION,
+            SlideMaster.COLORS["text_muted"],
+            typefaces=SlideMaster.FONT_TYPEFACES,
         )
-        fld = parse_xml(
-            f'<a:fld {nsdecls("a")} id="{fld_id}" type="slidenum"><a:t>‹#›</a:t></a:fld>'
-        )
-        fld.insert(0, fld_rpr)
-        p._p.insert_element_before(fld, "a:endParaRPr")
+        insert_slidenum_field_xml(p, slide.slide_id)
 
     @staticmethod
     def add_rect(slide: Slide, box: BoundingBox, bg_color: ColorKey) -> None:
@@ -1401,7 +744,7 @@ class ShapeBuilder:
     ) -> None:
         """Create a zero-margin textbox and render styled paragraph(s)."""
         spec_seq = (specs,) if isinstance(specs, ParagraphSpec) else specs
-        if not (active := _resolve_active_specs(box, spec_seq)):
+        if not (active := notify_layout(box, spec_seq)):
             return
         tf = _init_text_frame(
             slide.shapes.add_textbox(box.left, box.top, box.width, box.height).text_frame,
@@ -1415,92 +758,13 @@ class ShapeBuilder:
     ) -> None:
         """Render a styled shape card and populate an inset paragraph stack."""
         inner = box.inset(style.pad_x, style.pad_y)
-        active = _resolve_active_specs(inner, specs)
+        active = notify_layout(inner, specs)
         shape = _add_solid_shape(slide, style.shape_type, box, style.bg_color)
         if style.adjustment is not None:
             shape.adjustments[0] = style.adjustment
         if active:
             tf = _init_text_frame(shape.text_frame, pad_x=style.pad_x, pad_y=style.pad_y)
             _write_paragraphs(tf, active)
-
-    @classmethod
-    def add_chart(
-        cls,
-        slide: Slide,
-        chart_type: XL_CHART_TYPE,
-        box: BoundingBox,
-        categories: Sequence[str],
-        series: Sequence[tuple[str, Sequence[float]]],
-        style: ChartStyle,
-    ) -> None:
-        """Add styled OpenXML chart and notify label observers."""
-        validate_chart_inputs(chart_type, categories, series, style)
-        series_colors = _resolve_chart_series_colors(len(series), style)
-        profile = _CHART_PROFILES[chart_type]
-        is_stacked = chart_type == XL_CHART_TYPE.COLUMN_STACKED_100
-        all_vals = [v for _, values in series for v in values]
-        min_val, max_val = min(all_vals), max(all_vals)
-        chart_box = box
-        if style.subtitle:
-            sub_gap = (
-                Length(0) if (not style.unit and len(series) > 1) else SlideMaster.UNIT_HEADER_GAP
-            )
-            sub_row, chart_box = chart_box.split_vertical_top(
-                SlideMaster.UNIT_HEADER_HEIGHT, sub_gap
-            )
-            cls.add_textbox(
-                slide,
-                sub_row,
-                ParagraphSpec(
-                    style.subtitle,
-                    SlideMaster.FONT_PT_BODY,
-                    "primary",
-                    bold=True,
-                    alignment=PP_ALIGN.LEFT,
-                    is_heading=True,
-                ),
-            )
-        if style.unit:
-            unit_gap = Length(0) if len(series) > 1 else SlideMaster.UNIT_HEADER_GAP
-            unit_row, chart_box = chart_box.split_vertical_top(
-                SlideMaster.UNIT_HEADER_HEIGHT, unit_gap
-            )
-            cls.add_textbox(
-                slide,
-                unit_row,
-                ParagraphSpec(
-                    f"(単位: {style.unit})",
-                    SlideMaster.FONT_PT_CAPTION,
-                    "text_muted",
-                    alignment=PP_ALIGN.RIGHT if profile.horizontal_bar else PP_ALIGN.LEFT,
-                    max_lines=1,
-                ),
-            )
-        number_format, axis_number_format = _resolve_chart_number_formats(chart_type, series, style)
-        plot_series = _normalize_stacked_100_series(series) if is_stacked else series
-        chart_data = ChartData(number_format=number_format)
-        chart_data.categories = list(categories)
-        for name, values in plot_series:
-            chart_data.add_series(name, list(values))
-        frame: Any = slide.shapes.add_chart(
-            chart_type, chart_box.left, chart_box.top, chart_box.width, chart_box.height, chart_data
-        )
-        chart = frame.chart
-        chart.has_title = False
-        _configure_font(chart.font, SlideMaster.FONT_PT_CAPTION, "text_dark")
-        _style_chart_axes(
-            chart,
-            chart_type,
-            style,
-            min_val=min_val,
-            max_val=max_val,
-            axis_number_format=axis_number_format,
-        )
-        _style_chart_series(chart, chart_type, style, series_colors)
-        _style_chart_data_labels(
-            chart, chart_type, style, series_colors, number_format=number_format
-        )
-        _notify_chart_labels(chart_box, chart_type, categories, [name for name, _ in series])
 
     @staticmethod
     def add_table(
@@ -1518,8 +782,7 @@ class ShapeBuilder:
         ).table
         table.first_row = table.last_row = table.first_col = table.last_col = False
         table.horz_banding = table.vert_banding = False
-        if (tbl_pr := table._tbl.tblPr) is not None:
-            tbl_pr.remove_all("a:tableStyleId")
+        strip_table_style_id(table)
         for c_idx, cw in enumerate(col_widths):
             table.columns[c_idx].width = cw
 
@@ -1539,7 +802,7 @@ class ShapeBuilder:
                     inner = BoundingBox(
                         Length(x_cur), Length(y_cur), Length(span_w), Length(row_h)
                     ).inset(cell_spec.style.pad_x, cell_spec.style.pad_y)
-                    if active := _resolve_active_specs(inner, cell_spec.specs):
+                    if active := notify_layout(inner, cell_spec.specs):
                         _write_paragraphs(table.cell(r_idx, c_cur).text_frame, active)
                 x_cur += span_w
                 c_cur += cell_spec.col_span

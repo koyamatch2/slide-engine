@@ -10,10 +10,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self, TypedDict, cast
 
-from pptx import Presentation
 from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
-from pptx.util import Inches, Length
+from pptx.util import Length
 from pydantic import (
     AfterValidator,
     Field,
@@ -31,6 +30,8 @@ from slide_engine.core_base import (
     SlideMaster,
     TableCell,
     TableCellStyle,
+    add_clean_slide,
+    create_presentation,
 )
 from slide_engine.models import (
     BasePayload,
@@ -51,9 +52,7 @@ __all__ = [
     "RenderFunction",
     "SlideDefinition",
     "SplitRatio",
-    "add_clean_slide",
     "build_dynamic_dispatch_table",
-    "create_presentation",
     "generate_presentation",
     "get_template_registry",
     "render_standard_frame",
@@ -122,22 +121,15 @@ class SlideDefinition(StrictModel):
         return spec.payload_type.model_validate(value, context=info.context)
 
     @model_validator(mode="after")
-    def _validate_slide_layout(self) -> Self:
-        """Enforce header requirements/suppression, paired split fields, and split ratio contracts."""
-        registry = get_template_registry()
-        renders_header = registry[self.template_id].renders_header
-        if not renders_header and any(
-            v is not None for v in (self.title, self.lead, self.footnote, self.takeaway)
-        ):
-            raise ValueError(f"Template '{self.template_id}' forbids title/lead/footnote/takeaway.")
-        if renders_header and (self.title is None or self.lead is None):
-            raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'lead'.")
+    def _validate_split_contract(self) -> Self:
+        """Enforce paired split fields, split ratio rules, and split-pane payload constraints."""
         if (self.right_template_id is None) != (self.right_payload is None):
             raise ValueError("'right_template_id' and 'right_payload' must be paired.")
         if self.right_template_id is None or self.right_payload is None:
             if self.split_ratio is not None:
                 raise ValueError("Single-pane slide forbids 'split_ratio'.")
             return self
+        registry = get_template_registry()
         for tid in (self.template_id, self.right_template_id):
             if not registry[tid].supports_split:
                 raise ValueError(f"Template '{tid}' does not support horizontal split.")
@@ -150,14 +142,21 @@ class SlideDefinition(StrictModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_takeaway_support(self) -> Self:
-        """Ensure optional takeaway band is only used with takeaway-capable templates."""
-        if self.takeaway is None:
-            return self
+    def _validate_frame_contract(self) -> Self:
+        """Enforce header requirements/suppression and optional takeaway band capability."""
         registry = get_template_registry()
-        for tid in (self.template_id, self.right_template_id):
-            if tid is not None and not registry[tid].supports_takeaway:
-                raise ValueError(f"Template '{tid}' does not support 'takeaway' band.")
+        if not registry[self.template_id].renders_header:
+            if (self.title, self.lead, self.footnote, self.takeaway) != (None, None, None, None):
+                raise ValueError(
+                    f"Template '{self.template_id}' forbids title/lead/footnote/takeaway."
+                )
+            return self
+        if self.title is None or self.lead is None:
+            raise ValueError(f"Template '{self.template_id}' requires both 'title' and 'lead'.")
+        if self.takeaway is not None:
+            for tid in (self.template_id, self.right_template_id):
+                if tid is not None and not registry[tid].supports_takeaway:
+                    raise ValueError(f"Template '{tid}' does not support 'takeaway' band.")
         return self
 
 
@@ -238,27 +237,10 @@ class DeckGenerationSummary(TypedDict):
     duration_ms: float
 
 
-_DEFAULT_BLANK_LAYOUT_INDEX: Final[int] = 6
 _MS_PER_SECOND: Final[float] = 1000.0
-_HEADER_BOX: Final[BoundingBox] = BoundingBox(
-    SlideMaster.MARGIN_LEFT,
-    SlideMaster.MARGIN_TOP,
-    SlideMaster.CONTENT_BOX.width,
-    SlideMaster.HEADER_HEIGHT,
-)
-_PAGE_NUMBER_WIDTH: Final[Length] = Inches(0.600)
-_PAGE_NUMBER_GAP: Final[Length] = Inches(0.120)
-_FOOTNOTE_BOX: Final[BoundingBox] = BoundingBox(
-    SlideMaster.MARGIN_LEFT,
-    Length(SlideMaster.CONTENT_BOX.bottom + SlideMaster.FOOTNOTE_GAP),
-    Length(SlideMaster.CONTENT_BOX.width - _PAGE_NUMBER_WIDTH - _PAGE_NUMBER_GAP),
-    SlideMaster.FOOTNOTE_HEIGHT,
-)
-_PAGE_NUMBER_BOX: Final[BoundingBox] = BoundingBox(
-    Length(_FOOTNOTE_BOX.right + _PAGE_NUMBER_GAP),
-    _FOOTNOTE_BOX.top,
-    _PAGE_NUMBER_WIDTH,
-    SlideMaster.FOOTNOTE_HEIGHT,
+_TAKEAWAY_COL_WIDTHS: Final[tuple[Length, Length]] = (
+    SlideMaster.ACCENT_BAR_WIDTH,
+    Length(SlideMaster.TAKEAWAY_BOX.width - SlideMaster.ACCENT_BAR_WIDTH),
 )
 _TAKEAWAY_ACCENT_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color="primary",
@@ -274,35 +256,26 @@ _TAKEAWAY_TEXT_STYLE: Final[TableCellStyle] = TableCellStyle(
 )
 
 
-def create_presentation() -> PresentationType:
-    """Create a blank 16:9 presentation in memory."""
-    prs = Presentation()
-    prs.slide_width = SlideMaster.SLIDE_WIDTH
-    prs.slide_height = SlideMaster.SLIDE_HEIGHT
-    return prs
-
-
-def add_clean_slide(prs: PresentationType) -> Slide:
-    """Append a blank slide and purge default placeholder shapes."""
-    layouts = prs.slide_layouts
-    layout_idx = _DEFAULT_BLANK_LAYOUT_INDEX if len(layouts) > _DEFAULT_BLANK_LAYOUT_INDEX else 0
-    slide: Slide = prs.slides.add_slide(layouts[layout_idx])
-    ShapeBuilder.clean_slide_canvas(slide)
-    return slide
-
-
 def render_standard_frame(
     slide: Slide,
-    title: str | None,
-    lead: str | None,
-    footnote: str | None,
+    title: str,
+    lead: str,
+    footnote: str | None = None,
     *,
     takeaway: str | None = None,
 ) -> BoundingBox:
     """Render header, page number, optional footer, and optional takeaway band; return body box."""
+    for name, val, optional in (
+        ("title", title, False),
+        ("lead", lead, False),
+        ("footnote", footnote, True),
+        ("takeaway", takeaway, True),
+    ):
+        if not ((optional and val is None) or (isinstance(val, str) and val.strip())):
+            raise ValueError(f"Standard frame '{name}' must be a non-empty string.")
     ShapeBuilder.add_textbox(
         slide,
-        _HEADER_BOX,
+        SlideMaster.HEADER_BOX,
         (
             ParagraphSpec(
                 title,
@@ -324,10 +297,10 @@ def render_standard_frame(
         ),
         vertical_anchor=MSO_ANCHOR.TOP,
     )
-    if footnote:
+    if footnote is not None:
         ShapeBuilder.add_textbox(
             slide,
-            _FOOTNOTE_BOX,
+            SlideMaster.FOOTNOTE_BOX,
             ParagraphSpec(
                 footnote,
                 SlideMaster.FONT_PT_CAPTION,
@@ -335,13 +308,9 @@ def render_standard_frame(
                 max_lines=1,
             ),
         )
-    ShapeBuilder.add_slide_number(slide, _PAGE_NUMBER_BOX)
-    if not takeaway or not takeaway.strip():
+    ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
+    if takeaway is None:
         return SlideMaster.CONTENT_BOX
-    body_box, takeaway_box = SlideMaster.TAKEAWAY_CONTENT_BOX, SlideMaster.TAKEAWAY_BOX
-    accent_box, card_box = takeaway_box.split_horizontal_left(
-        SlideMaster.ACCENT_BAR_WIDTH, Length(0)
-    )
     takeaway_spec = ParagraphSpec(
         takeaway,
         SlideMaster.FONT_PT_BODY,
@@ -351,17 +320,17 @@ def render_standard_frame(
     )
     ShapeBuilder.add_table(
         slide,
-        takeaway_box,
+        SlideMaster.TAKEAWAY_BOX,
         (
             (
                 TableCell((), _TAKEAWAY_ACCENT_STYLE),
                 TableCell((takeaway_spec,), _TAKEAWAY_TEXT_STYLE),
             ),
         ),
-        col_widths=(accent_box.width, card_box.width),
-        row_heights=(takeaway_box.height,),
+        col_widths=_TAKEAWAY_COL_WIDTHS,
+        row_heights=(SlideMaster.TAKEAWAY_BOX.height,),
     )
-    return body_box
+    return SlideMaster.TAKEAWAY_CONTENT_BOX
 
 
 def _render_slide(
@@ -373,17 +342,20 @@ def _render_slide(
     """Append a clean slide, render optional header, and dispatch pane render functions."""
     spec = registry[slide_def.template_id]
     slide = add_clean_slide(prs)
-    body_box = (
-        render_standard_frame(
+    if spec.renders_header:
+        if slide_def.title is None or slide_def.lead is None:
+            raise ValueError(
+                f"Template '{slide_def.template_id}' requires both 'title' and 'lead'."
+            )
+        body_box = render_standard_frame(
             slide,
             slide_def.title,
             slide_def.lead,
             slide_def.footnote,
             takeaway=slide_def.takeaway,
         )
-        if spec.renders_header
-        else SlideMaster.FULL_CONTENT_BOX
-    )
+    else:
+        body_box = SlideMaster.FULL_CONTENT_BOX
     primary_fn = dispatch_table[slide_def.template_id]
     if slide_def.right_template_id is None or slide_def.right_payload is None:
         primary_fn(slide, slide_def.payload, body_box)

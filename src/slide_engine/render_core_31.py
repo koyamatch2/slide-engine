@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Self
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
 
-from slide_engine.core_base import (
-    BoundingBox,
+from slide_engine.core_base import BoundingBox
+from slide_engine.core_charts import (
     ChartStyle,
     DecimalPlaces,
-    ShapeBuilder,
+    add_chart,
     validate_chart_inputs,
 )
 from slide_engine.models import (
@@ -205,7 +205,7 @@ SPEC = TemplateSpec(
 
 def render_core_31(slide: Slide, payload: Core31Payload, box: BoundingBox) -> None:
     """Render a native OpenXML clustered horizontal bar chart with optional unit header."""
-    ShapeBuilder.add_chart(
+    add_chart(
         slide=slide,
         chart_type=XL_CHART_TYPE.BAR_CLUSTERED,
         box=box,

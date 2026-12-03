@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, Any, Final, Self
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
 
-from slide_engine.core_base import (
+from slide_engine.core_base import BoundingBox
+from slide_engine.core_charts import (
     MAX_CHART_SERIES,
-    BoundingBox,
     ChartStyle,
     DataLabelMode,
     DecimalPlaces,
-    ShapeBuilder,
+    add_chart,
     validate_chart_inputs,
 )
 from slide_engine.models import (
@@ -225,7 +225,7 @@ SPEC = TemplateSpec(
 
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
     """Render a native OpenXML clustered column chart with optional unit header."""
-    ShapeBuilder.add_chart(
+    add_chart(
         slide=slide,
         chart_type=XL_CHART_TYPE.COLUMN_CLUSTERED,
         box=box,

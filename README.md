@@ -45,7 +45,9 @@ slide-engine/
 ├── src/slide_engine/             # 【本番レンダラー & 共有資産 (SSOT)】
 │   ├── __init__.py               # パッケージ公開API
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
-│   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder
+│   ├── _ooxml.py                 # [ACL] python-pptx/OOXML 低レベル操作の腐敗防止層（Lint/Mypy免除をここに局所化）
+│   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder (図形/テキスト/表)
+│   ├── core_charts.py            # [SSOT] ChartStyle・入力検証・4種ネイティブチャート描画サブシステム
 │   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、natural_sort_key)
 │   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・描画オーケストレーター
 │   ├── devtools.py               # [Build-time] 上限文字数の逆算・AIルール/サンプルJSON/READMEカタログ一括同期ツール

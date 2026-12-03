@@ -29,18 +29,24 @@ from slide_engine.controller import (
     get_template_registry,
 )
 from slide_engine.core_base import (
-    MAX_CHART_SERIES,
     BoundingBox,
     CardStyle,
-    ChartStyle,
-    DataLabelMode,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
     TableBorderSpec,
     TableCell,
     TableCellStyle,
+    add_clean_slide,
+    create_presentation,
+    notify_layout,
     observe_layout,
+)
+from slide_engine.core_charts import (
+    MAX_CHART_SERIES,
+    ChartStyle,
+    DataLabelMode,
+    add_chart,
     validate_chart_inputs,
 )
 from slide_engine.models import (
@@ -275,7 +281,7 @@ def _render_shapes(
     raw: Mapping[str, Any],
     box: BoundingBox,
 ) -> list[Any]:
-    slide = controller.add_clean_slide(prs)
+    slide = add_clean_slide(prs)
     render_fn(slide, spec.payload_type.model_validate(raw), box)
     return list(slide.shapes)
 
@@ -286,9 +292,9 @@ def _render_chart_xml(
     series: Sequence[tuple[str, Sequence[float]]],
     style: ChartStyle,
 ) -> ET.Element:
-    prs = controller.create_presentation()
-    ShapeBuilder.add_chart(
-        controller.add_clean_slide(prs),
+    prs = create_presentation()
+    add_chart(
+        add_clean_slide(prs),
         chart_type,
         SlideMaster.CONTENT_BOX,
         categories,
@@ -344,10 +350,12 @@ def _minimal_deck_json() -> bytes:
 def test_architecture_dag_and_universal_purity() -> None:
     """Verify 4-layer DAG, zero CORE-XX leakage, and template registry bijection."""
     allowed_dag = {
-        "core_base": frozenset(),
+        "_ooxml": frozenset(),
         "models": frozenset(),
+        "core_base": frozenset({"_ooxml"}),
+        "core_charts": frozenset({"_ooxml", "core_base"}),
         "controller": frozenset({"core_base", "models", "importlib"}),
-        "devtools": frozenset({"core_base", "models", "controller"}),
+        "devtools": frozenset({"core_base", "core_charts", "models", "controller"}),
         "__main__": frozenset({"core_base", "models", "controller"}),
         "__init__": frozenset({"core_base", "models", "controller"}),
     }
@@ -363,7 +371,7 @@ def test_architecture_dag_and_universal_purity() -> None:
         is_plugin = py_file.stem.startswith("render_core_")
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         allowed = (
-            frozenset({"core_base", "models"})
+            frozenset({"core_base", "core_charts", "models"})
             if is_plugin
             else allowed_dag.get(py_file.stem, frozenset())
         )
@@ -379,11 +387,11 @@ def test_architecture_dag_and_universal_purity() -> None:
 # ======================================================================
 
 
-def test_core_base_fail_fast_contracts() -> None:
-    """Verify core_base primitives reject invalid inputs with one guard per contract."""
+def test_foundation_fail_fast_contracts() -> None:
+    """Verify core_base and core_charts primitives reject invalid inputs with one guard per contract."""
     cbox = SlideMaster.CONTENT_BOX
-    prs = controller.create_presentation()
-    slide = controller.add_clean_slide(prs)
+    prs = create_presentation()
+    slide = add_clean_slide(prs)
     half_w = Length(int(cbox.width) // 2)
     other_half_w = Length(int(cbox.width) - int(half_w))
     rem_w = Length(int(cbox.width) - int(Inches(0.5)))
@@ -397,7 +405,6 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: cbox.sub_grid(0, 1, Inches(0)),
         lambda: cbox.sub_grid(cast(Any, True), 1, Inches(0)),
         lambda: cbox.center_vertical(Length(0)),
-        lambda: cbox.align_left(Length(0)),
         lambda: cbox.align_right(Length(0)),
         lambda: cbox.inset((Length(-1), Length(0)), Length(0)),
         lambda: cbox.inset(cbox.width, Length(0)),
@@ -414,6 +421,7 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: TableCell(col_span=0),
         lambda: ShapeBuilder.add_textbox(slide, cbox, ()),
         lambda: ShapeBuilder.add_styled_card(slide, cbox, (), style=CardStyle()),
+        lambda: notify_layout(cbox, ()),
         lambda: ShapeBuilder.set_first_slide_number(prs, -1),
         lambda: ChartStyle(data_label_mode=cast(Any, "invalid")),
         lambda: ChartStyle(unit="   "),
@@ -688,7 +696,7 @@ def test_chart_number_format_and_zero_baseline_contracts(
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:
     """Verify observe_layout omits series names for single-series charts without legends."""
-    prs = controller.create_presentation()
+    prs = create_presentation()
     seen: list[str] = []
     with observe_layout(lambda _box, specs: seen.extend(s.text or "" for s in specs)):
         for series, expected in (
@@ -696,8 +704,8 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
             ((("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))), ["C1", "C2", "S1", "S2"]),
         ):
             seen.clear()
-            ShapeBuilder.add_chart(
-                controller.add_clean_slide(prs),
+            add_chart(
+                add_clean_slide(prs),
                 XL_CHART_TYPE.COLUMN_CLUSTERED,
                 SlideMaster.CONTENT_BOX,
                 ("C1", "C2"),
@@ -772,9 +780,9 @@ def test_chart_line_data_label_ooxml_contracts(
 
 def test_chart_unit_header_uses_full_width() -> None:
     """Verify chart subtitle and unit headers span the full chart box width."""
-    prs = controller.create_presentation()
-    slide = controller.add_clean_slide(prs)
-    ShapeBuilder.add_chart(
+    prs = create_presentation()
+    slide = add_clean_slide(prs)
+    add_chart(
         slide,
         XL_CHART_TYPE.COLUMN_CLUSTERED,
         SlideMaster.CONTENT_BOX,
@@ -798,9 +806,9 @@ def test_shape_builder_table_and_slidenum_contracts() -> None:
     assert grid_cells[-1].right == cbox.right
     assert grid_cells[-1].bottom == cbox.bottom
 
-    prs = controller.create_presentation()
+    prs = create_presentation()
     rem_w = Length(int(cbox.width) - int(Inches(0.5)))
-    s1, s2 = controller.add_clean_slide(prs), controller.add_clean_slide(prs)
+    s1, s2 = add_clean_slide(prs), add_clean_slide(prs)
     ShapeBuilder.add_table(
         s1,
         cbox,
@@ -812,8 +820,8 @@ def test_shape_builder_table_and_slidenum_contracts() -> None:
 
     ShapeBuilder.add_slide_number(s1, cbox)
     ShapeBuilder.add_slide_number(s2, cbox)
-    prs_dup = controller.create_presentation()
-    ShapeBuilder.add_slide_number(controller.add_clean_slide(prs_dup), cbox)
+    prs_dup = create_presentation()
+    ShapeBuilder.add_slide_number(add_clean_slide(prs_dup), cbox)
     guid_re = re.compile(
         r"^\{[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}\}$"
     )
@@ -1089,12 +1097,12 @@ def test_plugin_dual_validation(tid: str) -> None:
 
 def test_standard_frame_geometry_and_typography() -> None:
     """Verify standard header/footer containment, non-overlap, takeaway shrink, and typography."""
-    prs = controller.create_presentation()
+    prs = create_presentation()
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
 
     boxes: list[BoundingBox] = []
     for ctx, takeaway in (("frame", None), ("frame_takeaway", "次アクション：重点領域へ投資集中")):
-        slide = controller.add_clean_slide(prs)
+        slide = add_clean_slide(prs)
         body_box = controller.render_standard_frame(
             slide,
             "現状分析と最適化方針",
@@ -1110,13 +1118,26 @@ def test_standard_frame_geometry_and_typography() -> None:
         boxes.append(body_box)
     assert boxes[1].height < boxes[0].height
 
+    bad_slide = add_clean_slide(prs)
+    for bad_title, bad_lead, bad_footnote, bad_takeaway in (
+        ("   ", "L", None, None),
+        ("T", "", None, None),
+        ("T", "L", "   ", None),
+        ("T", "L", None, " \t "),
+    ):
+        with pytest.raises(ValueError):
+            controller.render_standard_frame(
+                bad_slide, bad_title, bad_lead, bad_footnote, takeaway=bad_takeaway
+            )
+    assert not bad_slide.shapes
+
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
 def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
     """Verify 1 EMU containment, 2D non-overlap, token typography, and font invariance per mode."""
     spec = TEMPLATE_REGISTRY[tid]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
-    prs = controller.create_presentation()
+    prs = create_presentation()
     text_paths = frozenset(
         r.field_path for r in devtools.collect_all_rules() if r.template_id == tid
     )
@@ -1157,7 +1178,7 @@ def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
     spec = TEMPLATE_REGISTRY[tid]
     raw_variant = spec.variant_payloads[v_idx]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
-    prs = controller.create_presentation()
+    prs = create_presentation()
 
     v_modes: list[devtools.LayoutMode] = ["single"]
     if spec.supports_split and _split_eligible(spec, raw_variant):
