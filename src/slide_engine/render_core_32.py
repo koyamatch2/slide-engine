@@ -63,14 +63,14 @@ class Core32Payload(BasePayload):
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
-        description="強調表示する系列インデックス (0始まり)",
+        description="強調表示する系列インデックス (0始まり・複数系列時のみ)",
     )
     data_label_mode: DataLabelMode = Field(
         description="データラベル表示モード (all: 全表示 [単一系列のみ可・複数系列時は禁止], highlight_only: 強調系列のみ, none: 非表示)",
     )
     decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
         default=None,
-        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は可変表記)",
+        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は最大小数第2位まで自動桁揃え)",
     )
 
     def build_chart_style(self) -> ChartStyle:
@@ -166,6 +166,32 @@ _VARIANT_MULTI_LINE: dict[str, Any] = {
     "decimal_places": 0,
 }
 
+_VARIANT_DENSE_HIGHLIGHT_LINE: dict[str, Any] = {
+    "unit": "%",
+    "categories": [f"{m}月" for m in range(1, MAX_CATEGORIES + 1)],
+    "series": [
+        {
+            "name": "自社",
+            "values": [-4.2, -1.5, 2.0, 5.4, 7.8, 9.5, 11.2, 12.0, 13.8, 15.6, 16.9, 18.5],
+        },
+        {
+            "name": "A社",
+            "values": [3.0, 3.5, 4.1, 4.0, 4.8, 5.2, 6.0, 6.5, 7.1, 7.4, 8.0, 8.6],
+        },
+        {
+            "name": "B社",
+            "values": [1.5, 2.0, 2.8, 2.5, 3.2, 3.9, 4.5, 5.1, 5.8, 5.4, 4.9, 5.5],
+        },
+        {
+            "name": "C社",
+            "values": [-2.0, -0.8, 0.5, 1.2, 1.8, 2.1, 2.4, 2.9, 3.1, 3.5, 3.8, 4.0],
+        },
+    ],
+    "highlight_series_index": 0,
+    "data_label_mode": "highlight_only",
+    "decimal_places": 1,
+}
+
 SPEC = TemplateSpec(
     payload_type=Core32Payload,
     supports_takeaway=True,
@@ -174,9 +200,9 @@ SPEC = TemplateSpec(
     sample_payload=_PRIMARY_SAMPLE,
     secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
-        "**複数系列時のラベル密度制御:** 複数系列の折れ線では `data_label_mode='all'` を禁止しているため、`highlight_only` または `none` を用いてマーカー上の数値重なりを防げ。",
+        "**複数系列時のラベル密度制御:** 複数系列の折れ線では `data_label_mode='all'` を禁止しているため、`highlight_only` または `none` を用いてマーカー上の数値重なりを防げ。特に他系列と頻繁に交差する（下側から追い抜く等）場合は、ラベルと他線の重なりを避けるため `data_label_mode='none'` を優先し、起点・終点や主要変化の数値は `lead` または `takeaway` に明記せよ。",
     ),
-    variant_payloads=(_VARIANT_SINGLE_LINE, _VARIANT_MULTI_LINE),
+    variant_payloads=(_VARIANT_SINGLE_LINE, _VARIANT_MULTI_LINE, _VARIANT_DENSE_HIGHLIGHT_LINE),
 )
 
 

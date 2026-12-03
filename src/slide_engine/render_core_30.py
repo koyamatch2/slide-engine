@@ -65,7 +65,7 @@ class Core30Payload(BasePayload):
     )
     highlight_series_index: NonNegativeInt | None = Field(
         default=None,
-        description="強調表示する系列インデックス (0始まり・highlight_category_indexと排他)",
+        description="強調表示する系列インデックス (0始まり・複数系列時のみ・highlight_category_indexと排他)",
     )
     highlight_category_index: NonNegativeInt | None = Field(
         default=None,
@@ -79,7 +79,7 @@ class Core30Payload(BasePayload):
     )
     decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
         default=None,
-        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は可変表記)",
+        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は最大小数第2位まで自動桁揃え)",
     )
 
     def build_chart_style(self) -> ChartStyle:

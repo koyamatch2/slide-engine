@@ -431,6 +431,9 @@ def test_core_base_fail_fast_contracts() -> None:
         lambda: validate_chart_inputs(s100, ("A",), (("S1", (-1.0,)),), cs),
         lambda: validate_chart_inputs(s100, ("A",), (("S1", (0.0,)),), cs),
         lambda: validate_chart_inputs(
+            col, ("A",), (("S1", (1.0,)),), ChartStyle(highlight_series_index=0)
+        ),
+        lambda: validate_chart_inputs(
             col, ("A",), (("S1", (1.0,)),), ChartStyle(highlight_series_index=1)
         ),
         lambda: validate_chart_inputs(
@@ -499,17 +502,25 @@ def test_core_base_fail_fast_contracts() -> None:
             call()
 
 
+@pytest.mark.parametrize(
+    "chart_type", [XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED]
+)
 @pytest.mark.parametrize(("mode", "expected_ser_show_val"), [("highlight_only", "0"), ("all", "1")])
 def test_chart_category_highlight_ooxml_contract(
-    mode: DataLabelMode, expected_ser_show_val: str
+    chart_type: XL_CHART_TYPE, mode: DataLabelMode, expected_ser_show_val: str
 ) -> None:
-    """Verify category highlight enables bold showVal on the highlighted point for both modes."""
+    """Verify category highlight keeps negative fill uninverted and sets explicit dLbl tags."""
     root = _render_chart_xml(
-        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        chart_type,
         ("Q1", "Q2"),
         (("売上", (-1.5, 3.0)),),
         ChartStyle(data_label_mode=mode, highlight_category_index=0),
     )
+    d_pt = root.find(".//c:ser/c:dPt", OOXML_NS)
+    assert d_pt is not None
+    pt_tags = [el.tag.removeprefix(f"{{{C_NS}}}") for el in d_pt]
+    assert pt_tags.index("idx") < pt_tags.index("invertIfNegative") < pt_tags.index("spPr")
+    assert _xml_val(d_pt, "c:invertIfNegative") == "0"
     d_lbls = root.find(".//c:ser/c:dLbls", OOXML_NS)
     assert d_lbls is not None
     ser_show_val = d_lbls.find("c:showVal", OOXML_NS)
@@ -522,7 +533,8 @@ def test_chart_category_highlight_ooxml_contract(
     pt_rpr = pt_dl.find(".//a:defRPr", OOXML_NS)
     assert pt_idx is not None and pt_idx.attrib.get("val") == "0"
     assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
-    assert ser_num_fmt is not None and ser_num_fmt.attrib.get("formatCode") == "General"
+    assert ser_num_fmt is not None and ser_num_fmt.attrib.get("formatCode") == "#,##0.0"
+    assert _xml_val(pt_dl, "c:numFmt", "formatCode") == "#,##0.0"
     assert pt_rpr is not None and pt_rpr.attrib.get("b") == "1"
     assert _xml_val(pt_dl, ".//a:defRPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["accent"])
     if mode == "all":
@@ -547,8 +559,8 @@ def test_chart_type_ooxml_contracts() -> None:
         ChartStyle(data_label_mode="all", decimal_places=1),
     )
     assert _xml_val(bar_root, ".//c:catAx/c:scaling/c:orientation") == "maxMin"
-    assert _xml_val(bar_root, ".//c:catAx/c:crosses") == "max"
-    assert _xml_val(bar_root, ".//c:valAx/c:crosses") != "max"
+    assert _xml_val(bar_root, ".//c:catAx/c:crosses") == "autoZero"
+    assert _xml_val(bar_root, ".//c:valAx/c:crosses") == "max"
     assert _xml_val(bar_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == "#,##0.0"
     assert _xml_val(bar_root, ".//c:valAx/c:numFmt", "formatCode") == "General"
     assert _xml_val(bar_root, ".//c:barChart/c:gapWidth") == "140"
@@ -559,7 +571,7 @@ def test_chart_type_ooxml_contracts() -> None:
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
         ("C1", "C2"),
-        (("S1", (1.0, 2.0)), ("S2", (2.0, 4.0))),
+        (("S1", (1.0, 0.4)), ("S2", (2.0, 99.6))),
         ChartStyle(data_label_mode="all", decimal_places=0),
     )
     assert _xml_val(stk_root, ".//c:legend/c:overlay") == "0"
@@ -569,7 +581,9 @@ def test_chart_type_ooxml_contracts() -> None:
         [float(v.text) for v in ser.findall("c:val//c:pt/c:v", OOXML_NS) if v.text]
         for ser in stk_root.findall(".//c:ser", OOXML_NS)
     ]
-    assert series_vals == [[0.33, 0.33], [0.67, 0.67]]
+    assert series_vals[0] == pytest.approx([1.0 / 3.0, 0.004])
+    assert series_vals[1] == pytest.approx([2.0 / 3.0, 0.996])
+    assert series_vals[0][1] > 0.0
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
 
 
@@ -582,8 +596,7 @@ def test_chart_clustered_column_ooxml_contracts() -> None:
         ChartStyle(data_label_mode="highlight_only", highlight_series_index=0),
     )
     assert _xml_val(col_root, ".//c:barChart/c:gapWidth") == "80"
-    overlap_el = col_root.find(".//c:barChart/c:overlap", OOXML_NS)
-    assert overlap_el is not None and overlap_el.attrib.get("val") in (None, "0")
+    assert _xml_val(col_root, ".//c:barChart/c:overlap") == "-15"
     assert _xml_val(col_root, ".//c:valAx/c:delete") == "0"
     assert col_root.find(".//c:valAx/c:spPr/a:ln/a:noFill", OOXML_NS) is not None
     hl_ser = col_root.findall(".//c:ser", OOXML_NS)[0]
@@ -598,8 +611,11 @@ def test_chart_clustered_column_ooxml_contracts() -> None:
     [
         (XL_CHART_TYPE.COLUMN_CLUSTERED, (3380.0, 6420.0), "#,##0", "#,##0", "0.0", None),
         (XL_CHART_TYPE.BAR_CLUSTERED, (-30.0, -10.0), "#,##0", "General", None, "0.0"),
+        (XL_CHART_TYPE.BAR_CLUSTERED, (-10.0, 0.0), "#,##0", "General", None, "0.0"),
+        (XL_CHART_TYPE.BAR_CLUSTERED, (-3.5, 12.6), "#,##0.0", "General", None, None),
         (XL_CHART_TYPE.COLUMN_CLUSTERED, (0.0, 0.0), "#,##0", "General", None, None),
-        (XL_CHART_TYPE.LINE_MARKERS, (1000.1, 1000.3), "General", "General", None, None),
+        (XL_CHART_TYPE.LINE_MARKERS, (1.4, 3.2), "#,##0.0", "#,##0.0", None, None),
+        (XL_CHART_TYPE.LINE_MARKERS, (1000.1, 1000.3), "#,##0.0", "General", None, None),
     ],
 )
 def test_chart_number_format_and_zero_baseline_contracts(
@@ -618,6 +634,9 @@ def test_chart_number_format_and_zero_baseline_contracts(
     assert _xml_val(root, ".//c:valAx/c:numFmt", "formatCode") == expected_val_fmt
     assert _xml_val(root, ".//c:valAx/c:scaling/c:min") == expected_min
     assert _xml_val(root, ".//c:valAx/c:scaling/c:max") == expected_max
+    if chart_type == XL_CHART_TYPE.BAR_CLUSTERED and min(values) < 0.0:
+        expected_pos = "high" if max(values) < 0.0 else "low"
+        assert _xml_val(root, ".//c:catAx/c:tickLblPos") == expected_pos
 
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:
@@ -639,6 +658,42 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
                 ChartStyle(data_label_mode="all"),
             )
             assert seen == expected
+
+
+@pytest.mark.parametrize(
+    ("highlight_idx", "expected_sizes"),
+    [(None, ["6", "6"]), (0, ["7", "5"])],
+)
+def test_chart_line_marker_ooxml_contracts(
+    highlight_idx: int | None, expected_sizes: list[str]
+) -> None:
+    """Verify LINE_MARKERS fixes all series to circle markers with hierarchy-matched sizes."""
+    root = _render_chart_xml(
+        XL_CHART_TYPE.LINE_MARKERS,
+        ("Q1", "Q2"),
+        (("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))),
+        ChartStyle(data_label_mode="none", highlight_series_index=highlight_idx),
+    )
+    series_els = root.findall(".//c:ser", OOXML_NS)
+    assert [_xml_val(ser, "c:marker/c:symbol") for ser in series_els] == ["circle", "circle"]
+    assert [_xml_val(ser, "c:marker/c:size") for ser in series_els] == expected_sizes
+
+
+def test_chart_unit_header_uses_full_width() -> None:
+    """Verify chart unit header spans the full chart box width instead of truncating."""
+    prs = controller.create_presentation()
+    slide = controller.add_clean_slide(prs)
+    ShapeBuilder.add_chart(
+        slide,
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        ("C1", "C2"),
+        (("S1", (1.0, 2.0)),),
+        ChartStyle(data_label_mode="all", unit="百万円・前年比(%)"),
+    )
+    text_shapes = [s for s in slide.shapes if s.has_text_frame]
+    assert len(text_shapes) == 1
+    assert text_shapes[0].width == SlideMaster.CONTENT_BOX.width
 
 
 def test_shape_builder_table_and_slidenum_contracts() -> None:
@@ -692,6 +747,7 @@ def test_primitive_type_fail_fast_contracts() -> None:
     adapter: TypeAdapter[str] = TypeAdapter(SafeText)
     bad_texts = (
         "\u2028 \u2029 \x85",
+        "\t\t",
         "A" * (MAX_TEXT_LEN + 1),
         "\x00",
         "a\x08b",
@@ -705,6 +761,7 @@ def test_primitive_type_fail_fast_contracts() -> None:
     for bad in bad_texts:
         with pytest.raises(ValidationError):
             adapter.validate_python(bad)
+    assert adapter.validate_python("A\tB\t\tC") == "A B C"
 
     ff_adapter: TypeAdapter[float] = TypeAdapter(FiniteFloat)
     assert ff_adapter.validate_python(0) == 0.0

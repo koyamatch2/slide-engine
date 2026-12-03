@@ -34,6 +34,7 @@ __all__ = [
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
+_TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
@@ -56,7 +57,9 @@ def _normalize_line_breaks(value: Any) -> Any:
         return value
     if _INVALID_XML_CHAR_RE.search(value):
         raise ValueError("Text contains characters forbidden in XML 1.0.")
-    parts = [stripped for line in value.splitlines() if (stripped := line.strip())]
+    parts = [
+        stripped for line in value.splitlines() if (stripped := _TAB_RUN_RE.sub(" ", line).strip())
+    ]
     if not parts:
         return ""
     merged = [parts[0]]
