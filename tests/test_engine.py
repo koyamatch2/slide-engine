@@ -615,11 +615,12 @@ def test_chart_type_ooxml_contracts() -> None:
         (("S1", (20.0, 30.0, 40.0)), ("S2", (80.0, 70.0, 60.0))),
         ChartStyle(data_label_mode="none", decimal_places=1),
     )
-    assert _xml_val(stk_none_root, ".//c:barChart/c:gapWidth") == "80"
+    assert _xml_val(stk_none_root, ".//c:barChart/c:gapWidth") == "140"
     assert _xml_val(stk_none_root, ".//c:valAx/c:delete") == "0"
     assert _xml_val(stk_none_root, ".//c:valAx/c:numFmt", "formatCode") == "0%"
     assert _xml_val(stk_none_root, ".//c:valAx/c:scaling/c:min") == "0.0"
     assert _xml_val(stk_none_root, ".//c:valAx/c:scaling/c:max") == "1.0"
+    assert _xml_val(stk_none_root, ".//c:valAx/c:majorUnit") == "0.2"
     assert stk_none_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is not None
 
     stk_dec1_root = _render_chart_xml(
