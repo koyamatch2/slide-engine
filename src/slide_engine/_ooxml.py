@@ -17,7 +17,6 @@ from pptx.util import Centipoints, Length, Pt
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
-    from pptx.slide import Slide
     from pptx.text.text import TextFrame
 
 __all__ = [
@@ -33,7 +32,6 @@ __all__ = [
     "insert_slidenum_field_xml",
     "pin_value_axis_crosses_max",
     "pt_length",
-    "purge_slide_shapes",
     "rgb_color",
     "set_bar_plot_overlap",
     "set_first_slide_number_xml",
@@ -155,12 +153,6 @@ def apply_native_bullet_xml(
 def set_first_slide_number_xml(prs: PresentationType, first_num: int) -> None:
     """Set firstSlideNum on the presentation XML root."""
     prs._element.set("firstSlideNum", str(first_num))
-
-
-def purge_slide_shapes(slide: Slide) -> None:
-    """Remove all default placeholder shapes from a slide's XML shape tree."""
-    for shape in list(slide.shapes):
-        shape.element.getparent().remove(shape.element)
 
 
 def insert_slidenum_field_xml(paragraph: Any, slide_id: int) -> None:

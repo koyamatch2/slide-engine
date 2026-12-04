@@ -23,7 +23,6 @@ from slide_engine._ooxml import (
     configure_font,
     insert_slidenum_field_xml,
     pt_length,
-    purge_slide_shapes,
     rgb_color,
     set_first_slide_number_xml,
     set_solid_fill,
@@ -50,6 +49,7 @@ __all__ = [
     "has_layout_observers",
     "notify_layout",
     "observe_layout",
+    "set_first_slide_number",
 ]
 
 
@@ -75,6 +75,21 @@ def _int(value: int, *, min_val: int, name: str) -> int:
         f"{name} must be an int >= {min_val}, got {value!r}.",
     )
     return value
+
+
+def _finite_float(value: float, *, gt_zero: bool, name: str) -> None:
+    valid = (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and (value > 0.0 if gt_zero else value >= 0.0)
+    )
+    op = "> 0" if gt_zero else ">= 0"
+    _require(valid, f"{name} must be a finite number {op}, got {value!r}.")
+
+
+def _color_key(key: str, *, name: str) -> None:
+    _require(key in SlideMaster.COLORS, f"{name} must be a valid ColorKey, got {key!r}.")
 
 
 def _pad_pair(pad_x: Length | tuple[Length, Length]) -> tuple[Length, Length]:
@@ -213,7 +228,7 @@ type ColorKey = Literal[
     "highlight_bg",
 ]
 
-_MARGIN_RIGHT: Final[Length] = Inches(0.500)
+_MARGIN_X: Final[Length] = Inches(0.500)
 _COVER_MARGIN_Y: Final[Length] = Inches(0.500)
 _HEADER_HEIGHT: Final[Length] = Inches(1.240)
 _HEADER_BODY_GAP: Final[Length] = Inches(0.160)
@@ -230,20 +245,19 @@ class SlideMaster:
 
     SLIDE_WIDTH: Final[Length] = Length(12_192_000)
     SLIDE_HEIGHT: Final[Length] = Inches(7.500)
-    MARGIN_LEFT: Final[Length] = Inches(0.500)
     MARGIN_TOP: Final[Length] = Inches(0.320)
     MARGIN_BOTTOM: Final[Length] = Inches(0.340)
     FOOTNOTE_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
 
     HEADER_BOX: Final[BoundingBox] = BoundingBox(
-        MARGIN_LEFT,
+        _MARGIN_X,
         MARGIN_TOP,
-        Length(SLIDE_WIDTH - MARGIN_LEFT - _MARGIN_RIGHT),
+        Length(SLIDE_WIDTH - _MARGIN_X * 2),
         _HEADER_HEIGHT,
     )
     CONTENT_BOX: Final[BoundingBox] = BoundingBox(
-        MARGIN_LEFT,
+        _MARGIN_X,
         Length(HEADER_BOX.bottom + _HEADER_BODY_GAP),
         HEADER_BOX.width,
         Length(
@@ -256,19 +270,18 @@ class SlideMaster:
         ),
     )
     FULL_CONTENT_BOX: Final[BoundingBox] = BoundingBox(
-        MARGIN_LEFT,
+        _MARGIN_X,
         _COVER_MARGIN_Y,
         CONTENT_BOX.width,
         Length(SLIDE_HEIGHT - _COVER_MARGIN_Y * 2),
     )
-    TAKEAWAY_CONTENT_BOX: Final[BoundingBox] = CONTENT_BOX.split_vertical_bottom(
+    _TAKEAWAY_SPLIT: Final[tuple[BoundingBox, BoundingBox]] = CONTENT_BOX.split_vertical_bottom(
         _TAKEAWAY_HEIGHT, _TAKEAWAY_GAP
-    )[0]
-    TAKEAWAY_BOX: Final[BoundingBox] = CONTENT_BOX.split_vertical_bottom(
-        _TAKEAWAY_HEIGHT, _TAKEAWAY_GAP
-    )[1]
+    )
+    TAKEAWAY_CONTENT_BOX: Final[BoundingBox] = _TAKEAWAY_SPLIT[0]
+    TAKEAWAY_BOX: Final[BoundingBox] = _TAKEAWAY_SPLIT[1]
     FOOTNOTE_BOX: Final[BoundingBox] = BoundingBox(
-        MARGIN_LEFT,
+        _MARGIN_X,
         Length(CONTENT_BOX.bottom + FOOTNOTE_GAP),
         Length(CONTENT_BOX.width - _PAGE_NUMBER_WIDTH - _PAGE_NUMBER_GAP),
         FOOTNOTE_HEIGHT,
@@ -370,18 +383,13 @@ class ParagraphSpec:
     is_bullet: bool = False
 
     def __post_init__(self) -> None:
+        _color_key(self.color_key, name="ParagraphSpec color_key")
         _require(
             self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
             f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.",
         )
         if self.space_after_pt is not None:
-            _require(
-                not isinstance(self.space_after_pt, bool)
-                and isinstance(self.space_after_pt, (int, float))
-                and math.isfinite(self.space_after_pt)
-                and self.space_after_pt >= 0.0,
-                f"ParagraphSpec space_after_pt must be a finite number >= 0, got {self.space_after_pt!r}.",
-            )
+            _finite_float(self.space_after_pt, gt_zero=False, name="ParagraphSpec space_after_pt")
         if self.max_lines is not None:
             _int(self.max_lines, min_val=1, name="ParagraphSpec max_lines")
 
@@ -512,6 +520,7 @@ class CardStyle:
     adjustment: float | None = None
 
     def __post_init__(self) -> None:
+        _color_key(self.bg_color, name="CardStyle bg_color")
         _pad_pair(self.pad_x)
         _emu(self.pad_y, min_val=0)
 
@@ -540,6 +549,10 @@ class TableBorderSpec:
     color: ColorKey
     width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
 
+    def __post_init__(self) -> None:
+        _color_key(self.color, name="TableBorderSpec color")
+        _finite_float(self.width_pt, gt_zero=True, name="TableBorderSpec width_pt")
+
 
 @dataclass(frozen=True, slots=True)
 class TableCellStyle:
@@ -555,6 +568,8 @@ class TableCellStyle:
     vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE
 
     def __post_init__(self) -> None:
+        if self.bg_color is not None:
+            _color_key(self.bg_color, name="TableCellStyle bg_color")
         _pad_pair(self.pad_x)
         _emu(self.pad_y, min_val=0)
 
@@ -693,8 +708,15 @@ def add_clean_slide(prs: PresentationType) -> Slide:
     layouts = prs.slide_layouts
     layout_idx = _DEFAULT_BLANK_LAYOUT_INDEX if len(layouts) > _DEFAULT_BLANK_LAYOUT_INDEX else 0
     slide: Slide = prs.slides.add_slide(layouts[layout_idx])
-    purge_slide_shapes(slide)
+    for shape in list(slide.shapes):
+        shape.element.getparent().remove(shape.element)
     return slide
+
+
+def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
+    """Set the starting slide number attribute (firstSlideNum) on presentation XML."""
+    _int(first_num, min_val=0, name="first_num")
+    set_first_slide_number_xml(prs, first_num)
 
 
 # ======================================================================
@@ -704,12 +726,6 @@ def add_clean_slide(prs: PresentationType) -> Slide:
 
 class ShapeBuilder:
     """Type-safe, self-validating primitives for OpenXML shapes and tables."""
-
-    @staticmethod
-    def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
-        """Set the starting slide number attribute (firstSlideNum) on presentation XML."""
-        _int(first_num, min_val=0, name="first_num")
-        set_first_slide_number_xml(prs, first_num)
 
     @staticmethod
     def add_slide_number(slide: Slide, box: BoundingBox) -> None:

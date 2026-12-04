@@ -32,6 +32,7 @@ from slide_engine.core_base import (
     TableCellStyle,
     add_clean_slide,
     create_presentation,
+    set_first_slide_number,
 )
 from slide_engine.models import (
     BasePayload,
@@ -374,7 +375,7 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
     registry = get_template_registry()
     prs = create_presentation()
     if registry[deck.slides[0].template_id].layout_type == "cover":
-        ShapeBuilder.set_first_slide_number(prs, 0)
+        set_first_slide_number(prs, 0)
 
     for slide_def in deck.slides:
         _render_slide(prs, slide_def, registry, dispatch_table)

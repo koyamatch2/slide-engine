@@ -41,8 +41,6 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    _int,
-    _require,
     has_layout_observers,
     notify_layout,
 )
@@ -63,8 +61,13 @@ __all__ = [
 type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
 type DecimalPlaces = Literal[0, 1, 2]
 
+# ======================================================================
+# Palette & Typography
+# ======================================================================
+
 _BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
 _CHART_LINE_EMPHASIS_PT: Final[float] = 2.25
+_CHART_BASELINE_COLOR: Final[OoxmlColor] = rgb_color(140, 150, 162)
 _CHART_SERIES_COLORS: Final[tuple[OoxmlColor, ...]] = (
     SlideMaster.COLORS["primary"],
     SlideMaster.COLORS["secondary"],
@@ -80,12 +83,13 @@ MAX_CHART_SERIES: Final[int] = min(len(_CHART_SERIES_COLORS), len(_CHART_MUTED_S
 _DARK_CHART_COLORS: Final[frozenset[OoxmlColor]] = frozenset(
     SlideMaster.COLORS[k] for k in ("primary", "secondary", "accent", "text_muted")
 )
-_CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
-_CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
-_CHART_SER_WIDTH_RATIO: Final[float] = 0.80
 _CHART_MARKER_SIZE_EMPHASIS: Final[int] = 7
 _CHART_MARKER_SIZE_DEFAULT: Final[int] = 6
 _CHART_MARKER_SIZE_MUTED: Final[int] = 5
+
+# ======================================================================
+# Chart Profiles & Plot Geometry
+# ======================================================================
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +129,6 @@ _CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType
         ),
     }
 )
-_CHART_BASELINE_COLOR: Final[OoxmlColor] = rgb_color(140, 150, 162)
 _CHART_SINGLE_GAP_WIDTH: Final[int] = 140
 _CHART_SPARSE_SINGLE_GAP_WIDTH: Final[int] = 250
 _CHART_MULTI_GAP_WIDTH: Final[int] = 80
@@ -135,6 +138,11 @@ _STACKED_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType(
 )
 _CHART_SPARSE_MAX_CATS: Final[int] = 2
 _CHART_CLUSTER_OVERLAP: Final[int] = -15
+
+# ======================================================================
+# Number Formats & Axis Thresholds
+# ======================================================================
+
 _CHART_INT_NUMBER_FORMAT: Final[str] = "#,##0"
 _CHART_AUTO_NUMBER_FORMAT: Final[str] = "General"
 _CHART_PERCENT_AXIS_FORMAT: Final[str] = "0%"
@@ -146,11 +154,25 @@ _CHART_AXIS_MAX_DEC1_SPAN: Final[float] = 5.0
 _CHART_GENERAL_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
     {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
 )
+_MAX_AUTO_DECIMALS: Final[int] = max(_CHART_GENERAL_FORMATS)
 _CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
     {0: '[>=0.05]0%;""', 1: '[>=0.05]0.0%;""'}
 )
 _DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(DataLabelMode.__value__))
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
+
+# ======================================================================
+# Layout Observation Ratios
+# ======================================================================
+
+_CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
+_CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
+_CHART_SER_WIDTH_RATIO: Final[float] = 0.80
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
 
 
 def _chart_color(color: ColorKey | OoxmlColor) -> OoxmlColor:
@@ -205,7 +227,10 @@ class ChartStyle:
         )
         for idx in (self.highlight_series_index, self.highlight_category_index):
             if idx is not None:
-                _int(idx, min_val=0, name="Highlight index")
+                _require(
+                    not isinstance(idx, bool) and isinstance(idx, int) and idx >= 0,
+                    f"Highlight index must be an int >= 0, got {idx!r}.",
+                )
         _require(
             self.data_label_mode != "highlight_only"
             or self.highlight_series_index is not None
@@ -237,15 +262,17 @@ def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[
 
 def _resolve_chart_number_formats(
     profile: _ChartProfile,
-    series: Sequence[tuple[str, Sequence[float]]],
+    all_vals: Sequence[float],
     style: ChartStyle,
+    *,
+    min_val: float,
+    max_val: float,
 ) -> tuple[str, str]:
     """Resolve deterministic (data_label_format, axis_format) strings for a chart."""
     if profile.is_stacked_100:
         percent_decimals = 0 if style.decimal_places is None else style.decimal_places
         return _CHART_PERCENT_FORMATS[percent_decimals], _CHART_PERCENT_AXIS_FORMAT
 
-    all_vals = [v for _, values in series for v in values]
     if style.decimal_places is not None:
         base_fmt = _CHART_GENERAL_FORMATS[style.decimal_places]
     elif all(float(v).is_integer() for v in all_vals):
@@ -257,15 +284,12 @@ def _resolve_chart_number_formats(
             if isinstance(exp := Decimal(str(v)).normalize().as_tuple().exponent, int)
         ]
         max_dec = max([0, *exps])
-        base_fmt = _CHART_GENERAL_FORMATS.get(max_dec, _CHART_AUTO_NUMBER_FORMAT)
-
-    min_v, max_v = min(all_vals), max(all_vals)
-    data_label_fmt = base_fmt
+        base_fmt = _CHART_GENERAL_FORMATS[min(max_dec, _MAX_AUTO_DECIMALS)]
 
     if profile.zero_baseline:
-        eff_min, eff_max = min(min_v, 0.0), max(max_v, 0.0)
+        eff_min, eff_max = min(min_val, 0.0), max(max_val, 0.0)
     else:
-        eff_min, eff_max = min_v, max_v
+        eff_min, eff_max = min_val, max_val
     span = eff_max - eff_min
     if (
         max(abs(eff_min), abs(eff_max)) >= _CHART_AXIS_COMMA_THRESHOLD
@@ -279,22 +303,19 @@ def _resolve_chart_number_formats(
         axis_fmt = _CHART_GENERAL_FORMATS[1]
     else:
         axis_fmt = _CHART_AUTO_NUMBER_FORMAT
-    return data_label_fmt, axis_fmt
+    return base_fmt, axis_fmt
 
 
-def _style_chart_axes(
-    chart: Chart,
+def _style_category_axis(
+    cat_axis: Any,
     profile: _ChartProfile,
-    style: ChartStyle,
     *,
     min_val: float,
     max_val: float,
-    axis_number_format: str,
 ) -> None:
-    """Style category/value axes, pin zero baseline on bar charts, and hide 100% stacked axis."""
+    """Style category axis ticks, baseline, negative-crossing gridlines, and order."""
     has_negative = min_val < 0.0
     has_positive = max_val > 0.0
-    cat_axis, val_axis = chart.category_axis, chart.value_axis
     cat_axis.major_tick_mark = cat_axis.minor_tick_mark = XL_TICK_MARK.NONE
     _chart_font(cat_axis.tick_labels.font, "text_dark")
     set_line_style(
@@ -315,29 +336,42 @@ def _style_chart_axes(
             if profile.zero_baseline and max_val < 0.0
             else XL_TICK_LABEL_POSITION.LOW
         )
-    if profile.is_stacked_100:
-        if style.data_label_mode != "none":
-            val_axis.has_major_gridlines = False
-            val_axis.visible = False
-            return
-        val_axis.minimum_scale = 0.0
-        val_axis.maximum_scale = 1.0
-        val_axis.major_unit = _CHART_PERCENT_MAJOR_UNIT
-    val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
     if profile.horizontal_bar:
         cat_axis.reverse_order = True
+
+
+def _style_value_axis(
+    val_axis: Any,
+    profile: _ChartProfile,
+    style: ChartStyle,
+    *,
+    min_val: float,
+    max_val: float,
+    axis_number_format: str,
+) -> None:
+    """Pin value axis bounds/crossing, hide when redundant, or style visible gridlines."""
+    has_negative = min_val < 0.0
+    has_positive = max_val > 0.0
+    if profile.horizontal_bar:
         pin_value_axis_crosses_max(val_axis)
     if profile.zero_baseline:
         if has_positive and not has_negative:
             val_axis.minimum_scale = 0.0
         elif has_negative and not has_positive:
             val_axis.maximum_scale = 0.0
-    _chart_font(val_axis.tick_labels.font, "text_muted")
     val_axis.tick_labels.number_format = axis_number_format
-    if profile.zero_baseline and style.data_label_mode == "all":
+    if (profile.is_stacked_100 and style.data_label_mode != "none") or (
+        profile.zero_baseline and style.data_label_mode == "all"
+    ):
         val_axis.has_major_gridlines = False
         val_axis.visible = False
         return
+    if profile.is_stacked_100:
+        val_axis.minimum_scale = 0.0
+        val_axis.maximum_scale = 1.0
+        val_axis.major_unit = _CHART_PERCENT_MAJOR_UNIT
+    val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
+    _chart_font(val_axis.tick_labels.font, "text_muted")
     val_axis.format.line.fill.background()
     val_axis.has_major_gridlines = True
     set_line_style(
@@ -351,7 +385,7 @@ def _style_chart_plot(chart: Chart, profile: _ChartProfile) -> None:
     """Style bar plot gap/overlap and top legend placement."""
     if isinstance(plot := chart.plots[0], BarPlot):
         is_sparse = len(plot.categories) <= _CHART_SPARSE_MAX_CATS
-        if profile.zero_baseline:
+        if not profile.is_stacked_100:
             plot.gap_width = (
                 (_CHART_SPARSE_SINGLE_GAP_WIDTH if is_sparse else _CHART_SINGLE_GAP_WIDTH)
                 if len(chart.series) == 1
@@ -590,26 +624,42 @@ def validate_chart_inputs(
     series: Sequence[tuple[str, Sequence[float]]],
     style: ChartStyle,
 ) -> None:
-    """Validate chart dimensions, finite values, and highlight indices fail-fast."""
+    """Validate chart dimensions, labels, finite values, and highlight indices fail-fast."""
     _require(
         chart_type in _CHART_PROFILES,
         f"Unsupported chart_type: {chart_type}.",
     )
     _require(bool(categories), "Chart categories cannot be empty.")
     _require(
+        all(isinstance(c, str) and bool(c.strip()) for c in categories),
+        "All chart categories must be non-empty strings.",
+    )
+    _require(
         1 <= len(series) <= MAX_CHART_SERIES,
         f"Chart series count must be between 1 and {MAX_CHART_SERIES}, got {len(series)}.",
+    )
+    _require(
+        all(isinstance(name, str) and bool(name.strip()) for name, _ in series),
+        "All chart series names must be non-empty strings.",
     )
     _require(
         all(len(values) == len(categories) for _, values in series),
         "All chart series values must match categories length.",
     )
     _require(
-        all(math.isfinite(v) for _, values in series for v in values),
+        all(
+            not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+            for _, values in series
+            for v in values
+        ),
         "All chart series values must be finite numbers.",
     )
     profile = _CHART_PROFILES[chart_type]
     if profile.is_stacked_100:
+        _require(
+            style.unit is None,
+            "COLUMN_STACKED_100 forbids ChartStyle.unit (values are normalized to '%').",
+        )
         _require(
             style.decimal_places is None or style.decimal_places in _CHART_PERCENT_FORMATS,
             f"COLUMN_STACKED_100 decimal_places must be None, 0, or 1, got {style.decimal_places!r}.",
@@ -689,7 +739,9 @@ def add_chart(
     for gap, spec in header_rows:
         row_box, chart_box = chart_box.split_vertical_top(SlideMaster.UNIT_HEADER_HEIGHT, gap)
         ShapeBuilder.add_textbox(slide, row_box, spec)
-    number_format, axis_number_format = _resolve_chart_number_formats(profile, series, style)
+    number_format, axis_number_format = _resolve_chart_number_formats(
+        profile, all_vals, style, min_val=min_val, max_val=max_val
+    )
     plot_series = _normalize_stacked_100_series(series) if profile.is_stacked_100 else series
     chart_data = build_chart_data(number_format, categories, plot_series)
     frame: Any = slide.shapes.add_chart(
@@ -698,8 +750,9 @@ def add_chart(
     chart = frame.chart
     chart.has_title = False
     _chart_font(chart.font, "text_dark")
-    _style_chart_axes(
-        chart,
+    _style_category_axis(chart.category_axis, profile, min_val=min_val, max_val=max_val)
+    _style_value_axis(
+        chart.value_axis,
         profile,
         style,
         min_val=min_val,
