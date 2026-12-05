@@ -1,0 +1,147 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-40",
+      "title": "DX刷新施策ポートフォリオ：利益貢献度×実現容易性の4象限評価",
+      "lead": "利益貢献度・実現容易性ともに高い「最優先推進（P0：CRM統合と標準API化）」へ初年度リソースを集中的に投下する。",
+      "footnote": "出典：全社DX推進PMO 施策優先順位評価マトリクス（2026年11月） [CORE-40]",
+      "payload": {
+        "x_axis_label": "実現容易性・移行スピード",
+        "x_axis_low": "低（難）",
+        "x_axis_high": "高（易）",
+        "y_axis_label": "利益貢献インパクト",
+        "y_axis_low": "小",
+        "y_axis_high": "大",
+        "top_left": {
+          "title": "戦略的基盤投資",
+          "badge": "P1",
+          "points": [
+            "共通データレイク：6基幹を束ねる全社基盤構築",
+            "需要予測AI：SCM欠品圧縮モデルの段階的学習",
+            "内製人材育成：社内アーキテクト30名の計画養成"
+          ],
+          "is_highlighted": false
+        },
+        "top_right": {
+          "title": "最優先推進（先行枠）",
+          "badge": "P0",
+          "points": [
+            "統合顧客ID：CRM先行移行で年11億円の効果創出",
+            "経営KPI即時化：日次ダッシュボードの全社展開",
+            "標準API連携：手作業集計1,200時間の即時削減"
+          ],
+          "is_highlighted": true
+        },
+        "bottom_left": {
+          "title": "計画的縮退・凍結",
+          "badge": "P3",
+          "points": [
+            "旧オンプレ4系統：並行検証後に順次停止・撤去",
+            "部門固有アドオン：例外改修を凍結し標準へ吸収",
+            "夜間手動バッチ：段階的に廃止し運用費40%圧縮"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_right": {
+          "title": "短期クイックウィン",
+          "badge": "P2",
+          "points": [
+            "電子決裁統一：稟議リードタイムを70%短縮",
+            "重複ツール解約：未利用SaaSライセンスの整理",
+            "定型照会AI化：社内ヘルプデスク応答の自動化"
+          ],
+          "is_highlighted": false
+        }
+      }
+    },
+    {
+      "template_id": "CORE-40",
+      "title": "既存6基幹システムのモダナイゼーション移行方式マトリクス",
+      "lead": "競争優位に直結する領域はAPI連携活用またはクラウド再構築を選択し、定型管理領域は標準統合で効率化する。",
+      "footnote": "出典：アーキテクチャ選定委員会 現行資産仕分け基準（FY26） [CORE-40]",
+      "payload": {
+        "x_axis_label": "現行システムの技術的負債・老朽度",
+        "x_axis_low": "軽微",
+        "x_axis_high": "深刻",
+        "y_axis_label": "競争優位への寄与度",
+        "y_axis_low": "守り",
+        "y_axis_high": "攻め",
+        "top_left": {
+          "title": "API連携で継続活用",
+          "points": [
+            "AI分析基盤：現行モデルを活かし共通レイクへ直結",
+            "EC受注フロント：標準API経由で顧客ID基盤と同期"
+          ],
+          "is_highlighted": true
+        },
+        "top_right": {
+          "title": "クラウド再構築",
+          "points": [
+            "旧営業支援DB：統合CRM基盤として全面刷新",
+            "旧在庫引当系：イベント駆動SCM基盤へ再設計"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_left": {
+          "title": "設定最適化・維持",
+          "points": [
+            "経費精算システム：SSO統合のみで現行契約を継続",
+            "勤怠管理ツール：権限マスタ連携のみ自動化し維持"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_right": {
+          "title": "標準統合・廃棄",
+          "points": [
+            "旧連結集計バッチ：共通レイク集計へ吸収し廃止",
+            "拠点別ファイル鯖：クラウドストレージへ統合撤去"
+          ],
+          "is_highlighted": false
+        }
+      }
+    },
+    {
+      "template_id": "CORE-40",
+      "title": "全社データ資産のセキュリティ機密区分と利活用統制レベル",
+      "lead": "機密性と部門横断の共有頻度に応じて4象限のアクセス統制基準を定義し、安全性と分析スピードを両立させる。 [CORE-40]",
+      "payload": {
+        "x_axis_label": "部門横断でのデータ参照・共有頻度",
+        "x_axis_low": "部門閉域",
+        "x_axis_high": "全社横断",
+        "y_axis_label": "情報機密レベル",
+        "y_axis_low": "一般",
+        "y_axis_high": "極秘",
+        "top_left": {
+          "title": "厳格隔離・個別承認",
+          "points": [
+            "人事評価・報酬：役職限定かつ個別監査ログを強制"
+          ],
+          "is_highlighted": false
+        },
+        "top_right": {
+          "title": "仮名化・ロール制御",
+          "points": [
+            "統合顧客取引履歴：個人情報をマスキングし横断活用",
+            "製品別限界利益：事業部長ロール以上で即時参照可"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_left": {
+          "title": "部門オーナー管理",
+          "points": [
+            "設備稼働生ログ：工場・技術部門内で自由分析を許容"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_right": {
+          "title": "全社標準オープン公開",
+          "points": [
+            "全社共通マスタ：製品・組織コードを全社員へ公開",
+            "定型KPIサマリー：承認不要でセルフBIから常時参照"
+          ],
+          "is_highlighted": false
+        }
+      }
+    }
+  ]
+}

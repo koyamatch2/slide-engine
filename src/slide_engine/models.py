@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Sequence
 from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
@@ -85,15 +84,6 @@ def _coerce_strict_int_to_float(value: Any) -> Any:
         raise ValueError("Integer exceeds finite float range.") from exc
 
 
-def _freeze_value(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze_value(v) for v in value)
-    return value
-
-
-type FrozenMapping = Annotated[Mapping[str, Any], AfterValidator(_freeze_value)]
 type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
 type SafeText = Annotated[
     str,
@@ -114,11 +104,6 @@ class StrictModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False, strict=True)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _accept_mapping_proxy(cls, value: Any) -> Any:
-        return dict(value) if isinstance(value, MappingProxyType) else value
-
 
 class BasePayload(StrictModel):
     """Base contract for all template plugin payload schemas."""
@@ -128,61 +113,29 @@ class BasePayload(StrictModel):
 
 
 class TemplateSpec(StrictModel):
-    """Declarative specification and sample metadata for a template plugin."""
+    """Declarative specification for a template plugin."""
 
     payload_type: type[BasePayload]
     description: SafeText
     summary_ja: SafeText
-    sample_payload: FrozenMapping
     supports_split: bool = True
     supports_narrow_pane: bool = False
     supports_takeaway: bool = False
     renders_header: bool = True
     layout_type: SlideLayoutType = "body"
-    secondary_sample_payload: FrozenMapping | None = None
     prompt_rules: ImmutableSeq[SafeText] = ()
-    variant_payloads: ImmutableSeq[FrozenMapping] = ()
-    sample_footnote: SafeText | None = None
-
-    @property
-    def effective_secondary_payload(self) -> Mapping[str, Any]:
-        """Return secondary sample payload when present, falling back to sample_payload."""
-        return (
-            self.secondary_sample_payload
-            if self.secondary_sample_payload is not None
-            else self.sample_payload
-        )
 
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
         """Enforce structural consistency on declared plugin metadata."""
         if not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
-        if self.secondary_sample_payload == self.sample_payload:
-            raise ValueError("secondary_sample_payload must differ from sample_payload.")
-        if not self.supports_split and self.secondary_sample_payload is not None:
-            raise ValueError("secondary_sample_payload requires supports_split=True.")
         if self.supports_split and not self.renders_header:
             raise ValueError("supports_split requires renders_header=True.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
             raise ValueError("supports_takeaway requires renders_header=True.")
-        if not self.renders_header and self.sample_footnote is not None:
-            raise ValueError("sample_footnote requires renders_header=True.")
         if self.layout_type == "cover" and self.renders_header:
             raise ValueError("layout_type='cover' requires renders_header=False.")
         return self
-
-    def validate_samples(self) -> None:
-        """Validate declared sample, split-sample, and variant payloads (build-time/test gate)."""
-        primary = self.payload_type.model_validate(self.sample_payload)
-        if self.supports_split:
-            secondary = (
-                self.payload_type.model_validate(self.secondary_sample_payload)
-                if self.secondary_sample_payload is not None
-                else primary
-            )
-            secondary.validate_split_payload()
-        for variant in self.variant_payloads:
-            self.payload_type.model_validate(variant)

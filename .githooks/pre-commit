@@ -6,7 +6,7 @@ cd "$REPO_ROOT"
 
 STAGED="$(git diff --cached --name-only)"
 case "$STAGED" in
-  *src/slide_engine/*|*examples/sample_deck.json*|*artifacts/AI_SLIDE_RULES.md*|*README.md*)
+  *src/slide_engine/*|*examples/*|*artifacts/AI_SLIDE_RULES.md*|*README.md*)
     ;;
   *)
     exit 0

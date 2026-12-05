@@ -37,10 +37,9 @@ slide-engine/
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
 │   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・上限文字数ルール定義書
 │   └── visual_check_deck.pptx    # 逆算された上限文字数（安全率適用後）を流し込んだ目視確認用サンプルスライド
-├── examples/
-│   ├── sample_deck.json          # [自動同期] 各テンプレートSSOTから決定論的に生成される動作確認用サンプルJSON
-│   ├── all_patterns_deck.json    # 全テンプレート・主要バリエーション網羅デック
-│   └── core*_sample.json         # チャート・表テンプレート別サンプルJSON
+├── examples/                     # 【サンプル出力用JSONデータ一式（単一フォルダ集約）】
+│   ├── core_*.json               # [SSOT] テンプレート別・全ケース網羅の一貫ストーリーサンプルJSON (本番同一デック形式)
+│   └── sample_deck.json          # [自動同期] examples/core_*.json 全ケースを順序統合した全体通しデックJSON
 ├── output/                       # 生成された .pptx の出力先ディレクトリ
 ├── src/slide_engine/             # 【本番レンダラー & 共有資産 (SSOT)】
 │   ├── __init__.py               # パッケージ公開API
@@ -201,7 +200,7 @@ docker compose run --rm engine \
 #### 手順1：SSOT（単一情報源）の修正
 
 - 全社共通のフォントサイズや余白の変更 ➔ `src/slide_engine/core_base.py` の `SlideMaster` 定数を書き換えます。
-- 個別テンプレートの箱の割り方や比率の変更 ➔ `src/slide_engine/render_core_XX.py` の `render_core_xx` 関数を書き換えます。
+- 個別テンプレートの箱の割り方や比率の変更 ➔ `src/slide_engine/render_core_XX.py` の `render_core_xx` 関数（および必要に応じて `examples/core_XX.json` のサンプルJSON）を書き換えます。
 
 #### 手順2：派生ファイルの自動同期（CLI / pre-commit / CI検証）
 
@@ -216,7 +215,7 @@ python -m slide_engine.devtools
 このモジュールが全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下を一括同期します。
 
 - `artifacts/AI_SLIDE_RULES.md`（最新の上限文字数が反映されたAI用プロンプト仕様書）
-- `examples/sample_deck.json`（登録済み全テンプレートの単体・左右分割サンプルJSON）
+- `examples/sample_deck.json`（全テンプレートの全ケースを一貫ストーリーで統合した通しサンプルJSON）
 - `README.md`（標準テンプレートカタログ一覧テーブルおよび登録数）
 - `artifacts/visual_check_deck.pptx`（最新の上限文字数・安全率適用後を詰め込んだ目視確認用スライド）
 

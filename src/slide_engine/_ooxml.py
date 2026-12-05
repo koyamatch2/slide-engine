@@ -11,12 +11,15 @@ from xml.sax.saxutils import quoteattr
 from pptx.chart.data import ChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_AXIS_CROSSES
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
+from pptx.shapes.autoshape import AutoShapeType
 from pptx.util import Centipoints, Length, Pt
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
+    from pptx.slide import Slide
     from pptx.text.text import TextFrame
 
 __all__ = [
@@ -32,11 +35,13 @@ __all__ = [
     "insert_slidenum_field_xml",
     "pin_value_axis_crosses_max",
     "pt_length",
+    "purge_slide_shapes",
     "rgb_color",
     "set_bar_plot_overlap",
     "set_first_slide_number_xml",
     "set_line_style",
     "set_solid_fill",
+    "shape_supports_adjustment",
     "strip_table_style_id",
 ]
 
@@ -153,6 +158,18 @@ def apply_native_bullet_xml(
 def set_first_slide_number_xml(prs: PresentationType, first_num: int) -> None:
     """Set firstSlideNum on the presentation XML root."""
     prs._element.set("firstSlideNum", str(first_num))
+
+
+def purge_slide_shapes(slide: Slide) -> None:
+    """Remove all default placeholder shapes from a newly added slide."""
+    for shape in list(slide.shapes):
+        if (parent := shape.element.getparent()) is not None:
+            parent.remove(shape.element)
+
+
+def shape_supports_adjustment(shape_type: MSO_SHAPE) -> bool:
+    """Return True when the OpenXML auto-shape geometry exposes adjustment handles."""
+    return bool(AutoShapeType.default_adjustment_values(shape_type))
 
 
 def insert_slidenum_field_xml(paragraph: Any, slide_id: int) -> None:

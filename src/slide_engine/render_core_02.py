@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -59,50 +59,11 @@ class Core02Payload(BasePayload):
     )
 
 
-_SUMMARY_ITEMS: Final[tuple[dict[str, Any], ...]] = (
-    {
-        "number": "01",
-        "title": "現状課題：データ分断が年間12億円の機会損失を生む",
-        "description": "事業部間のシステムサイロ化により意思決定が競合比で平均3週間遅延",
-        "impact": "▲12億円/年",
-        "impact_label": "年間機会損失額",
-    },
-    {
-        "number": "02",
-        "title": "基本戦略：全社統合データ基盤で意思決定を即時化",
-        "description": "クラウド基盤への一本化により、全社の重要KPIをリアルタイムで可視化",
-        "impact": "3週間→即日",
-        "impact_label": "意思決定リードタイム",
-    },
-    {
-        "number": "03",
-        "title": "重点施策：顧客・供給・財務の3領域を優先刷新",
-        "description": "高ROIの顧客・マーケティング領域を先行し、現場定着と業務変革を並行推進",
-        "impact": "顧客等3領域",
-        "impact_label": "最優先刷新対象",
-    },
-    {
-        "number": "04",
-        "title": "投資対効果：投資8億円に対し3年で26億円の利益改善",
-        "description": "初期投資8億円の回収期間は1.4年を想定し、3年累計で26億円の利益を創出",
-        "impact": "26億円",
-        "impact_label": "3年累計利益改善",
-    },
-    {
-        "number": "05",
-        "title": "実行計画：18ヶ月・3フェーズ移行と横断PMOの設置",
-        "description": "まずは3ヶ月で詳細設計と初期効果を出し、経営直下の横断体制で全社展開を加速",
-        "impact": "今期Q2着手",
-        "impact_label": "意思決定事項",
-    },
-)
-
 SPEC: Final[TemplateSpec] = TemplateSpec(
     payload_type=Core02Payload,
     supports_split=False,
     description="Executive Summary",
     summary_ja="エグゼクティブサマリー・縦積みストーリーラインと定量インパクト (3〜5段)",
-    sample_payload={"items": list(_SUMMARY_ITEMS)},
 )
 
 ACCENT_BAR_WIDTH: Final[Length] = Inches(0.140)
@@ -113,7 +74,7 @@ CENTER_IMPACT_GAP: Final[Length] = Inches(0.320)
 MAX_ROW_HEIGHT: Final[Length] = Inches(1.020)
 
 ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
-    "bg_white", SlideMaster.ACCENT_BAR_WIDTH.pt
+    "bg_white", SlideMaster.BORDER_WIDTH_GAP_PT
 )
 COL_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "bg_white", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
@@ -226,9 +187,9 @@ def render_core_02(slide: Slide, payload: Core02Payload, box: BoundingBox) -> No
     center_w = Length(
         int(list_box.width) - int(ACCENT_BAR_WIDTH) - int(NUMBER_COL_WIDTH) - int(IMPACT_WIDTH)
     )
-    base_h = int(list_box.height) // num_items
-    last_h = int(list_box.height) - base_h * (num_items - 1)
-    row_heights = (*(Length(base_h) for _ in range(num_items - 1)), Length(last_h))
+    row_heights = tuple(
+        b.height for b in list_box.split_vertical_weights((1,) * num_items, Length(0))
+    )
     table_rows = [
         _build_summary_row(item, r_idx, num_items) for r_idx, item in enumerate(payload.items)
     ]

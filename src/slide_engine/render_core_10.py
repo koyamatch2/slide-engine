@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -96,58 +96,12 @@ class Core10Payload(BasePayload):
         return self
 
 
-_SAMPLE_CORE10: dict[str, Any] = {
-    "unit": "億円、満足度は5段階評価",
-    "headers": [
-        "評価項目",
-        "A案 (現行踏襲)",
-        "B案 (中規模改修)",
-        "C案 (フルスクラッチ)",
-        "D案 (SaaS導入)",
-    ],
-    "rows": [
-        ["初期投資", "3.2", "5.5", "12.0 ★", "4.0"],
-        ["移行期間", "なし", "約3ヶ月", "約6ヶ月", "約4ヶ月"],
-        ["業務適合度", "低 (適合率55%)", "中 (適合率75%)", "高 (適合率95%)", "中 (適合率70%)"],
-        ["運用保守費", "0.8 /年", "1.0 /年", "0.6 /年", "1.4 /年"],
-        ["総合評価", "▲ 慎重", "○ 妥協可", "◎ 推奨", "△ 制約有"],
-    ],
-    "has_row_header": True,
-    "highlight_col_index": 3,
-    "col_alignments": ["center", "center", "center", "center", "center"],
-}
-
 SPEC = TemplateSpec(
     payload_type=Core10Payload,
     supports_split=False,
     supports_takeaway=True,
     description="Data Table",
     summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜5行・単体全幅専用)・単位表記・行見出し・行/列ハイライト・列揃え・列幅比率",
-    sample_payload=_SAMPLE_CORE10,
-    variant_payloads=(
-        {
-            "unit": "億円",
-            "headers": ["項目", "現行", "目標", "評価"],
-            "rows": [
-                ["売上高", "120.5", "185.0", "◎ 達成見込"],
-                ["営業利益", "18.2", "32.0", "○ 順調"],
-                ["投資額", "4.0", "8.5", "△ 要精査"],
-            ],
-            "has_row_header": False,
-            "highlight_row_index": 1,
-            "col_alignments": ["left", "right", "right", "center"],
-            "col_widths": [1, 1, 2, 1],
-        },
-        {
-            "headers": ["重点アクション項目"],
-            "rows": [
-                ["基盤統合：全社データレイクの構築完了"],
-                ["業務標準化：主要プロセスの統一運用開始"],
-                ["人材育成：社内データアナリストの配置"],
-            ],
-            "has_row_header": True,
-        },
-    ),
 )
 
 HEADER_MAX_LINES: Final[int] = 2

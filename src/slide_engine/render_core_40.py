@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -95,58 +95,11 @@ class Core40Payload(BasePayload):
         return self
 
 
-_SAMPLE_CORE40: dict[str, Any] = {
-    "x_axis_label": "実現容易性",
-    "x_axis_low": "低",
-    "x_axis_high": "高",
-    "y_axis_label": "戦略貢献度",
-    "y_axis_low": "低",
-    "y_axis_high": "高",
-    "top_left": {
-        "title": "重点投資",
-        "badge": "P1",
-        "points": [
-            "基盤投資：中長期の競争優位性を確立する基盤構築",
-            "データ統合：全社共通データモデルの段階的整備",
-            "人材育成：専門人材の採用と育成ロードマップ策定",
-        ],
-    },
-    "top_right": {
-        "title": "最優先推進",
-        "badge": "P0",
-        "points": [
-            "全社展開：直ちに実行するコア施策の推進",
-            "リアルタイム化：主要業務KPIの即時可視化",
-            "業務標準化：意思決定プロセスの統一",
-        ],
-        "is_highlighted": True,
-    },
-    "bottom_left": {
-        "title": "段階的縮退",
-        "badge": "P3",
-        "points": [
-            "資産廃棄：老朽化オンプレミス資産の計画的整理",
-            "保守費圧縮：重複機能の統廃合によるコスト削減",
-            "バッチ移行：レガシー処理の順次停止・刷新",
-        ],
-    },
-    "bottom_right": {
-        "title": "クイックウィン",
-        "badge": "P2",
-        "points": [
-            "短期回収：即効性の高い業務改善施策の着手",
-            "自動化試行：定型レポート作成のパイロット導入",
-            "ライセンス最適化：既存BIツールの権限見直し",
-        ],
-    },
-}
-
 SPEC = TemplateSpec(
     payload_type=Core40Payload,
     supports_split=False,
     description="2x2 Matrix",
     summary_ja="縦軸・横軸（両極ラベル可変）付き4象限マトリクス (各象限1〜3点箇条書き・強調は最大1象限)",
-    sample_payload=_SAMPLE_CORE40,
 )
 
 Y_AXIS_WIDTH: Final[Length] = Inches(1.180)

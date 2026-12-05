@@ -7,8 +7,9 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass, replace
+from itertools import accumulate, pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, final
+from typing import TYPE_CHECKING, Any, Final, Literal, final, get_args
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE
@@ -23,9 +24,11 @@ from slide_engine._ooxml import (
     configure_font,
     insert_slidenum_field_xml,
     pt_length,
+    purge_slide_shapes,
     rgb_color,
     set_first_slide_number_xml,
     set_solid_fill,
+    shape_supports_adjustment,
     strip_table_style_id,
 )
 
@@ -58,51 +61,47 @@ def _require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def _emu(value: int | Length, *, min_val: int | None = None) -> int:
-    _require(
-        not isinstance(value, bool) and isinstance(value, int),
-        f"Expected integer EMU length, got {value!r}.",
-    )
-    ival = int(value)
-    if min_val is not None and ival < min_val:
-        raise ValueError(f"Expected EMU length >= {min_val}, got {value!r}.")
-    return ival
-
-
-def _int(value: int, *, min_val: int, name: str) -> int:
+def _int(value: int, min_val: int = 0) -> int:
     _require(
         not isinstance(value, bool) and isinstance(value, int) and value >= min_val,
-        f"{name} must be an int >= {min_val}, got {value!r}.",
+        f"Expected int >= {min_val}, got {value!r}.",
     )
-    return value
+    return int(value)
 
 
-def _finite_float(value: float, *, gt_zero: bool, name: str) -> None:
-    valid = (
+def _finite_float(value: float, *, gt_zero: bool = False) -> float:
+    _require(
         not isinstance(value, bool)
         and isinstance(value, (int, float))
         and math.isfinite(value)
-        and (value > 0.0 if gt_zero else value >= 0.0)
+        and (value > 0.0 if gt_zero else value >= 0.0),
+        f"Expected finite float {'> 0' if gt_zero else '>= 0'}, got {value!r}.",
     )
-    op = "> 0" if gt_zero else ">= 0"
-    _require(valid, f"{name} must be a finite number {op}, got {value!r}.")
+    return float(value)
 
 
-def _color_key(key: str, *, name: str) -> None:
-    _require(key in SlideMaster.COLORS, f"{name} must be a valid ColorKey, got {key!r}.")
+def _check_color(key: str) -> None:
+    _require(key in SlideMaster.COLORS, f"Invalid ColorKey: {key!r}.")
 
 
 def _pad_pair(pad_x: Length | tuple[Length, Length]) -> tuple[Length, Length]:
     left, right = pad_x if isinstance(pad_x, tuple) else (pad_x, pad_x)
-    return Length(_emu(left, min_val=0)), Length(_emu(right, min_val=0))
+    return Length(_int(left)), Length(_int(right))
 
 
-def _partition_emus(total: int, weights: Sequence[int], gap: int) -> list[int]:
-    avail = total - gap * (len(weights) - 1)
-    w_sum = sum(weights)
-    parts = [(avail * w) // w_sum for w in weights]
-    parts[-1] += avail - sum(parts)
-    return parts
+def _partition_spans(
+    start: int, total: int, weights: Sequence[int], gap: Length
+) -> list[tuple[Length, Length]]:
+    _require(bool(weights), "Weights cannot be empty.")
+    clean_w = [_int(w, 1) for w in weights]
+    g = _int(gap)
+    avail = total - g * (len(clean_w) - 1)
+    _require(avail >= len(clean_w), "Available space is too small for weights and gap.")
+    w_sum = sum(clean_w)
+    bounds = [(avail * cum) // w_sum for cum in accumulate(clean_w, initial=0)]
+    return [
+        (Length(start + a + idx * g), Length(b - a)) for idx, (a, b) in enumerate(pairwise(bounds))
+    ]
 
 
 # ======================================================================
@@ -120,8 +119,8 @@ class BoundingBox:
     height: Length
 
     def __post_init__(self) -> None:
-        for val, lo in ((self.left, 0), (self.top, 0), (self.width, 1), (self.height, 1)):
-            _emu(val, min_val=lo)
+        for name, lo in (("left", 0), ("top", 0), ("width", 1), ("height", 1)):
+            object.__setattr__(self, name, Length(_int(getattr(self, name), lo)))
 
     @property
     def right(self) -> Length:
@@ -134,17 +133,17 @@ class BoundingBox:
     def inset(self, pad_x: Length | tuple[Length, Length], pad_y: Length) -> BoundingBox:
         """Create an inner bounding box reduced by padding, failing fast if padding exceeds bounds."""
         pad_l, pad_r = _pad_pair(pad_x)
-        py = _emu(pad_y, min_val=0)
+        py = _int(pad_y)
         return BoundingBox(
-            Length(int(self.left) + int(pad_l)),
-            Length(int(self.top) + py),
-            Length(int(self.width) - int(pad_l) - int(pad_r)),
-            Length(int(self.height) - py * 2),
+            Length(self.left + pad_l),
+            Length(self.top + py),
+            Length(self.width - pad_l - pad_r),
+            Length(self.height - py * 2),
         )
 
     def split_horizontal_left(self, width: Length, gap: Length) -> tuple[BoundingBox, BoundingBox]:
         """Split horizontally with a fixed-width left pane."""
-        off = _emu(width, min_val=1) + _emu(gap, min_val=0)
+        off = _int(width, 1) + _int(gap)
         return (
             BoundingBox(self.left, self.top, width, self.height),
             BoundingBox(Length(self.left + off), self.top, Length(self.width - off), self.height),
@@ -152,23 +151,14 @@ class BoundingBox:
 
     def split_horizontal_weights(self, weights: Sequence[int], gap_x: Length) -> list[BoundingBox]:
         """Split horizontally into proportional columns separated by gap_x."""
-        _require(
-            bool(weights)
-            and all(not isinstance(w, bool) and isinstance(w, int) and w > 0 for w in weights),
-            "split_horizontal_weights requires non-empty positive integer weights.",
-        )
-        gx = _emu(gap_x, min_val=0)
-        col_ws = _partition_emus(int(self.width), weights, gx)
-        boxes: list[BoundingBox] = []
-        x_cur = int(self.left)
-        for cw in col_ws:
-            boxes.append(BoundingBox(Length(x_cur), self.top, Length(cw), self.height))
-            x_cur += cw + gx
-        return boxes
+        return [
+            BoundingBox(x, self.top, w, self.height)
+            for x, w in _partition_spans(int(self.left), int(self.width), weights, gap_x)
+        ]
 
     def split_vertical_top(self, height: Length, gap: Length) -> tuple[BoundingBox, BoundingBox]:
         """Split vertically with a fixed-height top pane."""
-        off = _emu(height, min_val=1) + _emu(gap, min_val=0)
+        off = _int(height, 1) + _int(gap)
         return (
             BoundingBox(self.left, self.top, self.width, height),
             BoundingBox(self.left, Length(self.top + off), self.width, Length(self.height - off)),
@@ -176,40 +166,37 @@ class BoundingBox:
 
     def split_vertical_bottom(self, height: Length, gap: Length) -> tuple[BoundingBox, BoundingBox]:
         """Split vertically with a fixed-height bottom pane."""
-        return self.split_vertical_top(
-            Length(self.height - _emu(height, min_val=1) - _emu(gap, min_val=0)), gap
-        )
+        return self.split_vertical_top(Length(self.height - _int(height, 1) - _int(gap)), gap)
+
+    def split_vertical_weights(self, weights: Sequence[int], gap_y: Length) -> list[BoundingBox]:
+        """Split vertically into proportional rows separated by gap_y."""
+        return [
+            BoundingBox(self.left, y, self.width, h)
+            for y, h in _partition_spans(int(self.top), int(self.height), weights, gap_y)
+        ]
 
     def sub_grid(
         self, rows: int, cols: int, gap_x: Length, gap_y: Length | None = None
     ) -> list[BoundingBox]:
         """Compute sub-bounding boxes for a regular grid in row-major order."""
-        _int(rows, min_val=1, name="sub_grid rows")
-        _int(cols, min_val=1, name="sub_grid cols")
-        gx, gy = _emu(gap_x, min_val=0), _emu(gap_x if gap_y is None else gap_y, min_val=0)
-        col_ws = _partition_emus(int(self.width), (1,) * cols, gx)
-        row_hs = _partition_emus(int(self.height), (1,) * rows, gy)
-        boxes: list[BoundingBox] = []
-        y_cur = int(self.top)
-        for rh in row_hs:
-            x_cur = int(self.left)
-            for cw in col_ws:
-                boxes.append(BoundingBox(Length(x_cur), Length(y_cur), Length(cw), Length(rh)))
-                x_cur += cw + gx
-            y_cur += rh + gy
-        return boxes
+        gy = gap_x if gap_y is None else gap_y
+        return [
+            cell
+            for row in self.split_vertical_weights((1,) * _int(rows, 1), gy)
+            for cell in row.split_horizontal_weights((1,) * _int(cols, 1), gap_x)
+        ]
 
     def center_vertical(self, max_height: Length) -> BoundingBox:
         """Return a vertically centered sub-box clamped to at most max_height."""
-        h = Length(min(_emu(max_height, min_val=1), int(self.height)))
+        h = min(_int(max_height, 1), int(self.height))
         return BoundingBox(
-            self.left, Length(int(self.top) + (int(self.height) - int(h)) // 2), self.width, h
+            self.left, Length(self.top + (self.height - h) // 2), self.width, Length(h)
         )
 
     def align_right(self, max_width: Length) -> BoundingBox:
         """Return a right-aligned sub-box clamped to at most max_width."""
-        w = Length(min(_emu(max_width, min_val=1), int(self.width)))
-        return BoundingBox(Length(int(self.right) - int(w)), self.top, w, self.height)
+        w = min(_int(max_width, 1), int(self.width))
+        return BoundingBox(Length(self.right - w), self.top, Length(w), self.height)
 
 
 type ColorKey = Literal[
@@ -250,48 +237,27 @@ class SlideMaster:
     FOOTNOTE_GAP: Final[Length] = Inches(0.120)
     FOOTNOTE_HEIGHT: Final[Length] = Inches(0.220)
 
-    HEADER_BOX: Final[BoundingBox] = BoundingBox(
+    _FRAME_BOX: Final = BoundingBox(
         _MARGIN_X,
         MARGIN_TOP,
         Length(SLIDE_WIDTH - _MARGIN_X * 2),
-        _HEADER_HEIGHT,
+        Length(SLIDE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM),
     )
-    CONTENT_BOX: Final[BoundingBox] = BoundingBox(
-        _MARGIN_X,
-        Length(HEADER_BOX.bottom + _HEADER_BODY_GAP),
-        HEADER_BOX.width,
-        Length(
-            SLIDE_HEIGHT
-            - MARGIN_BOTTOM
-            - FOOTNOTE_HEIGHT
-            - FOOTNOTE_GAP
-            - HEADER_BOX.bottom
-            - _HEADER_BODY_GAP
-        ),
+    _HEADER_SPLIT: Final = _FRAME_BOX.split_vertical_top(_HEADER_HEIGHT, _HEADER_BODY_GAP)
+    _BODY_SPLIT: Final = _HEADER_SPLIT[1].split_vertical_bottom(FOOTNOTE_HEIGHT, FOOTNOTE_GAP)
+    _TAKEAWAY_SPLIT: Final = _BODY_SPLIT[0].split_vertical_bottom(_TAKEAWAY_HEIGHT, _TAKEAWAY_GAP)
+    _FOOTER_SPLIT: Final = _BODY_SPLIT[1].split_horizontal_left(
+        Length(_FRAME_BOX.width - _PAGE_NUMBER_WIDTH - _PAGE_NUMBER_GAP), _PAGE_NUMBER_GAP
     )
+    HEADER_BOX: Final[BoundingBox] = _HEADER_SPLIT[0]
+    CONTENT_BOX: Final[BoundingBox] = _BODY_SPLIT[0]
     FULL_CONTENT_BOX: Final[BoundingBox] = BoundingBox(
-        _MARGIN_X,
-        _COVER_MARGIN_Y,
-        CONTENT_BOX.width,
-        Length(SLIDE_HEIGHT - _COVER_MARGIN_Y * 2),
-    )
-    _TAKEAWAY_SPLIT: Final[tuple[BoundingBox, BoundingBox]] = CONTENT_BOX.split_vertical_bottom(
-        _TAKEAWAY_HEIGHT, _TAKEAWAY_GAP
+        _MARGIN_X, _COVER_MARGIN_Y, _FRAME_BOX.width, Length(SLIDE_HEIGHT - _COVER_MARGIN_Y * 2)
     )
     TAKEAWAY_CONTENT_BOX: Final[BoundingBox] = _TAKEAWAY_SPLIT[0]
     TAKEAWAY_BOX: Final[BoundingBox] = _TAKEAWAY_SPLIT[1]
-    FOOTNOTE_BOX: Final[BoundingBox] = BoundingBox(
-        _MARGIN_X,
-        Length(CONTENT_BOX.bottom + FOOTNOTE_GAP),
-        Length(CONTENT_BOX.width - _PAGE_NUMBER_WIDTH - _PAGE_NUMBER_GAP),
-        FOOTNOTE_HEIGHT,
-    )
-    PAGE_NUMBER_BOX: Final[BoundingBox] = BoundingBox(
-        Length(FOOTNOTE_BOX.right + _PAGE_NUMBER_GAP),
-        FOOTNOTE_BOX.top,
-        _PAGE_NUMBER_WIDTH,
-        FOOTNOTE_HEIGHT,
-    )
+    FOOTNOTE_BOX: Final[BoundingBox] = _FOOTER_SPLIT[0]
+    PAGE_NUMBER_BOX: Final[BoundingBox] = _FOOTER_SPLIT[1]
 
     GRID_GAP: Final[Length] = Inches(0.200)
     CARD_PADDING_X: Final[Length] = Inches(0.180)
@@ -310,6 +276,7 @@ class SlideMaster:
     BORDER_WIDTH_THIN_PT: Final[float] = 0.75
     BORDER_WIDTH_DEFAULT_PT: Final[float] = 1.0
     BORDER_WIDTH_HIGHLIGHT_PT: Final[float] = 1.5
+    BORDER_WIDTH_GAP_PT: Final[float] = ACCENT_BAR_WIDTH.pt
 
     COLORS: Final[Mapping[ColorKey, OoxmlColor]] = MappingProxyType(
         {
@@ -361,6 +328,10 @@ class SlideMaster:
     )
 
 
+if SlideMaster.COLORS.keys() != set(get_args(ColorKey.__value__)):
+    raise RuntimeError("SlideMaster.COLORS must match ColorKey literal members.")
+
+
 # ======================================================================
 # Text, Typography & Layout Observation
 # ======================================================================
@@ -383,15 +354,19 @@ class ParagraphSpec:
     is_bullet: bool = False
 
     def __post_init__(self) -> None:
-        _color_key(self.color_key, name="ParagraphSpec color_key")
+        _check_color(self.color_key)
         _require(
-            self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
+            not isinstance(self.font_pt, bool) and self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
             f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.",
         )
+        _require(
+            not (self.is_heading and self.is_bullet),
+            "ParagraphSpec cannot set both is_heading and is_bullet.",
+        )
         if self.space_after_pt is not None:
-            _finite_float(self.space_after_pt, gt_zero=False, name="ParagraphSpec space_after_pt")
+            _finite_float(self.space_after_pt)
         if self.max_lines is not None:
-            _int(self.max_lines, min_val=1, name="ParagraphSpec max_lines")
+            _int(self.max_lines, 1)
 
     @property
     def has_content(self) -> bool:
@@ -445,7 +420,7 @@ def notify_layout(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[Par
 def _split_lead_in(text: str) -> tuple[str, str] | None:
     """Split text at the earliest '：' separator when both sides are non-empty."""
     head, sep, rest = text.partition("：")
-    if not sep or not head.lstrip("• \t\u3000").strip() or not rest.strip():
+    if not sep or not head.strip() or not rest.strip():
         return None
     return head + sep, rest
 
@@ -480,13 +455,9 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
         )
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         raw_text = spec.text or ""
-        split_parts = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
-        run_parts: tuple[tuple[str, bool], ...] = (
-            ((split_parts[0], True), (split_parts[1], False))
-            if split_parts is not None
-            else ((raw_text, spec.bold),)
-        )
-        for text_part, is_bold in run_parts:
+        lead = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
+        runs = ((lead[0], True), (lead[1], False)) if lead else ((raw_text, spec.bold),)
+        for text_part, is_bold in runs:
             run = p.add_run()
             run.text = text_part
             configure_font(
@@ -520,14 +491,21 @@ class CardStyle:
     adjustment: float | None = None
 
     def __post_init__(self) -> None:
-        _color_key(self.bg_color, name="CardStyle bg_color")
-        _pad_pair(self.pad_x)
-        _emu(self.pad_y, min_val=0)
+        _check_color(self.bg_color)
+        object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
+        object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
+        if self.adjustment is not None:
+            adj = _finite_float(self.adjustment)
+            _require(
+                0.0 <= adj <= 1.0 and shape_supports_adjustment(self.shape_type),
+                f"Invalid adjustment {self.adjustment!r} for {self.shape_type!r}.",
+            )
 
 
 def _add_solid_shape(
     slide: Slide, shape_type: MSO_SHAPE, box: BoundingBox, bg_color: ColorKey
 ) -> Any:
+    _check_color(bg_color)
     shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
     shape.shadow.inherit = False
     set_solid_fill(shape.fill, SlideMaster.COLORS[bg_color])
@@ -550,8 +528,8 @@ class TableBorderSpec:
     width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
 
     def __post_init__(self) -> None:
-        _color_key(self.color, name="TableBorderSpec color")
-        _finite_float(self.width_pt, gt_zero=True, name="TableBorderSpec width_pt")
+        _check_color(self.color)
+        _finite_float(self.width_pt, gt_zero=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,9 +547,9 @@ class TableCellStyle:
 
     def __post_init__(self) -> None:
         if self.bg_color is not None:
-            _color_key(self.bg_color, name="TableCellStyle bg_color")
-        _pad_pair(self.pad_x)
-        _emu(self.pad_y, min_val=0)
+            _check_color(self.bg_color)
+        object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
+        object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
 
 
 _DEFAULT_TABLE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle()
@@ -586,7 +564,8 @@ class TableCell:
     col_span: int = 1
 
     def __post_init__(self) -> None:
-        _int(self.col_span, min_val=1, name="TableCell col_span")
+        _int(self.col_span, 1)
+        object.__setattr__(self, "specs", tuple(self.specs))
 
 
 def _border_pair(spec: TableBorderSpec | None) -> tuple[float, OoxmlColor] | None:
@@ -618,10 +597,13 @@ def _merge_border(
     return second if first is None else first
 
 
-def _normalize_table_styles(rows: Sequence[Sequence[TableCell]]) -> list[list[TableCellStyle]]:
+def _normalize_table_styles(
+    rows: Sequence[Sequence[TableCell]], num_cols: int
+) -> list[list[TableCellStyle]]:
     """Expand col_span cells and mirror shared interior borders across physical table cells."""
-    grid = [
-        [
+    grid: list[list[TableCellStyle]] = []
+    for r_idx, row in enumerate(rows):
+        expanded = [
             replace(
                 cell.style,
                 border_left=cell.style.border_left if i == 0 else None,
@@ -630,17 +612,19 @@ def _normalize_table_styles(rows: Sequence[Sequence[TableCell]]) -> list[list[Ta
             for cell in row
             for i in range(cell.col_span)
         ]
-        for row in rows
-    ]
-    num_rows, num_cols = len(grid), len(grid[0])
-    for r in range(num_rows):
+        _require(
+            len(expanded) == num_cols,
+            f"Table row {r_idx} column span ({len(expanded)}) != col_widths ({num_cols}).",
+        )
+        grid.append(expanded)
+    for r in range(len(grid)):
         for c in range(num_cols - 1):
             b = _merge_border(
                 grid[r][c].border_right, grid[r][c + 1].border_left, f"{r}:{c}|{c + 1}"
             )
             grid[r][c] = replace(grid[r][c], border_right=b)
             grid[r][c + 1] = replace(grid[r][c + 1], border_left=b)
-    for r in range(num_rows - 1):
+    for r in range(len(grid) - 1):
         for c in range(num_cols):
             b = _merge_border(
                 grid[r][c].border_bottom, grid[r + 1][c].border_top, f"{r}|{r + 1}:{c}"
@@ -650,44 +634,49 @@ def _normalize_table_styles(rows: Sequence[Sequence[TableCell]]) -> list[list[Ta
     return grid
 
 
-def _validate_table_inputs(
+type _TableCellPlan = tuple[int, int, int, tuple[ParagraphSpec, ...]]
+
+
+def _prepare_table(
     box: BoundingBox,
     rows: Sequence[Sequence[TableCell]],
     col_widths: Sequence[Length],
     row_heights: Sequence[Length],
-) -> tuple[list[int], list[int], list[list[TableCellStyle]]]:
-    """Validate table dimensions, col_span sums, box bounds, and cell padding fail-fast."""
+) -> tuple[list[list[TableCellStyle]], list[_TableCellPlan]]:
+    """Validate table geometry, normalize shared borders, and precompute layout notifications."""
     _require(bool(rows) and bool(col_widths), "Table rows and col_widths cannot be empty.")
     _require(
         len(row_heights) == len(rows),
         f"row_heights length ({len(row_heights)}) != rows ({len(rows)}).",
     )
-    num_cols = len(col_widths)
-    for r_idx, row in enumerate(rows):
-        span_sum = sum(cell.col_span for cell in row)
-        _require(
-            span_sum == num_cols,
-            f"Table row {r_idx} column span ({span_sum}) != col_widths ({num_cols}).",
-        )
-    col_emus = [_emu(w, min_val=1) for w in col_widths]
-    row_emus = [_emu(h, min_val=1) for h in row_heights]
+    col_emus = [_int(w, 1) for w in col_widths]
+    row_emus = [_int(h, 1) for h in row_heights]
     _require(
         abs(sum(col_emus) - int(box.width)) <= _EMU_TOL
         and abs(sum(row_emus) - int(box.height)) <= _EMU_TOL,
         "Table col_widths/row_heights sum must match box dimensions within 1 EMU.",
     )
-    styles = _normalize_table_styles(rows)
-    for row_cells, rh in zip(rows, row_emus, strict=True):
-        c_cur = 0
-        for cell in row_cells:
-            span_w = sum(col_emus[c_cur : c_cur + cell.col_span])
-            pad_l, pad_r = _pad_pair(cell.style.pad_x)
-            _require(
-                span_w - int(pad_l) - int(pad_r) >= 1 and rh - int(cell.style.pad_y) * 2 >= 1,
-                "Table cell box is too small for padding.",
+    styles = _normalize_table_styles(rows, len(col_widths))
+    plans: list[_TableCellPlan] = []
+    y_cur = int(box.top)
+    for r_idx, (row_cells, row_h) in enumerate(zip(rows, row_emus, strict=True)):
+        c_cur, x_cur = 0, int(box.left)
+        for cell_spec in row_cells:
+            span = cell_spec.col_span
+            if span > 1:
+                styles[r_idx][c_cur] = replace(
+                    styles[r_idx][c_cur], border_right=styles[r_idx][c_cur + span - 1].border_right
+                )
+            span_w = sum(col_emus[c_cur : c_cur + span])
+            inner = BoundingBox(Length(x_cur), Length(y_cur), Length(span_w), Length(row_h)).inset(
+                cell_spec.style.pad_x, cell_spec.style.pad_y
             )
-            c_cur += cell.col_span
-    return col_emus, row_emus, styles
+            active = notify_layout(inner, cell_spec.specs) if cell_spec.specs else ()
+            plans.append((r_idx, c_cur, span, active))
+            x_cur += span_w
+            c_cur += span
+        y_cur += row_h
+    return styles, plans
 
 
 # ======================================================================
@@ -708,15 +697,13 @@ def add_clean_slide(prs: PresentationType) -> Slide:
     layouts = prs.slide_layouts
     layout_idx = _DEFAULT_BLANK_LAYOUT_INDEX if len(layouts) > _DEFAULT_BLANK_LAYOUT_INDEX else 0
     slide: Slide = prs.slides.add_slide(layouts[layout_idx])
-    for shape in list(slide.shapes):
-        shape.element.getparent().remove(shape.element)
+    purge_slide_shapes(slide)
     return slide
 
 
 def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
     """Set the starting slide number attribute (firstSlideNum) on presentation XML."""
-    _int(first_num, min_val=0, name="first_num")
-    set_first_slide_number_xml(prs, first_num)
+    set_first_slide_number_xml(prs, _int(first_num))
 
 
 # ======================================================================
@@ -773,14 +760,14 @@ class ShapeBuilder:
         slide: Slide, box: BoundingBox, specs: Sequence[ParagraphSpec], *, style: CardStyle
     ) -> None:
         """Render a styled shape card and populate an inset paragraph stack."""
-        inner = box.inset(style.pad_x, style.pad_y)
-        active = notify_layout(inner, specs)
+        active = notify_layout(box.inset(style.pad_x, style.pad_y), specs)
         shape = _add_solid_shape(slide, style.shape_type, box, style.bg_color)
         if style.adjustment is not None:
             shape.adjustments[0] = style.adjustment
         if active:
-            tf = _init_text_frame(shape.text_frame, pad_x=style.pad_x, pad_y=style.pad_y)
-            _write_paragraphs(tf, active)
+            _write_paragraphs(
+                _init_text_frame(shape.text_frame, pad_x=style.pad_x, pad_y=style.pad_y), active
+            )
 
     @staticmethod
     def add_table(
@@ -792,7 +779,7 @@ class ShapeBuilder:
         row_heights: Sequence[Length],
     ) -> None:
         """Add a styled native OpenXML table without default theme banding and notify layout observers."""
-        col_emus, row_emus, styles = _validate_table_inputs(box, rows, col_widths, row_heights)
+        styles, plans = _prepare_table(box, rows, col_widths, row_heights)
         table = slide.shapes.add_table(
             len(rows), len(col_widths), box.left, box.top, box.width, box.height
         ).table
@@ -801,27 +788,13 @@ class ShapeBuilder:
         strip_table_style_id(table)
         for c_idx, cw in enumerate(col_widths):
             table.columns[c_idx].width = cw
-
-        y_cur = int(box.top)
-        for r_idx, (row_cells, row_styles, row_h) in enumerate(
-            zip(rows, styles, row_emus, strict=True)
-        ):
-            table.rows[r_idx].height = row_heights[r_idx]
-            c_cur, x_cur = 0, int(box.left)
-            for cell_spec in row_cells:
-                span_w = sum(col_emus[c_cur : c_cur + cell_spec.col_span])
-                if cell_spec.col_span > 1:
-                    table.cell(r_idx, c_cur).merge(
-                        table.cell(r_idx, c_cur + cell_spec.col_span - 1)
-                    )
-                if cell_spec.specs:
-                    inner = BoundingBox(
-                        Length(x_cur), Length(y_cur), Length(span_w), Length(row_h)
-                    ).inset(cell_spec.style.pad_x, cell_spec.style.pad_y)
-                    if active := notify_layout(inner, cell_spec.specs):
-                        _write_paragraphs(table.cell(r_idx, c_cur).text_frame, active)
-                x_cur += span_w
-                c_cur += cell_spec.col_span
+        for r_idx, (row_styles, rh) in enumerate(zip(styles, row_heights, strict=True)):
+            table.rows[r_idx].height = rh
             for c_idx, style in enumerate(row_styles):
                 _apply_table_cell_style(table.cell(r_idx, c_idx), style)
-            y_cur += row_h
+        for r_idx, c_cur, col_span, active in plans:
+            cell = table.cell(r_idx, c_cur)
+            if col_span > 1:
+                cell.merge(table.cell(r_idx, c_cur + col_span - 1))
+            if active:
+                _write_paragraphs(cell.text_frame, active)

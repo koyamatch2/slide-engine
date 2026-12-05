@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Length
@@ -64,76 +64,18 @@ class Core90Payload(BasePayload):
         return self
 
 
-_SAMPLE_BLOCKS: Final[tuple[dict[str, Any], ...]] = (
-    {
-        "heading": "構造課題の特定とボトルネック解消",
-        "points": [
-            "連携遅延：部門間のデータ分断が意思決定を平均3週間遅延",
-            "二重入力：手作業集計に月間1,200時間以上の工数を消費",
-        ],
-        "is_highlighted": True,
-    },
-    {
-        "heading": "データ基盤統合による意思決定迅速化",
-        "points": [
-            "即時可視化：全社共通KPI基盤により経営判断を即日化",
-            "統制強化：権限管理とデータ定義の一元化で監査対応を効率化",
-        ],
-        "is_highlighted": False,
-    },
-    {
-        "heading": "段階的移行による現場負荷の極小化",
-        "points": [
-            "先行導入：高ROI領域から段階展開し初期効果を早期創出",
-            "定着支援：業務マニュアル整備と研修で現場移行を円滑化",
-        ],
-        "is_highlighted": False,
-    },
-)
-
-
-_SPLIT_SAMPLE_BLOCKS: Final[tuple[dict[str, Any], ...]] = (
-    {
-        "heading": "構造課題の特定",
-        "points": [
-            "連携遅延：データ分断で判断が遅延",
-            "二重入力：手作業集計に工数を消費",
-        ],
-        "is_highlighted": False,
-    },
-    {
-        "heading": "統合データ基盤整備",
-        "points": [
-            "即時可視化：共通KPIをリアルタイム化",
-            "統制強化：権限一元化で監査を効率化",
-        ],
-        "is_highlighted": False,
-    },
-    {
-        "heading": "高ROI領域先行展開",
-        "points": [
-            "先行導入：優先領域から早期効果創出",
-            "定着支援：マニュアル整備で円滑移行",
-        ],
-        "is_highlighted": True,
-    },
-)
-
-
 SPEC = TemplateSpec(
     payload_type=Core90Payload,
     supports_narrow_pane=True,
     description="Structured Takeaways",
     summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目×各1〜2ポイント、単体全幅2カラム／左右分割縦積み対応)",
-    sample_payload={"blocks": list(_SAMPLE_BLOCKS)},
-    secondary_sample_payload={"blocks": list(_SPLIT_SAMPLE_BLOCKS)},
 )
 
 WIDE_COL_WEIGHTS: Final[tuple[int, int]] = (3, 7)
 WIDE_HEADING_MAX_LINES: Final[int] = 2
 POINT_MAX_LINES: Final[int] = 2
 ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
-    "bg_white", SlideMaster.ACCENT_BAR_WIDTH.pt
+    "bg_white", SlideMaster.BORDER_WIDTH_GAP_PT
 )
 
 
@@ -229,9 +171,7 @@ def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> No
         if is_full_width
         else (accent_box.width, body_box.width)
     )
-    base_h = int(box.height) // num_blocks
-    last_h = int(box.height) - base_h * (num_blocks - 1)
-    row_heights = (*(Length(base_h) for _ in range(num_blocks - 1)), Length(last_h))
+    row_heights = tuple(b.height for b in box.split_vertical_weights((1,) * num_blocks, Length(0)))
     table_rows = [
         _build_block_row(block, r_idx, num_blocks, is_full_width=is_full_width)
         for r_idx, block in enumerate(payload.blocks)

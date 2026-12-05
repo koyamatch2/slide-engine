@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -44,20 +44,11 @@ class Core01Payload(BasePayload):
     )
 
 
-_SAMPLE_CORE01: dict[str, Any] = {
-    "title": "次世代統合データ基盤刷新計画",
-    "subtitle": "中期経営計画における基幹系データベース統合設計書",
-    "presenter": "デジタル変革推進本部",
-    "date_str": "2026年11月1日  Ver.1.2",
-    "confidentiality": "社外秘 / CONFIDENTIAL",
-}
-
 SPEC = TemplateSpec(
     payload_type=Core01Payload,
     supports_split=False,
     description="Cover Slide",
     summary_ja="プレゼンテーション表紙タイトル・サブタイトル・発表者・日付・機密区分",
-    sample_payload=_SAMPLE_CORE01,
     renders_header=False,
     layout_type="cover",
 )

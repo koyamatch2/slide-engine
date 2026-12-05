@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -78,96 +78,11 @@ class Core20Payload(BasePayload):
         return self
 
 
-_SAMPLE_STEPS: Final[tuple[dict[str, Any], ...]] = (
-    {
-        "title": "準備・現状分析",
-        "period": "1〜2ヶ月目",
-        "sub_heading": "業務可視化書",
-        "points": [
-            "業務棚卸：現行プロセスの可視化と課題抽出",
-            "連携整理：対象システムとデータ要件の定義",
-            "方針合意：変革グランドデザインの承認取得",
-        ],
-    },
-    {
-        "title": "要件定義・設計",
-        "period": "3〜4ヶ月目",
-        "sub_heading": "要件定義書",
-        "points": [
-            "将来像策定：新業務フロー（To-Be）の確定",
-            "詳細設計：システム機能・データ移行の設計",
-            "効果精査：投資対効果（ROI）の最終確定",
-        ],
-    },
-    {
-        "title": "システム移行",
-        "period": "5〜7ヶ月目",
-        "sub_heading": "移行完了報告書",
-        "is_highlighted": True,
-        "points": [
-            "関門判定：業務移行判定会議の最終承認",
-            "基盤構築：新環境構築と本番データ移行完了",
-            "障害対策：移行リハーサルと切戻し訓練実施",
-        ],
-    },
-    {
-        "title": "トレーニング・導入",
-        "period": "8〜9ヶ月目",
-        "sub_heading": "導入完了報告書",
-        "points": [
-            "操作研修：全社・各拠点向けの展開教育",
-            "標準周知：業務マニュアルの整備と全社展開",
-            "初期支援：現場サポート体制の立ち上げ",
-        ],
-    },
-    {
-        "title": "定着・高度化",
-        "period": "10〜12ヶ月目",
-        "sub_heading": "評価報告書",
-        "points": [
-            "定着監視：運用モニタリングと継続改善",
-            "高度化試行：AI活用による意思決定の加速",
-            "次期計画：変革効果測定と次期施策の策定",
-        ],
-    },
-)
-
-_VARIANT_PARTIAL_STEPS: Final[dict[str, Any]] = {
-    "steps": [
-        {
-            "title": "現状調査",
-            "period": "1〜2ヶ月目",
-            "sub_heading": "調査報告書",
-            "points": [
-                "業務棚卸：現行プロセスの可視化",
-                "課題抽出：ボトルネックの特定",
-            ],
-        },
-        {
-            "title": "設計・構築",
-            "points": [
-                "要件定義：新業務フローの確定",
-                "基盤構築：クラウド環境への移行",
-            ],
-        },
-        {
-            "title": "定着・運用",
-            "sub_heading": "運用手順書",
-            "points": [
-                "展開研修：現場担当者への教育",
-                "定常監視：KPI達成状況の追跡",
-            ],
-        },
-    ],
-}
-
 SPEC = TemplateSpec(
     payload_type=Core20Payload,
     supports_split=False,
     description="Process Flow",
     summary_ja="時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列)",
-    sample_payload={"steps": list(_SAMPLE_STEPS)},
-    variant_payloads=(_VARIANT_PARTIAL_STEPS,),
 )
 
 STEP_GAP_X: Final[Length] = Inches(0.140)

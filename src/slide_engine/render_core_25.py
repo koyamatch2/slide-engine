@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any, Final, Self
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Self
 
-from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field, PositiveInt, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -143,148 +144,11 @@ class Core25Payload(BasePayload):
         return self
 
 
-_SAMPLE_CORE25: dict[str, Any] = {
-    "track_header": "領域 / テーマ",
-    "highlight_legend": "重点施策・クリティカルパス",
-    "periods": ["FY26上期", "FY26下期", "FY27上期", "FY27下期", "FY28上期", "FY28下期"],
-    "tracks": [
-        {
-            "name": "データ基盤刷新",
-            "subtitle": "IT基盤部",
-            "items": [
-                {"label": "要件定義", "start_period": 1, "end_period": 1, "is_highlighted": False},
-                {
-                    "label": "クラウド統合基盤の構築・移行",
-                    "start_period": 2,
-                    "end_period": 4,
-                    "is_highlighted": True,
-                },
-                {
-                    "label": "全社運用最適化",
-                    "start_period": 5,
-                    "end_period": 6,
-                    "is_highlighted": False,
-                },
-            ],
-        },
-        {
-            "name": "データ統制整備",
-            "subtitle": "データ推進室",
-            "items": [
-                {
-                    "label": "標準ルール策定",
-                    "start_period": 1,
-                    "end_period": 2,
-                    "is_highlighted": False,
-                },
-                {
-                    "label": "データカタログ全社展開",
-                    "start_period": 3,
-                    "end_period": 5,
-                    "is_highlighted": False,
-                },
-            ],
-        },
-        {
-            "name": "業務アプリ連携",
-            "subtitle": "業務システム部",
-            "items": [
-                {"label": "現行棚卸", "start_period": 1, "end_period": 1, "is_highlighted": False},
-                {
-                    "label": "基幹API連携開発",
-                    "start_period": 2,
-                    "end_period": 3,
-                    "is_highlighted": False,
-                },
-                {
-                    "label": "段階カットオーバー",
-                    "start_period": 4,
-                    "end_period": 6,
-                    "is_highlighted": True,
-                },
-            ],
-        },
-        {
-            "name": "AI活用基盤構築",
-            "subtitle": "AI推進部",
-            "items": [
-                {"label": "PoC検証", "start_period": 2, "end_period": 2, "is_highlighted": False},
-                {
-                    "label": "業務AIエージェント本番展開",
-                    "start_period": 3,
-                    "end_period": 6,
-                    "is_highlighted": False,
-                },
-            ],
-        },
-        {
-            "name": "組織・人材育成",
-            "subtitle": "人事・教育部門",
-            "items": [
-                {"label": "体制発足", "start_period": 1, "end_period": 1, "is_highlighted": False},
-                {
-                    "label": "育成計画策定",
-                    "start_period": 2,
-                    "end_period": 3,
-                    "is_highlighted": False,
-                },
-                {
-                    "label": "内製化研修展開",
-                    "start_period": 4,
-                    "end_period": 5,
-                    "is_highlighted": False,
-                },
-                {"label": "自走移行", "start_period": 6, "end_period": 6, "is_highlighted": False},
-            ],
-        },
-    ],
-    "milestones": [
-        {"label": "基盤設計承認", "period": 2},
-        {"label": "移行判定会議", "period": 4},
-        {"label": "全社本番稼働", "period": 6},
-    ],
-}
-
-_VARIANT_MILESTONE_BOUNDARIES: dict[str, Any] = {
-    "periods": ["Q1", "Q2", "Q3", "Q4"],
-    "tracks": [
-        {
-            "name": "基盤整備",
-            "subtitle": "IT基盤部",
-            "items": [
-                {"label": "要件定義", "start_period": 1, "end_period": 1},
-                {"label": "構築移行", "start_period": 2, "end_period": 4, "is_highlighted": True},
-            ],
-        },
-        {
-            "name": "業務標準化",
-            "items": [
-                {"label": "業務整理", "start_period": 1, "end_period": 2},
-                {"label": "運用展開", "start_period": 3, "end_period": 4},
-            ],
-        },
-        {
-            "name": "人材育成",
-            "items": [
-                {"label": "研修設計", "start_period": 2, "end_period": 2},
-                {"label": "全社教育", "start_period": 3, "end_period": 4},
-            ],
-        },
-    ],
-    "milestones": [
-        {"label": "計画承認", "period": 1},
-        {"label": "設計確定", "period": 2},
-        {"label": "本番稼働", "period": 4},
-    ],
-}
-
 SPEC = TemplateSpec(
     payload_type=Core25Payload,
     supports_split=False,
     description="Timeline / Roadmap",
     summary_ja="横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行、任意のマイルストーン行・領域補足・強調凡例対応)",
-    sample_payload=_SAMPLE_CORE25,
-    variant_payloads=(_VARIANT_MILESTONE_BOUNDARIES,),
 )
 
 TRACK_LABEL_WIDTH: Final[Length] = Inches(2.200)
@@ -294,44 +158,68 @@ MILESTONE_ROW_HEIGHT: Final[Length] = Inches(0.480)
 LEGEND_HEIGHT: Final[Length] = Inches(0.240)
 LEGEND_LABEL_WIDTH: Final[Length] = Inches(3.600)
 SWATCH_SIZE: Final[Length] = Inches(0.110)
-_HALF_DIVISOR: Final[int] = 2
 TRACK_NAME_MAX_LINES: Final[int] = 2
 BAR_MAX_LINES: Final[int] = 2
 MILESTONE_MAX_LINES: Final[int] = 2
 
 ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
-    "bg_white", SlideMaster.ACCENT_BAR_WIDTH.pt
+    "bg_white", SlideMaster.BORDER_WIDTH_GAP_PT
 )
 COL_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "bg_white", SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
 )
-TRACK_ACCENT_BORDER: Final[TableBorderSpec] = TableBorderSpec(
-    "primary", SlideMaster.ACCENT_BAR_WIDTH.pt
+_SLOT_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="bg_light",
+    border_top=ROW_SEP_BORDER,
+    border_left=COL_SEP_BORDER,
+    pad_x=BAR_TEXT_PAD_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
 )
-MILESTONE_ACCENT_BORDER: Final[TableBorderSpec] = TableBorderSpec(
-    "accent", SlideMaster.ACCENT_BAR_WIDTH.pt
+_LABEL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="bg_light",
+    border_top=ROW_SEP_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+)
+CORNER_HEADER_STYLES: Final[Mapping[bool, TableCellStyle]] = MappingProxyType(
+    {
+        has_hdr: TableCellStyle(
+            bg_color="bg_light" if has_hdr else None,
+            pad_x=BAR_TEXT_PAD_X,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+        )
+        for has_hdr in (False, True)
+    }
+)
+PERIOD_HEADER_STYLE: Final[TableCellStyle] = replace(
+    _SLOT_STYLE, bg_color="primary", border_top=None
+)
+TRACK_LABEL_STYLE: Final[TableCellStyle] = replace(
+    _LABEL_STYLE, border_left=TableBorderSpec("primary", SlideMaster.ACCENT_BAR_WIDTH.pt)
+)
+EMPTY_SLOT_CELL: Final[TableCell] = TableCell((), _SLOT_STYLE)
+BAR_CELL_STYLES: Final[Mapping[bool, TableCellStyle]] = MappingProxyType(
+    {hl: replace(_SLOT_STYLE, bg_color="accent" if hl else "secondary") for hl in (False, True)}
+)
+MILESTONE_LABEL_CELL: Final[TableCell] = TableCell(
+    (
+        ParagraphSpec(
+            "マイルストーン", SlideMaster.FONT_PT_CAPTION, "accent", bold=True, is_heading=True
+        ),
+    ),
+    replace(_LABEL_STYLE, border_left=TableBorderSpec("accent", SlideMaster.ACCENT_BAR_WIDTH.pt)),
+)
+MILESTONE_CELL_STYLE: Final[TableCellStyle] = replace(_SLOT_STYLE, bg_color="accent_bg")
+EMPTY_MILESTONE_CELL: Final[TableCell] = TableCell(
+    (), replace(_SLOT_STYLE, bg_color=None, pad_x=Length(0), pad_y=Length(0))
 )
 
 
 def _render_highlight_legend(slide: Slide, legend_box: BoundingBox, legend_text: str) -> None:
     """Render flush-left highlight swatch and legend label above the period header."""
-    swatch_top = Length(
-        int(legend_box.top) + (int(legend_box.height) - int(SWATCH_SIZE)) // _HALF_DIVISOR
-    )
-    ShapeBuilder.add_rect(
-        slide,
-        BoundingBox(legend_box.left, swatch_top, SWATCH_SIZE, SWATCH_SIZE),
-        "accent",
-    )
-    label_left = Length(
-        int(legend_box.left) + int(SWATCH_SIZE) + int(SlideMaster.HEADER_BAND_PAD_Y)
-    )
-    label_box = BoundingBox(
-        label_left,
-        legend_box.top,
-        LEGEND_LABEL_WIDTH,
-        legend_box.height,
-    )
+    swatch_col, rest = legend_box.split_horizontal_left(SWATCH_SIZE, SlideMaster.HEADER_BAND_PAD_Y)
+    ShapeBuilder.add_rect(slide, swatch_col.center_vertical(SWATCH_SIZE), "accent")
+    label_box, _ = rest.split_horizontal_left(LEGEND_LABEL_WIDTH, Length(0))
     ShapeBuilder.add_textbox(
         slide,
         label_box,
@@ -348,41 +236,17 @@ def _render_highlight_legend(slide: Slide, legend_box: BoundingBox, legend_text:
 
 def _build_header_row(track_header: str | None, periods: Sequence[str]) -> list[TableCell]:
     """Build native table header row with optional corner title and period columns."""
-    num_periods = len(periods)
-    corner_style = TableCellStyle(
-        bg_color="bg_light" if track_header is not None else None,
-        border_bottom=ROW_SEP_BORDER,
-        border_right=COL_SEP_BORDER,
-        pad_x=BAR_TEXT_PAD_X,
-        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    corner_spec = ParagraphSpec(
+        track_header,
+        SlideMaster.FONT_PT_LABEL,
+        "text_muted",
+        bold=True,
+        alignment=PP_ALIGN.CENTER,
+        is_heading=True,
     )
-    corner_specs: tuple[ParagraphSpec, ...] = (
-        (
-            ParagraphSpec(
-                track_header,
-                SlideMaster.FONT_PT_LABEL,
-                "text_muted",
-                bold=True,
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
-            ),
-        )
-        if track_header is not None
-        else ()
-    )
-    cells: list[TableCell] = [TableCell(corner_specs, corner_style)]
-    for idx, label in enumerate(periods):
-        period_style = TableCellStyle(
-            bg_color="primary",
-            border_bottom=ROW_SEP_BORDER,
-            border_left=COL_SEP_BORDER,
-            border_right=COL_SEP_BORDER if idx < num_periods - 1 else None,
-            pad_x=BAR_TEXT_PAD_X,
-            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-            vertical_anchor=MSO_ANCHOR.MIDDLE,
-        )
-        cells.append(
+    return [
+        TableCell((corner_spec,), CORNER_HEADER_STYLES[track_header is not None]),
+        *(
             TableCell(
                 (
                     ParagraphSpec(
@@ -394,64 +258,16 @@ def _build_header_row(track_header: str | None, periods: Sequence[str]) -> list[
                         is_heading=True,
                     ),
                 ),
-                period_style,
+                PERIOD_HEADER_STYLE,
             )
-        )
-    return cells
+            for label in periods
+        ),
+    ]
 
 
-def _empty_slot_cell(
-    period_idx: int, num_periods: int, bottom_border: TableBorderSpec | None
-) -> TableCell:
-    """Build a single unscheduled swimlane cell for period_idx."""
-    style = TableCellStyle(
-        bg_color="bg_light",
-        border_top=ROW_SEP_BORDER,
-        border_bottom=bottom_border,
-        border_left=COL_SEP_BORDER,
-        border_right=COL_SEP_BORDER if period_idx < num_periods else None,
-        pad_x=BAR_TEXT_PAD_X,
-        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
-    )
-    return TableCell((), style)
-
-
-def _schedule_bar_cell(
-    item: RoadmapItem, num_periods: int, bottom_border: TableBorderSpec | None
-) -> TableCell:
-    """Build a horizontally spanned schedule bar cell inside the roadmap table."""
-    bg_color: ColorKey = "accent" if item.is_highlighted else "secondary"
-    style = TableCellStyle(
-        bg_color=bg_color,
-        border_top=ROW_SEP_BORDER,
-        border_bottom=bottom_border,
-        border_left=COL_SEP_BORDER,
-        border_right=COL_SEP_BORDER if item.end_period < num_periods else None,
-        pad_x=BAR_TEXT_PAD_X,
-        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
-    )
-    spec = ParagraphSpec(
-        item.label,
-        SlideMaster.FONT_PT_LABEL,
-        "text_light",
-        bold=True,
-        alignment=PP_ALIGN.CENTER,
-        max_lines=BAR_MAX_LINES,
-    )
-    return TableCell((spec,), style, col_span=item.end_period - item.start_period + 1)
-
-
-def _build_track_row(
-    track: RoadmapTrack,
-    num_periods: int,
-    *,
-    is_last_row: bool,
-) -> list[TableCell]:
+def _build_track_row(track: RoadmapTrack, num_periods: int) -> list[TableCell]:
     """Build one workstream label cell followed by merged bar and swimlane cells."""
-    bottom_border = None if is_last_row else ROW_SEP_BORDER
-    label_specs: list[ParagraphSpec] = [
+    label_specs = (
         ParagraphSpec(
             track.name,
             SlideMaster.FONT_PT_LABEL,
@@ -461,37 +277,34 @@ def _build_track_row(
             max_lines=TRACK_NAME_MAX_LINES,
             is_heading=True,
         ),
-    ]
-    if track.subtitle is not None:
-        label_specs.append(
-            ParagraphSpec(
-                track.subtitle,
-                SlideMaster.FONT_PT_CAPTION,
-                "text_muted",
-                max_lines=1,
-            )
-        )
-    label_style = TableCellStyle(
-        bg_color="bg_light",
-        border_top=ROW_SEP_BORDER,
-        border_bottom=bottom_border,
-        border_left=TRACK_ACCENT_BORDER,
-        border_right=COL_SEP_BORDER,
-        pad_x=SlideMaster.CARD_PADDING_X,
-        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
+        ParagraphSpec(
+            track.subtitle,
+            SlideMaster.FONT_PT_CAPTION,
+            "text_muted",
+            max_lines=1,
+        ),
     )
-    cells: list[TableCell] = [TableCell(label_specs, label_style)]
+    cells: list[TableCell] = [TableCell(label_specs, TRACK_LABEL_STYLE)]
     cursor = 1
     for item in sorted(track.items, key=lambda it: it.start_period):
-        while cursor < item.start_period:
-            cells.append(_empty_slot_cell(cursor, num_periods, bottom_border))
-            cursor += 1
-        cells.append(_schedule_bar_cell(item, num_periods, bottom_border))
+        cells.extend((EMPTY_SLOT_CELL,) * (item.start_period - cursor))
+        bar_spec = ParagraphSpec(
+            item.label,
+            SlideMaster.FONT_PT_LABEL,
+            "text_light",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            max_lines=BAR_MAX_LINES,
+        )
+        cells.append(
+            TableCell(
+                (bar_spec,),
+                BAR_CELL_STYLES[item.is_highlighted],
+                col_span=item.end_period - item.start_period + 1,
+            )
+        )
         cursor = item.end_period + 1
-    while cursor <= num_periods:
-        cells.append(_empty_slot_cell(cursor, num_periods, bottom_border))
-        cursor += 1
+    cells.extend((EMPTY_SLOT_CELL,) * (num_periods - cursor + 1))
     return cells
 
 
@@ -500,71 +313,27 @@ def _build_milestone_row(
 ) -> list[TableCell]:
     """Build bottom milestone gate row aligned to discrete period columns."""
     ms_by_period = {ms.period: ms for ms in milestones}
-    label_style = TableCellStyle(
-        bg_color="bg_light",
-        border_top=ROW_SEP_BORDER,
-        border_bottom=None,
-        border_left=MILESTONE_ACCENT_BORDER,
-        border_right=COL_SEP_BORDER,
-        pad_x=SlideMaster.CARD_PADDING_X,
-        pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-        vertical_anchor=MSO_ANCHOR.MIDDLE,
-    )
-    cells: list[TableCell] = [
-        TableCell(
-            (
-                ParagraphSpec(
-                    "マイルストーン",
-                    SlideMaster.FONT_PT_CAPTION,
-                    "accent",
-                    bold=True,
-                    is_heading=True,
-                ),
-            ),
-            label_style,
-        )
-    ]
-    for period_idx in range(1, num_periods + 1):
-        right_border = COL_SEP_BORDER if period_idx < num_periods else None
-        if (ms := ms_by_period.get(period_idx)) is not None:
-            ms_style = TableCellStyle(
-                bg_color="accent_bg",
-                border_top=ROW_SEP_BORDER,
-                border_bottom=None,
-                border_left=COL_SEP_BORDER,
-                border_right=right_border,
-                pad_x=BAR_TEXT_PAD_X,
-                pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-            )
-            cells.append(
-                TableCell(
-                    (
-                        ParagraphSpec(
-                            f"◆ {ms.label}",
-                            SlideMaster.FONT_PT_CAPTION,
-                            "accent",
-                            bold=True,
-                            alignment=PP_ALIGN.CENTER,
-                            max_lines=MILESTONE_MAX_LINES,
-                        ),
+    return [
+        MILESTONE_LABEL_CELL,
+        *(
+            TableCell(
+                (
+                    ParagraphSpec(
+                        f"◆ {ms.label}",
+                        SlideMaster.FONT_PT_CAPTION,
+                        "accent",
+                        bold=True,
+                        alignment=PP_ALIGN.CENTER,
+                        max_lines=MILESTONE_MAX_LINES,
                     ),
-                    ms_style,
-                )
+                ),
+                MILESTONE_CELL_STYLE,
             )
-        else:
-            empty_style = TableCellStyle(
-                bg_color=None,
-                border_top=ROW_SEP_BORDER,
-                border_bottom=None,
-                border_left=COL_SEP_BORDER,
-                border_right=right_border,
-                pad_x=Length(0),
-                pad_y=Length(0),
-                vertical_anchor=MSO_ANCHOR.MIDDLE,
-            )
-            cells.append(TableCell((), empty_style))
-    return cells
+            if (ms := ms_by_period.get(period_idx)) is not None
+            else EMPTY_MILESTONE_CELL
+            for period_idx in range(1, num_periods + 1)
+        ),
+    ]
 
 
 def render_core_25(slide: Slide, payload: Core25Payload, box: BoundingBox) -> None:
@@ -599,10 +368,12 @@ def render_core_25(slide: Slide, payload: Core25Payload, box: BoundingBox) -> No
     col_widths = (TRACK_LABEL_WIDTH, *(col.width for col in period_cols))
 
     header_h = SlideMaster.HEADER_BAND_HEIGHT
-    avail_tracks_h = int(table_box.height) - int(header_h) - milestone_h
-    base_track_h = avail_tracks_h // num_tracks
-    last_track_h = avail_tracks_h - base_track_h * (num_tracks - 1)
-    track_heights = (*(Length(base_track_h) for _ in range(num_tracks - 1)), Length(last_track_h))
+    _, tracks_box = table_box.split_vertical_top(header_h, Length(0))
+    if has_milestones:
+        tracks_box, _ = tracks_box.split_vertical_bottom(MILESTONE_ROW_HEIGHT, Length(0))
+    track_heights = tuple(
+        b.height for b in tracks_box.split_vertical_weights((1,) * num_tracks, Length(0))
+    )
     row_heights: tuple[Length, ...] = (
         (header_h, *track_heights, MILESTONE_ROW_HEIGHT)
         if has_milestones
@@ -611,14 +382,7 @@ def render_core_25(slide: Slide, payload: Core25Payload, box: BoundingBox) -> No
 
     table_rows: list[list[TableCell]] = [
         _build_header_row(payload.track_header, payload.periods),
-        *[
-            _build_track_row(
-                track,
-                num_periods,
-                is_last_row=(not has_milestones and idx == num_tracks - 1),
-            )
-            for idx, track in enumerate(payload.tracks)
-        ],
+        *(_build_track_row(track, num_periods) for track in payload.tracks),
     ]
     if payload.milestones is not None:
         table_rows.append(_build_milestone_row(payload.milestones, num_periods))

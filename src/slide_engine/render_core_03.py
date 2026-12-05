@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -65,55 +65,11 @@ class Core03Payload(BasePayload):
         return self
 
 
-def _pillar_sample(num_pillars: int) -> dict[str, Any]:
-    titles = (
-        "業務プロセスの徹底的な自動化",
-        "顧客接点デジタル化と新体験創出",
-        "データ・AI基盤の統合と活用",
-        "DX人材育成と組織変革・体制",
-    )
-    points_grid = (
-        (
-            "RPA/AI導入：定型業務の自動化により年間10万時間の創出を目指す",
-            "ペーパーレス：ペーパーレス化率100%を全社規模で推進する",
-            "業務可視化：ワークフローの全面デジタル化で意思決定を迅速化",
-        ),
-        (
-            "オンライン移行：既存の対面サービスをオンラインへ全面的に移行",
-            "UX/UI刷新：顧客ニーズを反映したモバイルアプリUIを全面的に刷新",
-            "データ駆動：データ分析に基づいた個別最適な提案・マーケティングを実施",
-        ),
-        (
-            "基盤統合：部門ごとのデータサイロを解消し共通データ基盤を構築",
-            "セキュリティ：ゼロトラスト環境の構築でデータ安全性を確保",
-            "クラウド移行：オンプレ環境からの移行により運用コストを低減",
-        ),
-        (
-            "人材育成：全社員向けのDX研修とリスキリングを全社で推進",
-            "組織変革：内製化開発体制の構築と俊敏なチーム編成を行う",
-            "変革浸透：全社的な変革マインドの醸成とDXプロジェクトの加速",
-        ),
-    )
-    return {
-        "pillars": [
-            {
-                "title": titles[i],
-                "points": list(points_grid[i]),
-                "is_highlighted": i == 1,
-            }
-            for i in range(num_pillars)
-        ],
-    }
-
-
-_SAMPLE_CORE03 = _pillar_sample(4)
-
 SPEC = TemplateSpec(
     payload_type=Core03Payload,
     supports_split=False,
     description="Parallel Pillars",
     summary_ja="時系列・評価軸なしで共通テーマを2〜4本の対等なMECE柱へ横並列分解 (単体全幅専用・各1〜3ポイント・番号/バッジ禁止)",
-    sample_payload=_SAMPLE_CORE03,
 )
 
 

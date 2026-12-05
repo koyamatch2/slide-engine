@@ -1,0 +1,169 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-60",
+      "title": "中期DX計画の主要経営KPI見通し（FY26見込）",
+      "lead": "主力クラウドの伸長で連結売上482.5億円を達成する見込み。初年度は移行投資で一時減益となるが低解約率を維持する。",
+      "footnote": "出典：経営企画部・財務統括部 FY26通期見込サマリー（2026年11月） [CORE-60]",
+      "payload": {
+        "metrics": [
+          {
+            "label": "連結売上高（FY26見込）",
+            "value": "482.5",
+            "unit": "億円",
+            "trend": "前年比 +12.2%",
+            "is_positive": true,
+            "note": "主力事業牽引：統合クラウド契約の大口採用が進み期初計画を上回る進捗"
+          },
+          {
+            "label": "初年度ネット投資負担",
+            "value": "-2.8",
+            "unit": "億円",
+            "trend": "先行投資計上期",
+            "is_positive": false,
+            "note": "一時移行費用：共通レイク構築と並行稼働費の計上により初年度のみ減益要因"
+          },
+          {
+            "label": "エンタープライズ解約率",
+            "value": "1.2",
+            "unit": "%",
+            "trend": "前期比 横ばい維持",
+            "is_positive": null,
+            "note": "安定基盤維持：システム移行期間中も専任CSM伴走により低解約率を堅持"
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "基盤刷新前後の運用KPI対比（現状 vs FY28目標）",
+      "lead": "現状の遅延・高コスト体質（左：赤強調）から、FY28には即日集計・保守費40%減の高効率体質（右）へ転換する。",
+      "footnote": "出典：全社DX推進PMO 業務改革KPI定義書（FY26現状 vs FY28目標） [CORE-60×CORE-60 50:50]",
+      "payload": {
+        "metrics": [
+          {
+            "label": "現状：経営集計日数",
+            "value": "15",
+            "unit": "日",
+            "trend": "3週間遅延",
+            "is_positive": false,
+            "note": "手動転記依存：6基幹の個別出力と突合が遅延"
+          },
+          {
+            "label": "現状：年間保守費",
+            "value": "3.8",
+            "unit": "億円",
+            "trend": "予算の70%",
+            "is_positive": false,
+            "note": "老朽化維持：オンプレ個別保守が予算を圧迫"
+          },
+          {
+            "label": "現状：手作業集計",
+            "value": "1,200",
+            "unit": "h",
+            "trend": "月間発生工数",
+            "is_positive": null,
+            "note": "二重入力常態化：拠点別のExcel加工に消費"
+          }
+        ]
+      },
+      "right_template_id": "CORE-60",
+      "right_payload": {
+        "metrics": [
+          {
+            "label": "目標：経営集計日数",
+            "value": "1",
+            "unit": "日",
+            "trend": "15日→即日",
+            "is_positive": true,
+            "note": "共通レイク直結：全社KPIを日次で自動算出"
+          },
+          {
+            "label": "目標：年間保守費",
+            "value": "2.1",
+            "unit": "億円",
+            "trend": "現行比-40%",
+            "is_positive": true,
+            "note": "旧4系統廃止：マネージド化で固定費を圧縮"
+          },
+          {
+            "label": "目標：手作業集計",
+            "value": "190",
+            "unit": "h",
+            "trend": "現行比-84%",
+            "is_positive": true,
+            "note": "API自動同期：例外監査のみに工数を限定"
+          }
+        ]
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "投資採算サマリー：経営会議の意思決定アンカー指標",
+      "lead": "初期投資8.0億円に対する投資回収期間は1.4年、3年累計ROIは3.25倍と全社投資基準（回収2.5年以内）を大幅に上回る。 [CORE-60]",
+      "payload": {
+        "metrics": [
+          {
+            "label": "投資回収期間（Payback Period）",
+            "value": "1.4y",
+            "note": "早期黒字化：FY26下期のCRM先行稼働により2年目上期に累計投資を回収完了"
+          },
+          {
+            "label": "3ヶ年累計投資対効果（ROI倍率）",
+            "value": "3.25x",
+            "note": "高収益創出：初期投資8.0億円に対し3年累計で+26.0億円のネット利益改善を実現"
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "CRM先行パイロットの定量成果と全社展開に向けた示唆",
+      "lead": "首都圏での先行検証により商談成約率+14pt・見積作成時間65%短縮を実証し、来期からの全拠点展開の確度を高めた。",
+      "footnote": "出典：営業推進部 CRM先行パイロット効果測定（FY26上期・n=85名） [CORE-60×CORE-90 60:40]",
+      "payload": {
+        "metrics": [
+          {
+            "label": "大型案件の商談成約率",
+            "value": "38.0",
+            "unit": "%",
+            "trend": "導入前+14pt",
+            "is_positive": true,
+            "note": "統合履歴活用：過去事例とROI試算の即時提示が奏功"
+          },
+          {
+            "label": "1件あたり見積作成時間",
+            "value": "25",
+            "unit": "min",
+            "trend": "導入前-65%",
+            "is_positive": true,
+            "note": "AI自動下書き：構成チェックと価格承認の自動化で短縮"
+          }
+        ]
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "成功要因：UI入力標準化",
+            "points": [
+              "入力半減：必須8項目へ厳選し現場定着",
+              "即時還元：営業自身の週報作成が自動化"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "横展開：全国拠点へ適用",
+            "points": [
+              "推進役派遣：首都圏リーダーが研修支援",
+              "指標連動：成約率と入力率を拠点KPI化"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    }
+  ]
+}

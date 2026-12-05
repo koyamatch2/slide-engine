@@ -8,7 +8,7 @@
 
 ### 4層分離と単方向 DAG・OCP
 1. **第1層 SSOT (`_ooxml.py`, `core_base.py`, `core_charts.py`, `models.py`, `render_core_*.py`)**: `_ooxml.py`（OOXML 低レベル操作の腐敗防止層）、`SlideMaster`（寸法・余白・色・固定フォント）と汎用図形・表プリミティブ（`core_base.py`）、ネイティブチャート描画・検証サブシステム（`core_charts.py`）、プラグイン基底契約（`models.py`）、および各テンプレートの自己完結定義を保持する。
-2. **第2層 Build-time 逆算 (`devtools.py`)**: `observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期する。
+2. **第2層 Build-time 逆算 (`devtools.py`, `examples/core_*.json`)**: 単一フォルダ `examples/` 配下のテンプレート別サンプルデック JSON（`examples/core_*.json`）を本番同一の `PresentationDeck.model_validate_json` で読み込み、`observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期する。
 3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、上限文字数内に要約した構造化 JSON を出力する。
 4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。
 - **DAG 原則**: 依存方向は `_ooxml ← core_base ← core_charts` および `(core_base, core_charts, models) ← render_core_* ← controller ← __main__ / devtools` に厳格固定する（`_ooxml` への直接参照は `core_base` と `core_charts` に限定し、`controller` から `core_charts` への依存およびテンプレート間の横参照を禁ずる）。
@@ -34,20 +34,20 @@
    - 複数箇所の重複ロジックは汎用ヘルパーへ統合して SSOT 化する。責務の境界を伴わない無意味なバケツリレー分割や、未発生ケースへの先行回避コード（YAGNI 違反）を禁ずる（観測と判定の分離、AST・要素種別ごとの分割、`parametrize` による展開はこれに該当しない）。
    - 容量破綻を最小値クランプ等で隠蔽せず、破綻時は即座に例外送出する。
 2. **Step 2（宣言的制約で吸収）**
-   - テンプレート固有の相関制約は `render_core_XX.py` の `@model_validator` と `SPEC` サンプル値で完結させ、`tests/` へ個別検証を持ち込まない。
+   - テンプレート固有の相関制約は `render_core_XX.py` の `@model_validator` と `examples/core_XX.json` のサンプル値で完結させ、`tests/` へ個別検証を持ち込まない。
 3. **Step 3（創発的性質と基盤境界契約のみ `tests/` へ）**
    - 本番コードに入れない全体整合性（幾何包含・非重複、フォント不変性、逆算単調性、ゼロドリフト）と基盤層公開 API の Fail-Fast 契約のみを `tests/` で検証する。
 
 ---
 
-## 3. テンプレート開発契約（`src/slide_engine/render_core_XX.py`）
+## 3. テンプレート開発契約（`src/slide_engine/render_core_XX.py` / `examples/core_XX.json`）
 
-- **1ファイル完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` 1ファイル＋`python -m slide_engine.devtools` 実行で完結させる。基盤層（`_ooxml.py` / `core_base.py` / `core_charts.py` / `models.py` / `controller.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `core_charts.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
+- **自己完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` と `examples/core_<正の整数>.json` の対＋`python -m slide_engine.devtools` 実行で完結させる。本番コード（`src/slide_engine/`）へのサンプルデータのハードコードは禁ずる。基盤層（`_ooxml.py` / `core_base.py` / `core_charts.py` / `models.py` / `controller.py` / `devtools.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `core_charts.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
 - **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py`、`src/slide_engine/core_charts.py` および `src/slide_engine/models.py` の実装を直接参照すること。
 - **最小契約**:
-  - `render_core_<正の整数>.py` の数値 ID は既存テンプレートと重複させない（ゼロ埋めの有無が異なる `01` と `1` の併存も禁止）。
+  - `render_core_<正の整数>.py` および `examples/core_<正の整数>.json` の数値 ID は 1 対 1 で対応させ、既存テンプレートと重複させない（ゼロ埋めの有無が異なる `01` と `1` の併存も禁止）。
   - ペイロードは `BasePayload`、文字列は `SafeText` を使用し、`SPEC = TemplateSpec(...)` と `render_core_<数値>(slide, payload, box) -> None` を定義する。
-  - `sample_payload` および `secondary_sample_payload` は、各配置モードにおける最小枠のワーストケース（最大要素数・最小期間スパン・最多系列数等）で構成する。
+  - `examples/core_<数値>.json` は本番同一の `PresentationDeck`（`{"slides": [...]}`）形式とし、全テンプレート共通の一貫したストーリーのもと、先頭スライドに単体配置の最小枠ワーストケース（最大要素数・最小期間スパン・最多系列数等）、続けて左右分割・任意項目有無・要素数境界等の全パターンケースを網羅する。
   - 共通の寸法・余白・色・フォントサイズは `SlideMaster` 定数と `ColorKey` を参照し、テンプレート固有の局所ジオメトリ寸法のみモジュール先頭の `Final[Length]` 定数として定義する（インラインのマジックナンバーや `Length` への `Inches()` 二重スケーリングは禁止）。
   - 図形・テキスト・表の描画は `ShapeBuilder` プリミティブ経由、ネイティブチャートの描画は `add_chart()` 経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
 

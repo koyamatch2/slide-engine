@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Length
@@ -78,38 +78,10 @@ class Core60Payload(BasePayload):
     )
 
 
-_KPI_METRICS: list[dict[str, Any]] = [
-    {
-        "label": "連結売上高",
-        "value": "482.5",
-        "unit": "億円",
-        "trend": "前年比 +12.4%",
-        "is_positive": True,
-        "note": "大型案件獲得：クラウド主力製品が牽引し、全社売上目標を上回る進捗",
-    },
-    {
-        "label": "営業利益",
-        "value": "-18.4",
-        "unit": "億円",
-        "trend": "計画比 -4.2pt",
-        "is_positive": False,
-        "note": "一時移行費用：データ基盤刷新に伴う計上により短期的に利益率が低下",
-    },
-    {
-        "label": "年間解約率",
-        "value": "1.8",
-        "unit": "%",
-        "trend": "前期比 横ばい",
-        "is_positive": None,
-        "note": "専任支援定着：大企業向けサポート体制の強化で低解約率を安定維持",
-    },
-]
-
 SPEC = TemplateSpec(
     payload_type=Core60Payload,
     description="KPI Summary Cards",
     summary_ja="重要指標ビッグナンバー縦積み横長カード (2〜3枚／左バー異常値強調・単位統合・要因解説必須)",
-    sample_payload={"metrics": _KPI_METRICS},
 )
 
 WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 2)

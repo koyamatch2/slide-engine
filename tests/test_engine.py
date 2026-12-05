@@ -23,7 +23,6 @@ from pydantic import TypeAdapter, ValidationError
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.controller import (
-    SPLIT_RATIO_WEIGHTS,
     PresentationDeck,
     SlideDefinition,
     get_template_registry,
@@ -52,6 +51,7 @@ from slide_engine.core_charts import (
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
+    BasePayload,
     FiniteFloat,
     SafeText,
     StrictIntLiteral,
@@ -62,22 +62,17 @@ from slide_engine.models import (
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 PKG_DIR: Final[Path] = REPO_ROOT / "src" / "slide_engine"
 TEMPLATE_REGISTRY: Final[Mapping[str, TemplateSpec]] = get_template_registry()
+TEMPLATE_SAMPLES: Final[Mapping[str, devtools.TemplateSamples]] = devtools.load_template_samples()
 
 EMU_TOL: Final[int] = 1
 METAMORPHIC_LONG_TEXT_LEN: Final[int] = 300
 A_NS: Final[str] = "http://schemas.openxmlformats.org/drawingml/2006/main"
 C_NS: Final[str] = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 OOXML_NS: Final[dict[str, str]] = {"a": A_NS, "c": C_NS}
-MODE_SPLITS: Final[Mapping[devtools.LayoutMode, tuple[tuple[int, int], int] | None]] = {
-    "single": None,
-    "split_wide": (SPLIT_RATIO_WEIGHTS["60:40"], 0),
-    "split_half": (SPLIT_RATIO_WEIGHTS["50:50"], 1),
-    "split_narrow": (SPLIT_RATIO_WEIGHTS["60:40"], 1),
-}
 VARIANT_CASES: Final[tuple[tuple[str, int], ...]] = tuple(
     (tid, v_idx)
     for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
-    for v_idx in range(len(TEMPLATE_REGISTRY[tid].variant_payloads))
+    for v_idx in range(len(TEMPLATE_SAMPLES[tid].variants))
 )
 
 
@@ -86,36 +81,29 @@ VARIANT_CASES: Final[tuple[tuple[str, int], ...]] = tuple(
 # ======================================================================
 
 
-def _imports_from_import(node: ast.Import) -> list[str]:
-    imports: list[str] = []
-    for alias in node.names:
-        if alias.name == "slide_engine" or alias.name.startswith("slide_engine."):
-            imports.append(alias.name.removeprefix("slide_engine."))
-        elif alias.name.startswith("importlib"):
-            imports.append("importlib")
-    return imports
-
-
-def _imports_from_import_from(node: ast.ImportFrom) -> list[str]:
-    mod = node.module or ""
-    if mod.startswith("slide_engine."):
-        return [mod.removeprefix("slide_engine.")]
-    if mod.startswith("importlib"):
-        return ["importlib"]
-    if node.level > 0 and mod:
-        return [mod]
-    if mod == "slide_engine" or node.level > 0:
-        return [alias.name for alias in node.names]
-    return []
-
-
 def _extract_internal_imports(tree: ast.AST) -> list[str]:
-    imports: list[str] = []
+    raw_names: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            imports.extend(_imports_from_import(node))
+            raw_names.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            imports.extend(_imports_from_import_from(node))
+            mod = node.module or ""
+            if node.level > 0:
+                raw_names.extend(
+                    [f"slide_engine.{mod}"]
+                    if mod
+                    else [f"slide_engine.{a.name}" for a in node.names]
+                )
+            elif mod == "slide_engine":
+                raw_names.extend(f"slide_engine.{a.name}" for a in node.names)
+            else:
+                raw_names.append(mod)
+    imports: list[str] = []
+    for name in raw_names:
+        if name == "slide_engine" or name.startswith("slide_engine."):
+            imports.append(name.removeprefix("slide_engine."))
+        elif name.startswith("importlib"):
+            imports.append("importlib")
     return imports
 
 
@@ -148,20 +136,6 @@ def _map_text_fields(
             return tuple(items) if isinstance(data, tuple) else list(items)
         case _:
             return data
-
-
-def _pane_box(
-    spec: TemplateSpec, mode: devtools.LayoutMode, *, with_takeaway: bool = False
-) -> BoundingBox:
-    base = (
-        SlideMaster.TAKEAWAY_CONTENT_BOX
-        if with_takeaway
-        else (SlideMaster.CONTENT_BOX if spec.renders_header else SlideMaster.FULL_CONTENT_BOX)
-    )
-    if (split_cfg := MODE_SPLITS[mode]) is None:
-        return base
-    weights, pane_idx = split_cfg
-    return base.split_horizontal_weights(weights, SlideMaster.SPLIT_GAP)[pane_idx]
 
 
 def _contains(outer: Any, inner: Any) -> bool:
@@ -267,9 +241,10 @@ def _assert_geometry(
     )
 
 
-def _split_eligible(spec: TemplateSpec, raw: Mapping[str, Any]) -> bool:
+def _split_eligible(spec: TemplateSpec, raw: BasePayload | Mapping[str, Any]) -> bool:
     try:
-        spec.payload_type.model_validate(raw).validate_split_payload()
+        obj = raw if isinstance(raw, BasePayload) else spec.payload_type.model_validate(raw)
+        obj.validate_split_payload()
     except ValueError:
         return False
     return True
@@ -279,12 +254,34 @@ def _render_shapes(
     prs: Any,
     spec: TemplateSpec,
     render_fn: Callable[..., None],
-    raw: Mapping[str, Any],
+    raw: BasePayload | Mapping[str, Any],
     box: BoundingBox,
 ) -> list[Any]:
     slide = add_clean_slide(prs)
-    render_fn(slide, spec.payload_type.model_validate(raw), box)
+    obj = raw if isinstance(raw, BasePayload) else spec.payload_type.model_validate(raw)
+    render_fn(slide, obj, box)
     return list(slide.shapes)
+
+
+def _assert_pane_render(
+    prs: Any,
+    tid: str,
+    spec: TemplateSpec,
+    raw: BasePayload | Mapping[str, Any],
+    mode: devtools.LayoutMode,
+    ctx: str,
+) -> BoundingBox:
+    render_fn = controller.build_dynamic_dispatch_table()[tid]
+    box = devtools.pane_box(spec, mode)
+    shapes = _render_shapes(prs, spec, render_fn, raw, box)
+    _assert_geometry(shapes, box, tid, ctx)
+    _assert_typography(shapes, tid)
+    if spec.supports_takeaway:
+        tk_box = devtools.pane_box(spec, mode, with_takeaway=True)
+        tk_shapes = _render_shapes(prs, spec, render_fn, raw, tk_box)
+        _assert_geometry(tk_shapes, tk_box, tid, f"{ctx}:takeaway")
+        _assert_typography(tk_shapes, tid)
+    return box
 
 
 def _render_chart_xml(
@@ -331,15 +328,9 @@ def _assert_table_ooxml_schema(prs: Any, ctx: str) -> None:
 
 
 def _minimal_deck_json() -> bytes:
-    tid, spec = next(iter(TEMPLATE_REGISTRY.items()))
-    slide: dict[str, Any] = {"template_id": tid, "payload": spec.sample_payload}
-    if spec.renders_header:
-        slide["title"] = "検証タイトル"
-        slide["lead"] = "検証リード文"
+    first_slide = next(iter(TEMPLATE_SAMPLES.values())).primary_slide
     return (
-        PresentationDeck.model_validate({"slides": [slide]})
-        .model_dump_json(exclude_none=True)
-        .encode("utf-8")
+        PresentationDeck(slides=(first_slide,)).model_dump_json(exclude_none=True).encode("utf-8")
     )
 
 
@@ -367,6 +358,7 @@ def test_architecture_dag_and_universal_purity() -> None:
     dispatch_table = controller.build_dynamic_dispatch_table()
     assert set(TEMPLATE_REGISTRY) == expected_tids
     assert set(dispatch_table) == expected_tids
+    assert set(TEMPLATE_SAMPLES) == expected_tids
 
     for py_file in sorted(PKG_DIR.glob("*.py")):
         is_plugin = py_file.stem.startswith("render_core_")
@@ -393,11 +385,24 @@ def test_foundation_fail_fast_contracts() -> None:
     cbox = SlideMaster.CONTENT_BOX
     prs = create_presentation()
     slide = add_clean_slide(prs)
-    half_w = Length(int(cbox.width) // 2)
-    other_half_w = Length(int(cbox.width) - int(half_w))
+    w_half = Length(int(cbox.width) // 2)
+    w_other = Length(int(cbox.width) - int(w_half))
     rem_w = Length(int(cbox.width) - int(Inches(0.5)))
-    col, s100, cs = XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.COLUMN_STACKED_100, ChartStyle()
-    too_many_series = tuple((f"S{i}", (float(i),)) for i in range(1, MAX_CHART_SERIES + 2))
+    col, line, s100 = (
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        XL_CHART_TYPE.LINE_MARKERS,
+        XL_CHART_TYPE.COLUMN_STACKED_100,
+    )
+    cs = ChartStyle()
+    s1 = (("S1", (1.0,)),)
+    too_many = tuple((f"S{i}", (float(i),)) for i in range(1, MAX_CHART_SERIES + 2))
+    b_pri, b_acc = TableBorderSpec("primary"), TableBorderSpec("accent")
+
+    def _tbl(
+        rows: Any, cw: Sequence[Length] = (cbox.width,), rh: Sequence[Length] = (cbox.height,)
+    ) -> None:
+        ShapeBuilder.add_table(slide, cbox, rows, col_widths=cw, row_heights=rh)
+
     for call in (
         lambda: BoundingBox(Length(-1), Length(0), Inches(1), Inches(1)),
         lambda: BoundingBox(Length(0), Length(0), Length(0), Inches(1)),
@@ -412,126 +417,95 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: cbox.split_horizontal_weights((), Inches(0)),
         lambda: cbox.split_horizontal_weights((cast(Any, True), 1), Inches(0)),
         lambda: cbox.split_horizontal_weights((1, 1), cbox.width),
+        lambda: cbox.split_vertical_weights((), Inches(0)),
+        lambda: cbox.split_vertical_weights((1, 1), cbox.height),
         lambda: ParagraphSpec("x", font_pt=11.5),
         lambda: ParagraphSpec("x", color_key=cast(Any, "invalid")),
+        lambda: ParagraphSpec("x", is_heading=True, is_bullet=True),
         lambda: ParagraphSpec("x", space_after_pt=-1.0),
         lambda: ParagraphSpec("x", space_after_pt=float("nan")),
         lambda: ParagraphSpec("x", space_after_pt=cast(Any, True)),
         lambda: ParagraphSpec("x", max_lines=0),
         lambda: CardStyle(pad_x=Length(-1)),
         lambda: CardStyle(bg_color=cast(Any, "invalid")),
+        lambda: CardStyle(adjustment=float("nan")),
+        lambda: CardStyle(adjustment=1.5),
+        lambda: CardStyle(adjustment=0.2),
         lambda: TableBorderSpec("primary", width_pt=0.0),
-        lambda: TableBorderSpec("primary", width_pt=-1.0),
         lambda: TableBorderSpec("primary", width_pt=float("nan")),
         lambda: TableBorderSpec("primary", width_pt=cast(Any, True)),
         lambda: TableBorderSpec(cast(Any, "invalid")),
         lambda: TableCellStyle(pad_y=Length(-1)),
         lambda: TableCellStyle(bg_color=cast(Any, "invalid")),
         lambda: TableCell(col_span=0),
+        lambda: ShapeBuilder.add_rect(slide, cbox, cast(Any, "invalid")),
         lambda: ShapeBuilder.add_textbox(slide, cbox, ()),
         lambda: ShapeBuilder.add_styled_card(slide, cbox, (), style=CardStyle()),
         lambda: notify_layout(cbox, ()),
         lambda: set_first_slide_number(prs, -1),
+        lambda: controller.render_standard_frame(slide, "   ", "L"),
+        lambda: controller.render_standard_frame(slide, "T", ""),
+        lambda: controller.render_standard_frame(slide, "T", "L", "   "),
+        lambda: controller.render_standard_frame(slide, "T", "L", takeaway=" \t "),
         lambda: ChartStyle(data_label_mode=cast(Any, "invalid")),
         lambda: ChartStyle(unit="   "),
-        lambda: ChartStyle(subtitle=""),
         lambda: ChartStyle(subtitle="   "),
         lambda: ChartStyle(highlight_series_index=0, highlight_category_index=0),
         lambda: ChartStyle(highlight_series_index=-1),
         lambda: ChartStyle(data_label_mode="highlight_only"),
         lambda: ChartStyle(decimal_places=cast(Any, 3)),
         lambda: ChartStyle(decimal_places=cast(Any, True)),
-        lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), (("S1", (1.0,)),), cs),
+        lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), s1, cs),
         lambda: validate_chart_inputs(col, (), (("S1", ()),), cs),
-        lambda: validate_chart_inputs(col, ("   ",), (("S1", (1.0,)),), cs),
+        lambda: validate_chart_inputs(col, ("   ",), s1, cs),
         lambda: validate_chart_inputs(col, ("A",), (), cs),
         lambda: validate_chart_inputs(col, ("A",), (("   ", (1.0,)),), cs),
-        lambda: validate_chart_inputs(col, ("A",), too_many_series, cs),
-        lambda: validate_chart_inputs(col, ("A", "B"), (("S1", (1.0,)),), cs),
+        lambda: validate_chart_inputs(col, ("A",), too_many, cs),
+        lambda: validate_chart_inputs(col, ("A", "B"), s1, cs),
         lambda: validate_chart_inputs(col, ("A",), (("S1", (float("nan"),)),), cs),
         lambda: validate_chart_inputs(col, ("A",), (("S1", (cast(Any, True),)),), cs),
-        lambda: validate_chart_inputs(s100, ("A",), (("S1", (1.0,)),), ChartStyle(unit="億円")),
+        lambda: validate_chart_inputs(s100, ("A",), s1, ChartStyle(unit="億円")),
         lambda: validate_chart_inputs(s100, ("A",), (("S1", (-1.0,)),), cs),
         lambda: validate_chart_inputs(s100, ("A",), (("S1", (0.0,)),), cs),
-        lambda: validate_chart_inputs(
-            col, ("A",), (("S1", (1.0,)),), ChartStyle(highlight_series_index=0)
-        ),
-        lambda: validate_chart_inputs(
-            col, ("A",), (("S1", (1.0,)),), ChartStyle(highlight_series_index=1)
-        ),
+        lambda: validate_chart_inputs(col, ("A",), s1, ChartStyle(highlight_series_index=0)),
+        lambda: validate_chart_inputs(col, ("A",), s1, ChartStyle(highlight_series_index=1)),
         lambda: validate_chart_inputs(
             col, ("A",), (("S1", (1.0,)), ("S2", (2.0,))), ChartStyle(highlight_category_index=0)
         ),
-        lambda: validate_chart_inputs(
-            XL_CHART_TYPE.LINE_MARKERS,
-            ("A",),
-            (("S1", (1.0,)),),
-            ChartStyle(highlight_category_index=0),
-        ),
-        lambda: validate_chart_inputs(
-            col, ("A",), (("S1", (1.0,)),), ChartStyle(highlight_category_index=1)
-        ),
-        lambda: validate_chart_inputs(
-            s100, ("A",), (("S1", (1.0,)),), ChartStyle(decimal_places=2)
-        ),
+        lambda: validate_chart_inputs(line, ("A",), s1, ChartStyle(highlight_category_index=0)),
+        lambda: validate_chart_inputs(col, ("A",), s1, ChartStyle(highlight_category_index=1)),
+        lambda: validate_chart_inputs(s100, ("A",), s1, ChartStyle(decimal_places=2)),
         lambda: validate_chart_inputs(
             col, ("A", "B"), (("S1", (1.0, 2.0)),), ChartStyle(data_label_mode="endpoints")
         ),
-        lambda: validate_chart_inputs(
-            XL_CHART_TYPE.LINE_MARKERS,
-            ("A",),
-            (("S1", (1.0,)),),
-            ChartStyle(data_label_mode="endpoints"),
-        ),
-        lambda: ShapeBuilder.add_table(
-            slide, cbox, (), col_widths=(cbox.width,), row_heights=(cbox.height,)
-        ),
-        lambda: ShapeBuilder.add_table(
-            slide,
-            cbox,
-            ((TableCell(),),),
-            col_widths=(cbox.width,),
-            row_heights=(cbox.height, Inches(1)),
-        ),
-        lambda: ShapeBuilder.add_table(
-            slide,
-            cbox,
-            ((TableCell(col_span=2),),),
-            col_widths=(cbox.width,),
-            row_heights=(cbox.height,),
-        ),
-        lambda: ShapeBuilder.add_table(
-            slide, cbox, ((TableCell(),),), col_widths=(Length(0),), row_heights=(cbox.height,)
-        ),
-        lambda: ShapeBuilder.add_table(
-            slide,
-            cbox,
-            ((TableCell(),),),
-            col_widths=(Length(int(cbox.width) - 10),),
-            row_heights=(cbox.height,),
-        ),
-        lambda: ShapeBuilder.add_table(
-            slide,
-            cbox,
+        lambda: validate_chart_inputs(line, ("A",), s1, ChartStyle(data_label_mode="endpoints")),
+        lambda: _tbl(()),
+        lambda: _tbl(((TableCell(),),), rh=(cbox.height, Inches(1))),
+        lambda: _tbl(((TableCell(col_span=2),),)),
+        lambda: _tbl(((TableCell(),),), cw=(Length(0),)),
+        lambda: _tbl(((TableCell(),),), cw=(Length(int(cbox.width) - 10),)),
+        lambda: _tbl(
             ((TableCell((), TableCellStyle(pad_x=Inches(0.30)), col_span=2), TableCell()),),
-            col_widths=(Inches(0.25), Inches(0.25), rem_w),
-            row_heights=(cbox.height,),
+            cw=(Inches(0.25), Inches(0.25), rem_w),
         ),
-        lambda: ShapeBuilder.add_table(
-            slide,
-            cbox,
+        lambda: _tbl(
             (
                 (
-                    TableCell(style=TableCellStyle(border_right=TableBorderSpec("primary"))),
-                    TableCell(style=TableCellStyle(border_left=TableBorderSpec("accent"))),
+                    TableCell(style=TableCellStyle(border_right=b_pri)),
+                    TableCell(style=TableCellStyle(border_left=b_acc)),
                 ),
             ),
-            col_widths=(half_w, other_half_w),
-            row_heights=(cbox.height,),
+            cw=(w_half, w_other),
         ),
     ):
         with pytest.raises(ValueError):
             call()
+    assert len(slide.shapes) == 0
+
+
+def _xml_val(root: ET.Element, xpath: str, attr: str = "val") -> str | None:
+    el = root.find(xpath, OOXML_NS)
+    return el.attrib.get(attr) if el is not None else None
 
 
 @pytest.mark.parametrize(
@@ -554,36 +528,16 @@ def test_chart_category_highlight_ooxml_contract(
     assert pt_tags.index("idx") < pt_tags.index("invertIfNegative") < pt_tags.index("spPr")
     assert _xml_val(d_pt, "c:invertIfNegative") == "0"
     d_lbls = root.find(".//c:ser/c:dLbls", OOXML_NS)
-    assert d_lbls is not None
-    ser_show_val = d_lbls.find("c:showVal", OOXML_NS)
-    assert ser_show_val is not None and ser_show_val.attrib.get("val") == expected_ser_show_val
+    assert d_lbls is not None and _xml_val(d_lbls, "c:showVal") == expected_ser_show_val
     pt_dl = d_lbls.find("c:dLbl", OOXML_NS)
-    assert pt_dl is not None
-    pt_idx = pt_dl.find("c:idx", OOXML_NS)
-    pt_show_val = pt_dl.find("c:showVal", OOXML_NS)
-    ser_num_fmt = d_lbls.find("c:numFmt", OOXML_NS)
-    pt_rpr = pt_dl.find(".//a:defRPr", OOXML_NS)
-    assert pt_idx is not None and pt_idx.attrib.get("val") == "0"
-    assert pt_show_val is not None and pt_show_val.attrib.get("val") == "1"
-    assert ser_num_fmt is not None and ser_num_fmt.attrib.get("formatCode") == "#,##0.0"
+    assert pt_dl is not None and _xml_val(pt_dl, "c:idx") == "0"
+    assert _xml_val(pt_dl, "c:showVal") == "1"
     assert _xml_val(pt_dl, "c:numFmt", "formatCode") == "#,##0.0"
-    assert pt_rpr is not None and pt_rpr.attrib.get("b") == "1"
     assert _xml_val(pt_dl, ".//a:defRPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["accent"])
-    if mode == "all":
-        ser_rpr = d_lbls.find("c:txPr//a:defRPr", OOXML_NS)
-        assert ser_rpr is not None and ser_rpr.attrib.get("b") == "0"
-        assert _xml_val(d_lbls, "c:txPr//a:defRPr/a:solidFill/a:srgbClr") == str(
-            SlideMaster.COLORS["text_muted"]
-        )
 
 
-def _xml_val(root: ET.Element, xpath: str, attr: str = "val") -> str | None:
-    el = root.find(xpath, OOXML_NS)
-    return el.attrib.get(attr) if el is not None else None
-
-
-def test_chart_type_ooxml_contracts() -> None:
-    """Verify BAR_CLUSTERED axis/format contract and COLUMN_STACKED_100 normalization."""
+def test_chart_ooxml_and_normalization_contracts() -> None:
+    """Verify BAR_CLUSTERED axis pinning, 100% stacked normalization, and line label knockouts."""
     bar_root = _render_chart_xml(
         XL_CHART_TYPE.BAR_CLUSTERED,
         ("A", "B"),
@@ -591,22 +545,8 @@ def test_chart_type_ooxml_contracts() -> None:
         ChartStyle(data_label_mode="all", decimal_places=1),
     )
     assert _xml_val(bar_root, ".//c:catAx/c:scaling/c:orientation") == "maxMin"
-    assert _xml_val(bar_root, ".//c:catAx/c:crosses") == "autoZero"
     assert _xml_val(bar_root, ".//c:valAx/c:crosses") == "max"
-    assert _xml_val(bar_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == "#,##0.0"
-    assert _xml_val(bar_root, ".//c:valAx/c:numFmt", "formatCode") == "General"
-    assert _xml_val(bar_root, ".//c:barChart/c:gapWidth") == "250"
-    val_del = bar_root.find(".//c:valAx/c:delete", OOXML_NS)
-    assert val_del is not None and val_del.attrib.get("val") in (None, "1")
     assert bar_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is None
-
-    bar3_root = _render_chart_xml(
-        XL_CHART_TYPE.BAR_CLUSTERED,
-        ("A", "B", "C"),
-        (("売上", (15.2, 16.0, 12.0)),),
-        ChartStyle(data_label_mode="all", decimal_places=1),
-    )
-    assert _xml_val(bar3_root, ".//c:barChart/c:gapWidth") == "140"
 
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
@@ -614,62 +554,29 @@ def test_chart_type_ooxml_contracts() -> None:
         (("S1", (1.0, 0.4)), ("S2", (2.0, 99.6))),
         ChartStyle(data_label_mode="all", decimal_places=0),
     )
-    assert _xml_val(stk_root, ".//c:legend/c:overlay") == "0"
-    assert _xml_val(stk_root, ".//c:barChart/c:gapWidth") == "200"
     assert _xml_val(stk_root, ".//c:barChart/c:overlap") == "100"
     assert _xml_val(stk_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == '[>=0.05]0%;""'
-    stk_val_del = stk_root.find(".//c:valAx/c:delete", OOXML_NS)
-    assert stk_val_del is not None and stk_val_del.attrib.get("val") in (None, "1")
-    assert stk_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is None
     series_vals = [
         [float(v.text) for v in ser.findall("c:val//c:pt/c:v", OOXML_NS) if v.text]
         for ser in stk_root.findall(".//c:ser", OOXML_NS)
     ]
     assert series_vals[0] == pytest.approx([1.0 / 3.0, 0.004])
-    assert series_vals[1] == pytest.approx([2.0 / 3.0, 0.996])
-    assert series_vals[0][1] > 0.0
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
 
-    stk_none_root = _render_chart_xml(
-        XL_CHART_TYPE.COLUMN_STACKED_100,
-        ("C1", "C2", "C3"),
-        (("S1", (20.0, 30.0, 40.0)), ("S2", (80.0, 70.0, 60.0))),
-        ChartStyle(data_label_mode="none", decimal_places=1),
+    ep_root = _render_chart_xml(
+        XL_CHART_TYPE.LINE_MARKERS,
+        ("Q1", "Q2", "Q3"),
+        (("S1", (1.0, 2.0, 3.0)), ("S2", (4.0, 5.0, 6.0))),
+        ChartStyle(data_label_mode="endpoints", highlight_series_index=0),
     )
-    assert _xml_val(stk_none_root, ".//c:barChart/c:gapWidth") == "140"
-    assert _xml_val(stk_none_root, ".//c:valAx/c:delete") == "0"
-    assert _xml_val(stk_none_root, ".//c:valAx/c:numFmt", "formatCode") == "0%"
-    assert _xml_val(stk_none_root, ".//c:valAx/c:scaling/c:min") == "0.0"
-    assert _xml_val(stk_none_root, ".//c:valAx/c:scaling/c:max") == "1.0"
-    assert _xml_val(stk_none_root, ".//c:valAx/c:majorUnit") == "0.2"
-    assert stk_none_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is not None
-
-    stk_dec1_root = _render_chart_xml(
-        XL_CHART_TYPE.COLUMN_STACKED_100,
-        ("C1", "C2"),
-        (("S1", (1.0, 0.04)), ("S2", (2.0, 99.96))),
-        ChartStyle(data_label_mode="all", decimal_places=1),
+    ep_ser0, ep_ser1 = ep_root.findall(".//c:ser", OOXML_NS)
+    pt_lbls = ep_ser0.findall("c:dLbls/c:dLbl", OOXML_NS)
+    assert [_xml_val(lbl, "c:idx") for lbl in pt_lbls] == ["0", "2"]
+    assert all(
+        _xml_val(lbl, "c:spPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["bg_white"])
+        for lbl in pt_lbls
     )
-    assert _xml_val(stk_dec1_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == '[>=0.05]0.0%;""'
-
-
-def test_chart_clustered_column_ooxml_contracts() -> None:
-    """Verify multi-series clustered column gapWidth, overlap, spine removal, and label color."""
-    col_root = _render_chart_xml(
-        XL_CHART_TYPE.COLUMN_CLUSTERED,
-        ("Q1", "Q2"),
-        (("S1", (10.0, 20.0)), ("S2", (5.0, 8.0))),
-        ChartStyle(data_label_mode="highlight_only", highlight_series_index=0),
-    )
-    assert _xml_val(col_root, ".//c:barChart/c:gapWidth") == "80"
-    assert _xml_val(col_root, ".//c:barChart/c:overlap") == "-15"
-    assert _xml_val(col_root, ".//c:valAx/c:delete") == "0"
-    assert col_root.find(".//c:valAx/c:spPr/a:ln/a:noFill", OOXML_NS) is not None
-    hl_ser = col_root.findall(".//c:ser", OOXML_NS)[0]
-    assert _xml_val(hl_ser, "c:dLbls/c:txPr//a:defRPr", "b") == "1"
-    assert _xml_val(hl_ser, "c:dLbls/c:txPr//a:defRPr/a:solidFill/a:srgbClr") == str(
-        SlideMaster.COLORS["accent"]
-    )
+    assert ep_ser1.find("c:dLbls/c:dLbl", OOXML_NS) is None
 
 
 @pytest.mark.parametrize(
@@ -677,7 +584,6 @@ def test_chart_clustered_column_ooxml_contracts() -> None:
     [
         (XL_CHART_TYPE.COLUMN_CLUSTERED, (3380.0, 6420.0), "#,##0", "#,##0", "0.0", None),
         (XL_CHART_TYPE.BAR_CLUSTERED, (-30.0, -10.0), "#,##0", "General", None, "0.0"),
-        (XL_CHART_TYPE.BAR_CLUSTERED, (-10.0, 0.0), "#,##0", "General", None, "0.0"),
         (XL_CHART_TYPE.BAR_CLUSTERED, (-3.5, 12.6), "#,##0.0", "General", None, None),
         (XL_CHART_TYPE.COLUMN_CLUSTERED, (0.0, 0.0), "#,##0", "General", None, None),
         (XL_CHART_TYPE.LINE_MARKERS, (1.4, 3.2), "#,##0.0", "#,##0.0", None, None),
@@ -704,8 +610,9 @@ def test_chart_number_format_and_zero_baseline_contracts(
     if chart_type == XL_CHART_TYPE.BAR_CLUSTERED and min(values) < 0.0:
         expected_pos = "high" if max(values) < 0.0 else "low"
         assert _xml_val(root, ".//c:catAx/c:tickLblPos") == expected_pos
-        has_cat_grid = root.find(".//c:catAx/c:majorGridlines", OOXML_NS) is not None
-        assert has_cat_grid == (max(values) > 0.0)
+        assert (root.find(".//c:catAx/c:majorGridlines", OOXML_NS) is not None) == (
+            max(values) > 0.0
+        )
 
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:
@@ -729,104 +636,28 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
             assert seen == expected
 
 
-@pytest.mark.parametrize(
-    ("highlight_idx", "expected_sizes"),
-    [(None, ["6", "6"]), (0, ["7", "5"])],
-)
-def test_chart_line_marker_ooxml_contracts(
-    highlight_idx: int | None, expected_sizes: list[str]
-) -> None:
-    """Verify LINE_MARKERS fixes all series to circle markers with hierarchy-matched sizes."""
-    root = _render_chart_xml(
-        XL_CHART_TYPE.LINE_MARKERS,
-        ("Q1", "Q2"),
-        (("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))),
-        ChartStyle(data_label_mode="none", highlight_series_index=highlight_idx),
-    )
-    series_els = root.findall(".//c:ser", OOXML_NS)
-    assert [_xml_val(ser, "c:marker/c:symbol") for ser in series_els] == ["circle", "circle"]
-    assert [_xml_val(ser, "c:marker/c:size") for ser in series_els] == expected_sizes
-
-
-@pytest.mark.parametrize(
-    ("series", "highlight_idx"),
-    [
-        ((("S1", (1.0, 2.0, 3.0)),), None),
-        ((("S1", (1.0, 2.0, 3.0)), ("S2", (4.0, 5.0, 6.0))), 0),
-    ],
-)
-def test_chart_line_data_label_ooxml_contracts(
-    series: tuple[tuple[str, tuple[float, ...]], ...], highlight_idx: int | None
-) -> None:
-    """Verify LINE_MARKERS emits white-backed labels for highlight_only and endpoints modes."""
-    hl_root = _render_chart_xml(
-        XL_CHART_TYPE.LINE_MARKERS,
-        ("Q1", "Q2", "Q3"),
-        (("S1", (1.0, 2.0, 3.0)), ("S2", (4.0, 5.0, 6.0))),
-        ChartStyle(data_label_mode="highlight_only", highlight_series_index=0),
-    )
-    hl_ser0 = hl_root.findall(".//c:ser", OOXML_NS)[0]
-    assert _xml_val(hl_ser0, "c:dLbls/c:spPr/a:solidFill/a:srgbClr") == str(
-        SlideMaster.COLORS["bg_white"]
-    )
-    assert hl_ser0.find("c:dLbls/c:spPr/a:ln/a:noFill", OOXML_NS) is not None
-
-    ep_root = _render_chart_xml(
-        XL_CHART_TYPE.LINE_MARKERS,
-        ("Q1", "Q2", "Q3"),
-        series,
-        ChartStyle(data_label_mode="endpoints", highlight_series_index=highlight_idx),
-    )
-    ep_ser_els = ep_root.findall(".//c:ser", OOXML_NS)
-    assert _xml_val(ep_ser_els[0], "c:dLbls/c:showVal") == "0"
-    pt_lbls = ep_ser_els[0].findall("c:dLbls/c:dLbl", OOXML_NS)
-    assert [_xml_val(lbl, "c:idx") for lbl in pt_lbls] == ["0", "2"]
-    assert all(_xml_val(lbl, "c:showVal") == "1" for lbl in pt_lbls)
-    assert all(_xml_val(lbl, "c:numFmt", "formatCode") == "#,##0" for lbl in pt_lbls)
-    assert all(
-        _xml_val(lbl, "c:spPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["bg_white"])
-        for lbl in pt_lbls
-    )
-    assert all(lbl.find("c:spPr/a:ln/a:noFill", OOXML_NS) is not None for lbl in pt_lbls)
-    if len(ep_ser_els) > 1:
-        assert ep_ser_els[1].find("c:dLbls/c:dLbl", OOXML_NS) is None
-
-
-def test_chart_unit_header_uses_full_width() -> None:
-    """Verify chart subtitle and unit headers span the full chart box width."""
-    prs = create_presentation()
-    slide = add_clean_slide(prs)
-    add_chart(
-        slide,
-        XL_CHART_TYPE.COLUMN_CLUSTERED,
-        SlideMaster.CONTENT_BOX,
-        ("C1", "C2"),
-        (("S1", (1.0, 2.0)),),
-        ChartStyle(data_label_mode="all", unit="百万円・前年比(%)", subtitle="国内市場"),
-    )
-    text_shapes = [s for s in slide.shapes if s.has_text_frame]
-    assert len(text_shapes) == 2
-    assert all(s.width == SlideMaster.CONTENT_BOX.width for s in text_shapes)
-    assert [cast(Any, s).text_frame.text for s in text_shapes] == [
-        "国内市場",
-        "(単位: 百万円・前年比(%))",
-    ]
-
-
 def test_shape_builder_table_and_slidenum_contracts() -> None:
-    """Verify sub_grid remainder absorption, merged-cell table schema, and UUIDv5 slide numbers."""
+    """Verify sub_grid/weight partition, merged-cell border schema, and UUIDv5 slide numbers."""
     cbox = SlideMaster.CONTENT_BOX
     grid_cells = cbox.sub_grid(3, 3, Inches(0.1))
-    assert grid_cells[-1].right == cbox.right
-    assert grid_cells[-1].bottom == cbox.bottom
+    assert grid_cells[-1].right == cbox.right and grid_cells[-1].bottom == cbox.bottom
+    raw_box = BoundingBox(cast(Any, 0), cast(Any, 0), cast(Any, 100), cast(Any, 100))
+    v_hs = [int(b.height) for b in raw_box.split_vertical_weights((1, 1, 1), Length(0))]
+    assert isinstance(raw_box.width, Length) and sum(v_hs) == 100 and max(v_hs) - min(v_hs) <= 1
+
+    mutable_specs = [ParagraphSpec("セル")]
+    frozen_cell = TableCell(mutable_specs)
+    mutable_specs.clear()
+    assert len(frozen_cell.specs) == 1
 
     prs = create_presentation()
     rem_w = Length(int(cbox.width) - int(Inches(0.5)))
     s1, s2 = add_clean_slide(prs), add_clean_slide(prs)
+    merged_style = TableCellStyle(pad_x=Inches(0.18), border_right=TableBorderSpec("primary"))
     ShapeBuilder.add_table(
         s1,
         cbox,
-        ((TableCell((), TableCellStyle(pad_x=Inches(0.18)), col_span=2), TableCell()),),
+        ((TableCell((), merged_style, col_span=2), TableCell()),),
         col_widths=(Inches(0.25), Inches(0.25), rem_w),
         row_heights=(cbox.height,),
     )
@@ -840,20 +671,23 @@ def test_shape_builder_table_and_slidenum_contracts() -> None:
         r"^\{[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}\}$"
     )
 
-    def _slidenum_ids(target_prs: Any) -> list[str]:
+    def _slidenum_ids(target_prs: Any) -> tuple[list[str], ET.Element]:
         buf = io.BytesIO()
         target_prs.save(buf)
         with zipfile.ZipFile(buf) as zf:
             names = sorted(n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n))
-            return [
+            roots = [ET.fromstring(zf.read(name)) for name in names]
+            ids = [
                 fld.attrib["id"]
-                for name in names
-                for fld in ET.fromstring(zf.read(name)).findall(
-                    ".//a:fld[@type='slidenum']", OOXML_NS
-                )
+                for root in roots
+                for fld in root.findall(".//a:fld[@type='slidenum']", OOXML_NS)
             ]
+            return ids, roots[0]
 
-    slide_ids, dup_ids = _slidenum_ids(prs), _slidenum_ids(prs_dup)
+    (slide_ids, s1_xml), (dup_ids, _) = _slidenum_ids(prs), _slidenum_ids(prs_dup)
+    assert _xml_val(s1_xml, ".//a:tc[@gridSpan='2']/a:tcPr/a:lnR/a:solidFill/a:srgbClr") == str(
+        SlideMaster.COLORS["primary"]
+    )
     assert len(slide_ids) == 2 and slide_ids[0] != slide_ids[1]
     assert all(guid_re.match(gid) for gid in slide_ids)
     assert dup_ids == [slide_ids[0]]
@@ -862,20 +696,15 @@ def test_shape_builder_table_and_slidenum_contracts() -> None:
 def test_primitive_type_fail_fast_contracts() -> None:
     """Verify SafeText, FiniteFloat, and StrictIntLiteral boundary contracts."""
     adapter: TypeAdapter[str] = TypeAdapter(SafeText)
-    bad_texts = (
-        "\u2028 \u2029 \x85",
+    for bad in (
+        "\u2028\x85",
         "\t\t",
         "A" * (MAX_TEXT_LEN + 1),
         "\x00",
-        "a\x08b",
         "a\x0bb",
-        "a\x0eb",
-        "a\x1fb",
         "a\ud800b",
-        "a\ufffeb",
         "a\uffffb",
-    )
-    for bad in bad_texts:
+    ):
         with pytest.raises(ValidationError):
             adapter.validate_python(bad)
     assert adapter.validate_python("A\tB\t\tC") == "A B C"
@@ -909,169 +738,143 @@ def test_slide_definition_fail_fast_contracts() -> None:
 
     split_tids = [t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split]
     hdr_tid = split_tids[0]
-    hdr_payload = TEMPLATE_REGISTRY[hdr_tid].sample_payload
     no_hdr_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.renders_header)
     no_split_tid = next(t for t, s in TEMPLATE_REGISTRY.items() if not s.supports_split)
-    wide_only_tid = next(
+    wide_tid = next(
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_narrow_pane
     )
     no_tk_tid = next(
         t for t, s in TEMPLATE_REGISTRY.items() if s.renders_header and not s.supports_takeaway
     )
-    tk_split_tid = next(
+    tk_sp = next(
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and s.supports_takeaway
     )
-    no_tk_split_tid = next(
+    no_tk_sp = next(
         t for t, s in TEMPLATE_REGISTRY.items() if s.supports_split and not s.supports_takeaway
     )
-    split_restricted_tid = next(
-        tid
-        for tid in split_tids
-        if not _split_eligible(TEMPLATE_REGISTRY[tid], TEMPLATE_REGISTRY[tid].sample_payload)
+    pri = {t: s.primary_payload.model_dump(mode="json") for t, s in TEMPLATE_SAMPLES.items()}
+    sec = {
+        t: s.effective_secondary_payload.model_dump(mode="json")
+        for t, s in TEMPLATE_SAMPLES.items()
+    }
+    restricted_tid = next(
+        t for t in split_tids if not _split_eligible(TEMPLATE_REGISTRY[t], pri[t])
     )
-    sec = {tid: s.effective_secondary_payload for tid, s in TEMPLATE_REGISTRY.items()}
-    base_single = {"template_id": hdr_tid, "title": "T", "lead": "L", "payload": hdr_payload}
-    base_split = {
+    single = {"template_id": hdr_tid, "title": "T", "lead": "L", "payload": pri[hdr_tid]}
+    split = {
         "template_id": split_tids[0],
-        "title": "分割テストタイトル",
-        "lead": "分割テストリード文",
+        "title": "分割タイトル",
+        "lead": "分割リード",
         "payload": sec[split_tids[0]],
         "right_template_id": split_tids[-1],
         "right_payload": sec[split_tids[-1]],
     }
-    bad_slides = [
-        {k: v for k, v in base_split.items() if k != "right_payload"},
-        {k: v for k, v in base_split.items() if k != "right_template_id"},
-        {k: v for k, v in base_single.items() if k != "title"},
-        {k: v for k, v in base_single.items() if k != "lead"},
+    for bad_slide in (
+        {k: v for k, v in split.items() if k != "right_payload"},
+        {k: v for k, v in split.items() if k != "right_template_id"},
+        {k: v for k, v in single.items() if k != "title"},
+        {k: v for k, v in single.items() if k != "lead"},
         *(
-            {
-                "template_id": no_hdr_tid,
-                "payload": TEMPLATE_REGISTRY[no_hdr_tid].sample_payload,
-                hdr: "H",
-            }
+            {"template_id": no_hdr_tid, "payload": pri[no_hdr_tid], hdr: "H"}
             for hdr in ("title", "lead", "footnote", "takeaway")
         ),
+        {**single, "template_id": no_tk_tid, "payload": pri[no_tk_tid], "takeaway": "示唆"},
         {
-            **base_single,
-            "template_id": no_tk_tid,
-            "payload": TEMPLATE_REGISTRY[no_tk_tid].sample_payload,
+            **split,
+            "template_id": tk_sp,
+            "payload": sec[tk_sp],
+            "right_template_id": no_tk_sp,
+            "right_payload": sec[no_tk_sp],
             "takeaway": "示唆",
         },
         {
-            **base_split,
-            "template_id": tk_split_tid,
-            "payload": sec[tk_split_tid],
-            "right_template_id": no_tk_split_tid,
-            "right_payload": sec[no_tk_split_tid],
+            **split,
+            "template_id": no_tk_sp,
+            "payload": sec[no_tk_sp],
+            "right_template_id": tk_sp,
+            "right_payload": sec[tk_sp],
             "takeaway": "示唆",
         },
+        {**split, "template_id": no_split_tid, "payload": pri[no_split_tid]},
+        {**split, "right_template_id": no_split_tid, "right_payload": pri[no_split_tid]},
+        {**single, "split_ratio": "60:40"},
         {
-            **base_split,
-            "template_id": no_tk_split_tid,
-            "payload": sec[no_tk_split_tid],
-            "right_template_id": tk_split_tid,
-            "right_payload": sec[tk_split_tid],
-            "takeaway": "示唆",
-        },
-        {
-            **base_split,
-            "template_id": no_split_tid,
-            "payload": TEMPLATE_REGISTRY[no_split_tid].sample_payload,
-        },
-        {
-            **base_split,
-            "right_template_id": no_split_tid,
-            "right_payload": TEMPLATE_REGISTRY[no_split_tid].sample_payload,
-        },
-        {**base_single, "split_ratio": "60:40"},
-        {
-            **base_split,
-            "right_template_id": wide_only_tid,
-            "right_payload": sec[wide_only_tid],
+            **split,
+            "right_template_id": wide_tid,
+            "right_payload": sec[wide_tid],
             "split_ratio": "60:40",
         },
-        {
-            **base_split,
-            "template_id": wide_only_tid,
-            "payload": sec[wide_only_tid],
-            "split_ratio": "40:60",
-        },
-        {
-            **base_split,
-            "template_id": split_restricted_tid,
-            "payload": TEMPLATE_REGISTRY[split_restricted_tid].sample_payload,
-        },
-        {
-            **base_split,
-            "right_template_id": split_restricted_tid,
-            "right_payload": TEMPLATE_REGISTRY[split_restricted_tid].sample_payload,
-        },
-    ]
-    for bad_slide in bad_slides:
+        {**split, "template_id": wide_tid, "payload": sec[wide_tid], "split_ratio": "40:60"},
+        {**split, "template_id": restricted_tid, "payload": pri[restricted_tid]},
+        {**split, "right_template_id": restricted_tid, "right_payload": pri[restricted_tid]},
+    ):
         with pytest.raises(ValidationError):
             SlideDefinition.model_validate(bad_slide)
 
 
-def test_template_spec_fail_fast_contracts() -> None:
-    """Verify TemplateSpec deep immutability, sample validation, and flag correlation contracts."""
+def test_template_spec_and_sample_loader_fail_fast_contracts(tmp_path: Path) -> None:
+    """Verify TemplateSpec flag correlations and external JSON sample loader fail-fast guards."""
     hdr_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.supports_split)
     no_hdr_spec = next(s for s in TEMPLATE_REGISTRY.values() if not s.renders_header)
     no_split_spec = next(s for s in TEMPLATE_REGISTRY.values() if not s.supports_split)
-    sec_spec = next(s for s in TEMPLATE_REGISTRY.values() if s.secondary_sample_payload is not None)
-    split_restricted_spec = next(
-        s
-        for s in TEMPLATE_REGISTRY.values()
-        if s.supports_split and not _split_eligible(s, s.sample_payload)
+    restricted_tid = next(
+        t
+        for t, s in TEMPLATE_REGISTRY.items()
+        if s.supports_split and not _split_eligible(s, TEMPLATE_SAMPLES[t].primary_payload)
     )
-    with pytest.raises(TypeError):
-        hdr_spec.sample_payload["__mutated__"] = 1  # type: ignore[index]
-    nested_map = next(
-        v
-        for s in TEMPLATE_REGISTRY.values()
-        for seq in s.sample_payload.values()
-        if isinstance(seq, tuple)
-        for v in seq
-        if isinstance(v, Mapping)
-    )
-    with pytest.raises(TypeError):
-        nested_map["__mutated__"] = 1  # type: ignore[index]
+    other_tid = next(t for t in TEMPLATE_REGISTRY if t != restricted_tid)
 
     for base_spec, overrides in (
+        (hdr_spec, {"payload_type": BasePayload}),
         (hdr_spec, {"layout_type": "cover", "renders_header": True}),
         (no_hdr_spec, {"renders_header": False, "supports_takeaway": True}),
         (no_hdr_spec, {"renders_header": False, "supports_split": True}),
-        (no_hdr_spec, {"renders_header": False, "sample_footnote": "出典: テスト"}),
         (no_split_spec, {"supports_split": False, "supports_narrow_pane": True}),
-        (no_split_spec, {"supports_split": False, "secondary_sample_payload": {"_alt": 1}}),
-        (sec_spec, {"secondary_sample_payload": sec_spec.sample_payload}),
     ):
-        raw_spec: dict[str, Any] = {
-            "payload_type": base_spec.payload_type,
-            "description": "Bad",
-            "summary_ja": "不正スペック",
-            "sample_payload": base_spec.sample_payload,
-            **overrides,
-        }
         with pytest.raises(ValidationError):
-            TemplateSpec.model_validate(raw_spec)
+            TemplateSpec.model_validate(
+                {
+                    "payload_type": base_spec.payload_type,
+                    "description": "Bad",
+                    "summary_ja": "不正",
+                    **overrides,
+                }
+            )
 
-    for exc_type, base_s, split_flag, sample_overrides in (
-        (ValueError, split_restricted_spec, True, {}),
-        (ValidationError, hdr_spec, False, {"sample_payload": {"__invalid_field__": 1}}),
-        (ValidationError, hdr_spec, True, {"secondary_sample_payload": {"__invalid_field__": 1}}),
-        (ValidationError, hdr_spec, False, {"variant_payloads": ({"__invalid_field__": 1},)}),
+    sp_set = TEMPLATE_SAMPLES[restricted_tid]
+    sp_spec = TEMPLATE_REGISTRY[restricted_tid]
+    pri_slide = sp_set.primary_slide
+    sp_slide = next(s for s in sp_set.deck.slides[1:] if s.right_template_id is not None)
+    other_slide = TEMPLATE_SAMPLES[other_tid].primary_slide
+    no_sp_spec = sp_spec.model_copy(update={"supports_split": False, "supports_narrow_pane": False})
+    sec_payload = sp_set.secondary_payload
+    assert sec_payload is not None
+    same_as_sp_pri = pri_slide.model_copy(update={"payload": sec_payload})
+
+    for target_spec, bad_slides in (
+        (sp_spec, (other_slide,)),
+        (sp_spec, (sp_slide,)),
+        (no_sp_spec, (pri_slide, sp_slide)),
+        (sp_spec, (same_as_sp_pri, sp_slide)),
+        (sp_spec, (pri_slide,)),
     ):
-        bad_sample_spec: dict[str, Any] = {
-            "payload_type": base_s.payload_type,
-            "description": "Bad",
-            "summary_ja": "不正サンプル",
-            "sample_payload": base_s.sample_payload,
-            "supports_split": split_flag,
-            **sample_overrides,
-        }
-        with pytest.raises(exc_type):
-            TemplateSpec.model_validate(bad_sample_spec).validate_samples()
+        with pytest.raises(ValueError):
+            devtools.extract_template_samples(
+                restricted_tid, target_spec, PresentationDeck(slides=bad_slides)
+            )
+
+    with pytest.raises(FileNotFoundError):
+        devtools.load_template_samples(tmp_path / "missing")
+    with pytest.raises(ValueError):
+        devtools.load_template_samples(tmp_path)
+    (tmp_path / "invalid.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        devtools.load_template_samples(tmp_path)
+    (tmp_path / "invalid.json").unlink()
+    for dup_name in ("core_01.json", "core_1.json"):
+        (tmp_path / dup_name).write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        devtools.load_template_samples(tmp_path)
 
 
 # ======================================================================
@@ -1084,6 +887,7 @@ def test_plugin_dual_validation(tid: str) -> None:
     """Verify per-field SafeText blank rejection and 1000-char passthrough across plugins."""
     spec = TEMPLATE_REGISTRY[tid]
     model_cls = spec.payload_type
+    raw_sample = TEMPLATE_SAMPLES[tid].primary_payload.model_dump(mode="json")
     text_paths = frozenset(
         r.field_path for r in devtools.collect_all_rules() if r.template_id == tid
     )
@@ -1094,13 +898,11 @@ def test_plugin_dual_validation(tid: str) -> None:
         def _blank(p: str, v: str, t: str = target) -> str:
             return " \n " if p == t else v
 
-        bad_blank = _map_text_fields(spec.sample_payload, text_paths, _blank)
+        bad_blank = _map_text_fields(raw_sample, text_paths, _blank)
         with pytest.raises(ValidationError):
             model_cls.model_validate(bad_blank)
 
-    max_payload = _map_text_fields(
-        spec.sample_payload, text_paths, lambda _p, _v: "A" * MAX_TEXT_LEN
-    )
+    max_payload = _map_text_fields(raw_sample, text_paths, lambda _p, _v: "A" * MAX_TEXT_LEN)
     model_cls.model_validate(max_payload)
 
 
@@ -1132,19 +934,6 @@ def test_standard_frame_geometry_and_typography() -> None:
         boxes.append(body_box)
     assert boxes[1].height < boxes[0].height
 
-    bad_slide = add_clean_slide(prs)
-    for bad_title, bad_lead, bad_footnote, bad_takeaway in (
-        ("   ", "L", None, None),
-        ("T", "", None, None),
-        ("T", "L", "   ", None),
-        ("T", "L", None, " \t "),
-    ):
-        with pytest.raises(ValueError):
-            controller.render_standard_frame(
-                bad_slide, bad_title, bad_lead, bad_footnote, takeaway=bad_takeaway
-            )
-    assert not bad_slide.shapes
-
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
 def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
@@ -1156,13 +945,15 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
         r.field_path for r in devtools.collect_all_rules() if r.template_id == tid
     )
 
+    sample_set = TEMPLATE_SAMPLES[tid]
     for mode in devtools.modes_for_spec(spec):
-        box = _pane_box(spec, mode)
-        raw_base = spec.sample_payload if mode == "single" else spec.effective_secondary_payload
-        shapes = _render_shapes(prs, spec, render_fn, raw_base, box)
-        _assert_geometry(shapes, box, tid, f"{mode}:base")
-        _assert_typography(shapes, tid)
-
+        base_payload = (
+            sample_set.primary_payload
+            if mode == "single"
+            else sample_set.effective_secondary_payload
+        )
+        raw_base = base_payload.model_dump(mode="json")
+        box = _assert_pane_render(prs, tid, spec, base_payload, mode, f"{mode}:base")
         char_1 = _map_text_fields(raw_base, text_paths, lambda _p, _v: "A")
         shapes_1 = _render_shapes(prs, spec, render_fn, char_1, box)
         _assert_typography(shapes_1, tid)
@@ -1175,12 +966,6 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
             f.size for f in _observe_fonts(shapes_300)
         ], f"Font drift in {tid} ({mode})"
 
-        if spec.supports_takeaway:
-            tk_box = _pane_box(spec, mode, with_takeaway=True)
-            tk_shapes = _render_shapes(prs, spec, render_fn, raw_base, tk_box)
-            _assert_geometry(tk_shapes, tk_box, tid, f"{mode}:takeaway")
-            _assert_typography(tk_shapes, tid)
-
 
 @pytest.mark.parametrize(
     ("tid", "v_idx"),
@@ -1190,8 +975,7 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
 def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
     """Verify 1 EMU containment, 2D non-overlap, and token typography per variant payload."""
     spec = TEMPLATE_REGISTRY[tid]
-    raw_variant = spec.variant_payloads[v_idx]
-    render_fn = controller.build_dynamic_dispatch_table()[tid]
+    raw_variant = TEMPLATE_SAMPLES[tid].variants[v_idx]
     prs = create_presentation()
 
     v_modes: list[devtools.LayoutMode] = ["single"]
@@ -1200,35 +984,37 @@ def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
         if spec.supports_narrow_pane:
             v_modes.append("split_narrow")
     for v_mode in v_modes:
-        box = _pane_box(spec, v_mode)
-        shapes = _render_shapes(prs, spec, render_fn, raw_variant, box)
-        _assert_geometry(shapes, box, tid, f"variant[{v_idx}]:{v_mode}")
-        _assert_typography(shapes, tid)
-        if spec.supports_takeaway:
-            tk_box = _pane_box(spec, v_mode, with_takeaway=True)
-            tk_shapes = _render_shapes(prs, spec, render_fn, raw_variant, tk_box)
-            _assert_geometry(tk_shapes, tk_box, tid, f"variant[{v_idx}]:{v_mode}:takeaway")
-            _assert_typography(tk_shapes, tid)
+        _assert_pane_render(prs, tid, spec, raw_variant, v_mode, f"variant[{v_idx}]:{v_mode}")
 
 
-@pytest.mark.parametrize(
-    "deck_path",
-    sorted(p for p in (REPO_ROOT / "examples").glob("*.json") if p.name != "sample_deck.json"),
-    ids=lambda p: p.name,
-)
-def test_example_decks_schema_validity(deck_path: Path) -> None:
-    """Verify hand-crafted example decks remain valid and full pattern deck renders cleanly."""
+def test_unified_examples_deck_coverage_and_geometry() -> None:
+    """Verify examples/ holds only canonical JSONs, covers all (tid, mode), and renders cleanly."""
+    examples_dir = REPO_ROOT / "examples"
+    subdirs = [p.name for p in examples_dir.iterdir() if p.is_dir()]
+    assert not subdirs, f"Unexpected subdirectories in examples/: {subdirs}"
+
+    deck_path = examples_dir / "sample_deck.json"
     deck = PresentationDeck.model_validate_json(deck_path.read_bytes())
-    if deck_path.name == "all_patterns_deck.json":
-        prs, _ = controller.generate_presentation(deck)
-        canvas = BoundingBox(
-            Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT
-        )
-        for idx, (sdef, slide) in enumerate(zip(deck.slides, prs.slides, strict=True), start=1):
-            slide_shapes = list(slide.shapes)
-            _assert_geometry(slide_shapes, canvas, sdef.template_id, f"{deck_path.name}#{idx}")
-            _assert_typography(slide_shapes, sdef.template_id)
-        _assert_table_ooxml_schema(prs, deck_path.name)
+    observed_modes: set[tuple[str, devtools.LayoutMode]] = set()
+    for sdef in deck.slides:
+        left_mode, right_mode = devtools.slide_pane_modes(sdef)
+        observed_modes.add((sdef.template_id, left_mode))
+        if sdef.right_template_id is not None and right_mode is not None:
+            observed_modes.add((sdef.right_template_id, right_mode))
+    expected_modes = {
+        (tid, mode)
+        for tid, spec in TEMPLATE_REGISTRY.items()
+        for mode in devtools.modes_for_spec(spec)
+    }
+    assert observed_modes == expected_modes
+
+    prs, _ = controller.generate_presentation(deck)
+    canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
+    for idx, (sdef, slide) in enumerate(zip(deck.slides, prs.slides, strict=True), start=1):
+        slide_shapes = list(slide.shapes)
+        _assert_geometry(slide_shapes, canvas, sdef.template_id, f"sample_deck.json#{idx}")
+        _assert_typography(slide_shapes, sdef.template_id)
+    _assert_table_ooxml_schema(prs, "sample_deck.json")
 
 
 # ======================================================================

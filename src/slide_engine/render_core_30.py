@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -127,66 +127,6 @@ class Core30Payload(BasePayload):
         return self
 
 
-_PRIMARY_SAMPLE: dict[str, Any] = {
-    "subtitle": "事業別月次売上",
-    "unit": "億円",
-    "categories": [f"{m}月" for m in range(7, 13)],
-    "series": [
-        {"name": "主力製品", "values": [16.8, 15.9, 17.4, 18.2, 19.1, 20.5]},
-        {"name": "クラウド", "values": [9.4, 10.2, 11.1, 12.0, 13.2, 14.5]},
-        {"name": "保守運用", "values": [8.0, 7.8, 8.2, 8.1, 8.4, 8.5]},
-        {"name": "新規事業", "values": [3.3, 3.8, 4.2, 4.8, 5.5, 6.2]},
-    ],
-    "highlight_series_index": 0,
-    "data_label_mode": "none",
-}
-
-_SECONDARY_SAMPLE: dict[str, Any] = {
-    "subtitle": "地域別年度売上",
-    "unit": "億円",
-    "categories": ["23年", "24年", "25年", "26年"],
-    "series": [
-        {"name": "首都圏", "values": [44.1, 48.0, 52.6, 58.2]},
-        {"name": "関西圏", "values": [24.5, 27.1, 30.0, 33.1]},
-        {"name": "中部圏", "values": [14.2, 15.8, 17.6, 19.6]},
-        {"name": "九州他", "values": [10.3, 11.5, 12.9, 14.5]},
-    ],
-    "highlight_series_index": 0,
-    "data_label_mode": "highlight_only",
-    "decimal_places": 1,
-}
-
-_VARIANT_SPARSE_COLUMN: dict[str, Any] = {
-    "unit": "億円",
-    "categories": ["Q1", "Q2", "Q3", "Q4"],
-    "series": [{"name": "営業損益", "values": [-1.8, 0.9, 2.4, 4.6]}],
-    "highlight_category_index": 0,
-    "data_label_mode": "highlight_only",
-    "decimal_places": 1,
-}
-
-_VARIANT_GRADIENT_COLUMN: dict[str, Any] = {
-    "unit": "億円",
-    "categories": ["FY24", "FY25", "FY26"],
-    "series": [
-        {"name": "クラウド", "values": [28.0, 36.5, 48.2]},
-        {"name": "AI支援", "values": [14.2, 19.8, 27.6]},
-        {"name": "データ連携", "values": [18.5, 22.0, 26.4]},
-        {"name": "保守運用", "values": [35.3, 29.7, 22.8]},
-    ],
-    "data_label_mode": "all",
-    "decimal_places": 1,
-}
-
-_VARIANT_SINGLE_HIGHLIGHT_ALL: dict[str, Any] = {
-    "unit": "億円",
-    "categories": ["Q1", "Q2", "Q3", "Q4"],
-    "series": [{"name": "新規ARR", "values": [3.0, 4.5, 5.8, 7.0]}],
-    "highlight_category_index": 3,
-    "data_label_mode": "all",
-    "decimal_places": 1,
-}
-
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_takeaway=True,
@@ -195,8 +135,6 @@ SPEC = TemplateSpec(
         f"OpenXML 集合縦棒グラフ (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}カテゴリ / "
         f"分割時{MIN_CATEGORIES}〜{MAX_SPLIT_CATEGORIES}カテゴリ・1〜{MAX_CHART_SERIES}系列・系列または単一系列カテゴリ強調)"
     ),
-    sample_payload=_PRIMARY_SAMPLE,
-    secondary_sample_payload=_SECONDARY_SAMPLE,
     prompt_rules=(
         (
             "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、"
@@ -214,11 +152,6 @@ SPEC = TemplateSpec(
             "`subtitle`（例: `国内市場`・`海外市場`）を付与して比較対象を識別し、"
             "2カテゴリ比較は極太化を避けるため左右分割ペインでの活用を推奨せよ。"
         ),
-    ),
-    variant_payloads=(
-        _VARIANT_SPARSE_COLUMN,
-        _VARIANT_GRADIENT_COLUMN,
-        _VARIANT_SINGLE_HIGHLIGHT_ALL,
     ),
 )
 

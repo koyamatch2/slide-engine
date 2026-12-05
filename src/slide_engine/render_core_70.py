@@ -58,81 +58,6 @@ SPEC = TemplateSpec(
     supports_split=False,
     description="Comparison Box",
     summary_ja="観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点)",
-    sample_payload={
-        "axis_header": "比較観点",
-        "left_header": "現状課題 (As-Is)",
-        "right_header": "理想姿 (To-Be)",
-        "rows": [
-            {
-                "axis": "データ連携方式",
-                "left_text": "手動バッチ：部門ごとの夜間処理により集計が翌朝以降に遅延",
-                "right_text": "リアルタイム：イベント駆動APIによる全社自動連携の確立",
-            },
-            {
-                "axis": "基盤保守コスト",
-                "left_text": "個別最適：オンプレミス環境維持に年間保守工数の7割を消費",
-                "right_text": "クラウド統合：マネージド化により運用・保守コストを40%削減",
-            },
-            {
-                "axis": "ガバナンス統制",
-                "left_text": "権限分散：部署別の定義分断により全社監査追跡が困難",
-                "right_text": "一元管理：統合カタログと共通権限によるリアルタイム監査対応",
-            },
-            {
-                "axis": "スケーラビリティ",
-                "left_text": "帯域逼迫：ピーク時に処理が遅延し新規施策展開を阻害",
-                "right_text": "弾力確保：オートスケール構成により需要変動へ即応する基盤",
-            },
-            {
-                "axis": "AI活用基盤",
-                "left_text": "データ分断：非構造データと業務マスタが乖離し前処理が停滞",
-                "right_text": "レイク直結：整備済み統合基盤から新規AIユースケースを即時展開",
-            },
-        ],
-        "comparison_mode": "before_after",
-    },
-    variant_payloads=(
-        {
-            "axis_header": "比較軸",
-            "left_header": "推奨案 (内製)",
-            "right_header": "比較案 (外注)",
-            "rows": [
-                {
-                    "axis": "改修速度",
-                    "left_text": "週次：2週間で反映",
-                    "right_text": "四半期：2ヶ月要す",
-                },
-                {
-                    "axis": "知見蓄積",
-                    "left_text": "資産化：社内に定着",
-                    "right_text": "依存：外部固定化",
-                },
-                {
-                    "axis": "総コスト",
-                    "left_text": "8億円：3年目以降減",
-                    "right_text": "11億円：保守費増加",
-                },
-            ],
-            "comparison_mode": "highlight_left",
-        },
-        {
-            "left_header": "マルチAZ構成",
-            "right_header": "マルチリージョン",
-            "rows": [
-                {
-                    "axis": "目標復旧時間",
-                    "left_text": "15分：同一都市圏切替",
-                    "right_text": "1分未満：東西常時稼働",
-                },
-                {
-                    "axis": "月額運用費",
-                    "left_text": "標準：転送料を抑制",
-                    "right_text": "1.6倍：同期費用追加",
-                },
-            ],
-            "comparison_mode": "neutral",
-        },
-    ),
 )
 
 AXIS_COL_WIDTH: Final[Length] = Inches(2.000)
@@ -335,14 +260,15 @@ def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> No
     total_h = Length(int(SlideMaster.HEADER_BAND_HEIGHT) + int(MAX_ROW_HEIGHT) * num_rows)
     table_box = box.center_vertical(total_h)
     header_h = SlideMaster.HEADER_BAND_HEIGHT
-    avail_data_h = int(table_box.height) - int(header_h)
-    data_h = Length(avail_data_h // num_rows)
-    last_h = Length(avail_data_h - int(data_h) * (num_rows - 1))
-    row_heights = (header_h, *(data_h for _ in range(num_rows - 1)), last_h)
+    _, data_box = table_box.split_vertical_top(header_h, Length(0))
+    row_heights = (
+        header_h,
+        *(b.height for b in data_box.split_vertical_weights((1,) * num_rows, Length(0))),
+    )
 
-    rem_w = int(table_box.width) - int(AXIS_COL_WIDTH) - (int(ARROW_GAP) if show_arrow else 0)
-    left_w = Length(rem_w // 2)
-    right_w = Length(rem_w - int(left_w))
+    fixed_w = Length(int(AXIS_COL_WIDTH) + (int(ARROW_GAP) if show_arrow else 0))
+    _, sides_box = table_box.split_horizontal_left(fixed_w, Length(0))
+    left_w, right_w = (b.width for b in sides_box.split_horizontal_weights((1, 1), Length(0)))
     col_widths: tuple[Length, ...] = (
         (AXIS_COL_WIDTH, left_w, ARROW_GAP, right_w)
         if show_arrow

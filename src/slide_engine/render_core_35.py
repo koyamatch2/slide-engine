@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -122,64 +122,11 @@ class Core35Payload(BasePayload):
         return self
 
 
-_PRIMARY_SAMPLE: dict[str, Any] = {
-    "subtitle": "全社売上ポートフォリオ",
-    "categories": ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26"],
-    "series": [
-        {"name": "クラウド", "values": [12.0, 18.0, 26.0, 35.0, 44.0, 52.0]},
-        {"name": "ライセンス", "values": [50.0, 46.0, 42.0, 36.0, 31.0, 26.0]},
-        {"name": "保守・運用", "values": [28.0, 26.0, 23.0, 21.0, 18.0, 15.0]},
-        {"name": "その他", "values": [10.0, 10.0, 9.0, 8.0, 7.0, 7.0]},
-    ],
-    "highlight_series_index": 0,
-    "data_label_mode": "all",
-    "decimal_places": 0,
-}
-
-_SECONDARY_SAMPLE: dict[str, Any] = {
-    "subtitle": "国内市場",
-    "categories": ["FY23", "FY24", "FY25", "FY26"],
-    "series": [
-        {"name": "クラウド", "values": [26.0, 35.0, 44.0, 52.0]},
-        {"name": "ライセンス", "values": [42.0, 36.0, 31.0, 26.0]},
-        {"name": "保守・運用", "values": [23.0, 21.0, 18.0, 15.0]},
-        {"name": "その他", "values": [9.0, 8.0, 7.0, 7.0]},
-    ],
-    "highlight_series_index": 0,
-    "data_label_mode": "all",
-    "decimal_places": 0,
-}
-
-_VARIANT_ZERO_SEGMENT: dict[str, Any] = {
-    "categories": ["第一", "第二", "第三"],
-    "series": [
-        {"name": "クラウド", "values": [45.6, 58.2, 39.1]},
-        {"name": "社内人件", "values": [33.8, 41.8, 30.9]},
-        {"name": "外部委託", "values": [20.6, 0.0, 30.0]},
-    ],
-    "highlight_series_index": 2,
-    "data_label_mode": "all",
-    "decimal_places": 1,
-}
-
-_VARIANT_COLUMN_GRADIENT_NONE: dict[str, Any] = {
-    "categories": ["大企業", "中堅"],
-    "series": [
-        {"name": "新規獲得", "values": [38.0, 18.0]},
-        {"name": "既存更新", "values": [72.0, 52.0]},
-    ],
-    "data_label_mode": "none",
-    "decimal_places": 0,
-}
-
 SPEC = TemplateSpec(
     payload_type=Core35Payload,
     supports_takeaway=True,
     description="100% Stacked Composition Chart",
     summary_ja="100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨)",
-    sample_payload=_PRIMARY_SAMPLE,
-    secondary_sample_payload=_SECONDARY_SAMPLE,
-    sample_footnote="出典: 社内データ基盤統括部（総売上: FY21 80/22 92/23 105/24 118/25 134/26 150億）",
     prompt_rules=(
         "**母数（総数・実数）の明記:** 構成比グラフ単独では分母の増減が隠蔽されるため、原則 `footnote` に各カテゴリの母数（総数・実数）を明記せよ（単体全幅かつ短名時のみカテゴリラベルへ `FY22 (80億)` 形式で1行併記可）。総額推移と構成比の両方が主役の場合は、実数グラフまたは左右分割を選択せよ。",
         "**両端系列限定の強調:** 強調対象（`highlight_series_index`）は比較しやすいよう両端系列（先頭 `0` または末尾）のみ指定可（中段系列は不可）。",
@@ -192,7 +139,6 @@ SPEC = TemplateSpec(
             "左右分割で複数チャートを並列比較する際は各ペインに `subtitle`（例: `国内市場`・`海外市場`）を付与して比較対象を識別し、2〜3 カテゴリ比較は極太化を避けるため左右分割ペインでの活用を推奨する。"
         ),
     ),
-    variant_payloads=(_VARIANT_ZERO_SEGMENT, _VARIANT_COLUMN_GRADIENT_NONE),
 )
 
 

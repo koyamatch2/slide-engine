@@ -1,0 +1,378 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-30",
+      "title": "事業領域別の連結売上推移と中期成長計画（FY23〜FY28）",
+      "lead": "統合基盤を軸にクラウド事業がFY28に320億円へ拡大し、全社売上620億円（FY25比+44%）の成長を牽引する。",
+      "footnote": "出典：経営企画部 中期事業ポートフォリオ試算（FY23実績〜FY28計画） [CORE-30]",
+      "takeaway": "資源配分：新規開発投資の7割をクラウド基盤とAI支援へ集中し、成長領域の拡大速度を最大化する。",
+      "payload": {
+        "subtitle": "セグメント別売上高推移（FY23〜FY28）",
+        "unit": "億円",
+        "categories": [
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              120.0,
+              152.0,
+              185.0,
+              224.5,
+              268.0,
+              320.0
+            ]
+          },
+          {
+            "name": "AI業務支援",
+            "values": [
+              28.0,
+              42.0,
+              60.0,
+              86.0,
+              118.0,
+              155.0
+            ]
+          },
+          {
+            "name": "データ連携",
+            "values": [
+              92.0,
+              96.0,
+              95.0,
+              98.0,
+              94.0,
+              90.0
+            ]
+          },
+          {
+            "name": "旧系保守他",
+            "values": [
+              120.0,
+              110.0,
+              90.0,
+              74.0,
+              60.0,
+              55.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "none"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "拠点別の売上成長計画：国内4拠点と海外展開の並列比較",
+      "lead": "国内は首都圏がFY28に265億円へ伸長し、海外拠点も共通基盤の横展開により北米中心に倍増を見込む。",
+      "footnote": "出典：営業統括部・グローバル推進室 拠点別売上計画（FY25〜FY28） [CORE-30×CORE-30 50:50]",
+      "takeaway": "展開順序：FY26に国内首都圏で標準モデルを確立し、FY27上期より海外主要拠点へ同一基盤を展開する。",
+      "payload": {
+        "subtitle": "国内拠点別売上",
+        "unit": "億円",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "首都圏",
+            "values": [
+              182.0,
+              205.5,
+              234.0,
+              265.0
+            ]
+          },
+          {
+            "name": "関西圏",
+            "values": [
+              104.0,
+              116.0,
+              128.5,
+              142.0
+            ]
+          },
+          {
+            "name": "中部圏",
+            "values": [
+              62.0,
+              68.5,
+              76.0,
+              85.0
+            ]
+          },
+          {
+            "name": "九州他",
+            "values": [
+              42.0,
+              46.5,
+              51.5,
+              58.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-30",
+      "right_payload": {
+        "subtitle": "海外地域別売上",
+        "unit": "億円",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "北米",
+            "values": [
+              18.0,
+              22.0,
+              27.5,
+              36.0
+            ]
+          },
+          {
+            "name": "欧州",
+            "values": [
+              11.0,
+              12.5,
+              15.0,
+              19.0
+            ]
+          },
+          {
+            "name": "アジア",
+            "values": [
+              8.0,
+              9.0,
+              11.0,
+              15.0
+            ]
+          },
+          {
+            "name": "その他",
+            "values": [
+              3.0,
+              2.5,
+              3.0,
+              4.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "四半期別の共通基盤連携済みシステム数の拡大計画",
+      "lead": "段階移行の進捗に伴い、FY27 Q4には全24業務システムの統合レイク接続を完了しデータ分断を解消する。",
+      "footnote": "出典：IT基盤部 システム統合マイルストーン（FY26 Q3〜FY27 Q4） [CORE-30]",
+      "payload": {
+        "unit": "系統",
+        "categories": [
+          "26Q3",
+          "26Q4",
+          "27Q1",
+          "27Q2",
+          "27Q3",
+          "27Q4"
+        ],
+        "series": [
+          {
+            "name": "統合完了数",
+            "values": [
+              3.0,
+              6.0,
+              11.0,
+              16.0,
+              20.0,
+              24.0
+            ]
+          }
+        ],
+        "highlight_category_index": 5,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "基盤刷新プロジェクトの単年度ネット損益インパクト推移",
+      "lead": "初年度FY26は初期構築費により-2.8億円となるが、FY27に+14.3億円へ黒字転換し3年累計+26.0億円を達成する。",
+      "footnote": "出典：財務統括部 DX投資損益シミュレーション（初期投資・減価償却控除後） [CORE-30]",
+      "payload": {
+        "unit": "億円",
+        "categories": [
+          "FY26上期",
+          "FY26下期",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "単年損益効果",
+            "values": [
+              -1.8,
+              -1.0,
+              14.3,
+              14.5
+            ]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "3ヶ年IT予算配分の推移：保守から成長開発への構造転換",
+      "lead": "旧系保守費をFY26の3.8億円からFY28の2.1億円へ削減し、創出した原資をクラウドとAI開発へ再配分する。",
+      "footnote": "出典：情報システム部 年度別IT予算編成計画（FY26〜FY28） [CORE-30]",
+      "payload": {
+        "unit": "億円",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              2.8,
+              3.2,
+              3.5
+            ]
+          },
+          {
+            "name": "AI業務実装",
+            "values": [
+              1.4,
+              2.1,
+              2.8
+            ]
+          },
+          {
+            "name": "データ統制",
+            "values": [
+              1.0,
+              1.1,
+              1.2
+            ]
+          },
+          {
+            "name": "旧系保守運用",
+            "values": [
+              3.8,
+              2.9,
+              2.1
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "保守費削減と新規開発投資の逆転プロセスおよび推進施策",
+      "lead": "FY27下期の旧系停止を境に成長投資額が保守運用費を上回り、攻めのIT投資比率65%超の体質へ転換する。",
+      "footnote": "出典：財務統括部・DX推進PMO 半期別IT支出計画 [CORE-30×CORE-90 60:40]",
+      "payload": {
+        "subtitle": "成長投資 vs 保守運用費",
+        "unit": "億円",
+        "categories": [
+          "26下期",
+          "27上期",
+          "27下期",
+          "28上期"
+        ],
+        "series": [
+          {
+            "name": "成長投資",
+            "values": [
+              2.1,
+              2.6,
+              3.2,
+              3.6
+            ]
+          },
+          {
+            "name": "保守運用",
+            "values": [
+              1.9,
+              1.6,
+              1.3,
+              1.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "固定費削減：旧4系統の計画停止",
+            "points": [
+              "保守解約：重複DB廃止で年1.7億円を削減",
+              "監視自動化：夜間有人運用を完全撤廃"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "成長再投資：高ROI領域へ還流",
+            "points": [
+              "AI実装：営業・照会自動化へ重点配分",
+              "内製強化：社内アーキテクトを育成"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "夜間集計からイベント連携への移行によるデータ反映時間短縮",
+      "lead": "現行の平均14.50時間を要していた全社在庫・売上集計を0.25時間（15分以内）へ98%短縮する（単位：時間）。 [CORE-30]",
+      "payload": {
+        "categories": [
+          "現行バッチ基盤",
+          "新統合レイク基盤"
+        ],
+        "series": [
+          {
+            "name": "集計反映時間",
+            "values": [
+              14.5,
+              0.25
+            ]
+          }
+        ],
+        "highlight_category_index": 1,
+        "data_label_mode": "all",
+        "decimal_places": 2
+      }
+    }
+  ]
+}
