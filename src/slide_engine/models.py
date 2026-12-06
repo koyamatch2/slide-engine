@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
@@ -28,6 +29,7 @@ __all__ = [
     "StrictIntLiteral",
     "StrictModel",
     "TemplateSpec",
+    "discover_core_files",
     "natural_sort_key",
 ]
 
@@ -46,6 +48,29 @@ def natural_sort_key(value: object) -> tuple[tuple[int, int, str], ...]:
         for part in _DIGITS_RE.split(str(value))
         if part
     )
+
+
+def discover_core_files(paths: Iterable[Path], *, prefix: str) -> dict[str, Path]:
+    """Sort numbered template files, validate positive numeric IDs, and reject numeric duplicates."""
+    seen_nums: dict[int, str] = {}
+    discovered: dict[str, Path] = {}
+    for file_path in sorted(paths, key=lambda p: (natural_sort_key(p), p.name)):
+        suffix = file_path.stem.removeprefix(prefix)
+        if (
+            not file_path.stem.startswith(prefix)
+            or not (suffix.isascii() and suffix.isdigit())
+            or (num_id := int(suffix)) <= 0
+        ):
+            raise ValueError(
+                f"Invalid filename '{file_path.name}': expected '{prefix}<id>' with positive numeric ID."
+            )
+        if prev_name := seen_nums.get(num_id):
+            raise ValueError(
+                f"Duplicate numeric ID {num_id}: '{prev_name}' and '{file_path.name}'."
+            )
+        seen_nums[num_id] = file_path.name
+        discovered[f"CORE-{suffix}"] = file_path
+    return discovered
 
 
 MAX_TEXT_LEN: Final[int] = 1000

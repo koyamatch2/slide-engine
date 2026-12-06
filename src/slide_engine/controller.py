@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import time
+import traceback
 from collections.abc import Callable, Mapping
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self, TypedDict, cast
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    BinaryIO,
+    Final,
+    Literal,
+    NoReturn,
+    Self,
+    TypedDict,
+    cast,
+)
 
 from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
@@ -17,6 +30,7 @@ from pydantic import (
     AfterValidator,
     Field,
     SerializeAsAny,
+    ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     field_validator,
@@ -40,32 +54,92 @@ from slide_engine.models import (
     SafeText,
     StrictModel,
     TemplateSpec,
-    natural_sort_key,
+    discover_core_files,
 )
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
 
 __all__ = [
+    "MAX_INPUT_BYTES",
     "SPLIT_RATIO_WEIGHTS",
+    "CliUsageError",
     "DeckGenerationSummary",
+    "InputSizeError",
     "PresentationDeck",
     "RenderFunction",
     "SlideDefinition",
     "SplitRatio",
+    "StrictArgumentParser",
     "build_dynamic_dispatch_table",
+    "format_deck_load_error",
+    "format_engine_error",
     "generate_presentation",
     "get_template_registry",
+    "load_deck_bounded",
     "render_standard_frame",
 ]
 
 type RenderFunction = Callable[[Slide, BasePayload, BoundingBox], None]
 type SplitRatio = Literal["50:50", "60:40", "40:60"]
 
+MAX_INPUT_BYTES: Final[int] = 10 * 1024 * 1024
 _MAX_SLIDES_PER_DECK: Final[int] = 100
 SPLIT_RATIO_WEIGHTS: Final[Mapping[SplitRatio, tuple[int, int]]] = MappingProxyType(
     {"50:50": (1, 1), "60:40": (3, 2), "40:60": (2, 3)}
 )
+
+
+class InputSizeError(ValueError):
+    """Raised when raw JSON deck input exceeds MAX_INPUT_BYTES prior to parsing."""
+
+
+class CliUsageError(Exception):
+    """Raised when CLI arguments fail parsing so usage errors map to exit code 1."""
+
+
+class StrictArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser subclass routing parse errors to CliUsageError instead of exit code 2."""
+
+    def error(self, message: str) -> NoReturn:
+        raise CliUsageError(message)
+
+
+def format_engine_error(exc: Exception) -> tuple[int, dict[str, Any]]:
+    """Format an unexpected engine exception as an exit-code 2 JSON telemetry payload."""
+    return 2, {
+        "event": "fatal_engine_error",
+        "error_type": type(exc).__name__,
+        "message": str(exc),
+        "traceback": "".join(traceback.format_exception(exc)),
+    }
+
+
+def format_deck_load_error(
+    exc: Exception, *, include_stage: bool = False
+) -> tuple[int, dict[str, Any]]:
+    """Map deck loading/validation exceptions to deterministic exit codes and JSON telemetry."""
+    if isinstance(exc, OSError):
+        payload: dict[str, Any] = {
+            "event": "io_error",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
+        if include_stage:
+            payload["stage"] = "input"
+        return 3, payload
+    if isinstance(exc, InputSizeError):
+        return 1, {
+            "event": "input_size_error",
+            "max_bytes": MAX_INPUT_BYTES,
+            "message": str(exc),
+        }
+    if isinstance(exc, ValidationError):
+        return 1, {
+            "event": "validation_error",
+            "errors": exc.errors(include_url=False, include_context=False, include_input=False),
+        }
+    return format_engine_error(exc)
 
 
 def _validate_template_id(value: str) -> str:
@@ -80,7 +154,7 @@ type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
 class SlideDefinition(StrictModel):
     """Complete specification for a single presentation slide."""
 
-    template_id: TemplateId
+    template_id: TemplateId = Field(description="単体または左ペインのテンプレートID (例: CORE-30)")
     title: SafeText | None = Field(
         default=None,
         description="スライド主題タイトル (1行厳守、簡潔なトピック)",
@@ -94,10 +168,21 @@ class SlideDefinition(StrictModel):
         default=None,
         description="下段示唆・次アクション帯 (2行以内・leadの言い換え禁止)",
     )
-    payload: SerializeAsAny[BasePayload]
-    right_template_id: TemplateId | None = None
-    right_payload: SerializeAsAny[BasePayload] | None = None
-    split_ratio: SplitRatio | None = None
+    payload: SerializeAsAny[BasePayload] = Field(
+        description="template_id に対応するテンプレート固有ペイロード",
+    )
+    right_template_id: TemplateId | None = Field(
+        default=None,
+        description="左右分割時の右ペイン用テンプレートID (right_payload とペア指定必須)",
+    )
+    right_payload: SerializeAsAny[BasePayload] | None = Field(
+        default=None,
+        description="左右分割時の右ペイン用ペイロード (right_template_id とペア指定必須)",
+    )
+    split_ratio: SplitRatio | None = Field(
+        default=None,
+        description="左右分割比率 (左右分割時のみ指定可: 50:50 / 60:40 / 40:60、単体時は指定禁止)",
+    )
 
     @field_validator("payload", "right_payload", mode="wrap")
     @classmethod
@@ -164,26 +249,47 @@ class PresentationDeck(StrictModel):
     slides: ImmutableSeq[SlideDefinition] = Field(min_length=1, max_length=_MAX_SLIDES_PER_DECK)
 
 
+def _read_bounded_bytes(stream: BinaryIO, max_bytes: int) -> bytes:
+    """Read at most max_bytes from a binary stream, raising InputSizeError on overflow."""
+    chunks: list[bytes] = []
+    remaining = max_bytes + 1
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    data = b"".join(chunks)
+    if len(data) > max_bytes:
+        raise InputSizeError(f"Input exceeds maximum allowed size of {max_bytes} bytes.")
+    return data
+
+
+def load_deck_bounded(
+    source: Path | BinaryIO, *, max_bytes: int = MAX_INPUT_BYTES
+) -> PresentationDeck:
+    """Read bounded UTF-8 JSON bytes from a file path or binary stream and validate deck."""
+    if isinstance(source, Path):
+        with source.open("rb") as fh:
+            raw_bytes = _read_bounded_bytes(fh, max_bytes)
+    else:
+        raw_bytes = _read_bounded_bytes(source, max_bytes)
+    return PresentationDeck.model_validate_json(raw_bytes)
+
+
 @cache
 def _load_plugins() -> tuple[Mapping[str, TemplateSpec], Mapping[str, RenderFunction]]:
     """Lazily discover, verify, and cache immutable template specs and render callables."""
-    seen_nums: dict[int, str] = {}
+    try:
+        plugin_files = discover_core_files(
+            Path(__file__).resolve().parent.glob("render_core_*.py"), prefix="render_core_"
+        )
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     registry: dict[str, TemplateSpec] = {}
     dispatch_table: dict[str, RenderFunction] = {}
-    for file_path in sorted(
-        Path(__file__).resolve().parent.glob("render_core_*.py"),
-        key=lambda p: (natural_sort_key(p), p.name),
-    ):
-        suffix = file_path.stem.removeprefix("render_core_")
-        if not (suffix.isascii() and suffix.isdigit()) or (num_id := int(suffix)) <= 0:
-            raise RuntimeError(
-                f"Invalid template module filename '{file_path.name}': expected positive numeric suffix."
-            )
-        if prev_name := seen_nums.get(num_id):
-            raise RuntimeError(
-                f"Duplicate numeric template ID {num_id}: '{prev_name}' and '{file_path.name}'."
-            )
-        seen_nums[num_id] = file_path.name
+    for tid, file_path in plugin_files.items():
+        suffix = tid.removeprefix("CORE-")
         mod_name = f"slide_engine.{file_path.stem}"
         try:
             mod = importlib.import_module(mod_name)
@@ -197,7 +303,6 @@ def _load_plugins() -> tuple[Mapping[str, TemplateSpec], Mapping[str, RenderFunc
             )
         if not callable(render_fn := vars(mod).get(f"render_core_{suffix}")):
             raise RuntimeError(f"Module '{mod_name}' must export callable 'render_core_{suffix}'.")
-        tid = f"CORE-{suffix}"
         registry[tid] = spec
         dispatch_table[tid] = cast(RenderFunction, render_fn)
     if not registry:
@@ -254,7 +359,7 @@ def render_standard_frame(
         ("footnote", footnote, True),
         ("takeaway", takeaway, True),
     ):
-        if not ((optional and val is None) or (isinstance(val, str) and val.strip())):
+        if not ((optional and val is None) or (isinstance(val, str) and bool(val.strip()))):
             raise ValueError(f"Standard frame '{name}' must be a non-empty string.")
     ShapeBuilder.add_textbox(
         slide,
@@ -281,11 +386,17 @@ def render_standard_frame(
     ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
     if takeaway is None:
         return SlideMaster.CONTENT_BOX
-    takeaway_spec = ParagraphSpec(takeaway, bold_lead_in=True, max_lines=2)
     ShapeBuilder.add_table(
         slide,
         SlideMaster.TAKEAWAY_BOX,
-        ((_TAKEAWAY_ACCENT_CELL, TableCell((takeaway_spec,), _TAKEAWAY_TEXT_STYLE)),),
+        (
+            (
+                _TAKEAWAY_ACCENT_CELL,
+                TableCell(
+                    (ParagraphSpec(takeaway, bold_lead_in=True, max_lines=2),), _TAKEAWAY_TEXT_STYLE
+                ),
+            ),
+        ),
         col_widths=_TAKEAWAY_COL_WIDTHS,
         row_heights=(SlideMaster.TAKEAWAY_BOX.height,),
     )

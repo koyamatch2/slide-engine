@@ -36,6 +36,7 @@ slide-engine/
 │   └── pre-commit                # コミット時に devtools を自動実行・ステージングするローカルGitフック
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
 │   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・上限文字数ルール定義書
+│   ├── ai_slide_rules.json       # 上流オーケストレーター・段階的プロンプト配信用の機械可読ルール＆JSON Schema
 │   └── visual_check_deck.pptx    # 逆算された上限文字数（安全率適用後）を流し込んだ目視確認用サンプルスライド
 ├── examples/                     # 【サンプル出力用JSONデータ一式（単一フォルダ集約）】
 │   ├── core_*.json               # [SSOT] テンプレート別・全ケース網羅の一貫ストーリーサンプルJSON (本番同一デック形式)
@@ -46,9 +47,9 @@ slide-engine/
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
 │   ├── _ooxml.py                 # [ACL] python-pptx/OOXML 低レベル操作の腐敗防止層（Lint/Mypy免除をここに局所化）
 │   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder (図形/テキスト/表)
-│   ├── core_charts.py            # [SSOT] ChartStyle・入力検証・4種ネイティブチャート描画サブシステム
-│   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、natural_sort_key)
-│   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・描画オーケストレーター
+│   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・共通執筆規律・5種ネイティブチャート描画サブシステム
+│   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、discover_core_files、natural_sort_key)
+│   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・共通フレーム描画 (render_standard_frame)・描画オーケストレーター
 │   ├── devtools.py               # [Build-time] 上限文字数の逆算・AIルール/サンプルJSON/READMEカタログ一括同期ツール
 │   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/
@@ -102,9 +103,22 @@ pytest tests/ -v
 
 ## 4. 本番運用フロー（スライド生成の実行）
 
-### Step 1: 生成AI（LLM）によるJSONの作成
+### Step 1: 生成AI（LLM）によるJSONの作成と Pre-flight レイアウト監査
 
-上流の生成AI（Microsoft 365 Copilot エージェント等）のシステムプロンプトまたは知識ベースに、最新版の `artifacts/AI_SLIDE_RULES.md` を登録します。生成AIは記載された「単体配置時・左右分割時のフィールド別上限文字数」および執筆ルール（体言止め・余白確保等）に従ってプレゼンテーション構成JSONを出力します。
+上流の生成AI（Microsoft 365 Copilot エージェント等）には、用途に応じて以下のいずれかの形式でルールを供給します。
+
+- **単発プロンプト運用:** `artifacts/AI_SLIDE_RULES.md` をシステムプロンプトまたは知識ベースへ登録する。
+- **エージェント／2段階配信（Progressive Disclosure）運用:** 機械可読な `artifacts/ai_slide_rules.json` から、第1段階で軽量な `catalog`・`writing_principles`・`deck_schema` を渡してテンプレート構成を確定し、第2段階で採用されたテンプレートの `templates[tid]`（`prompt_rules`・`limits`・`payload_schema`）のみをコンテキスト注入する。
+
+生成されたJSONは、本番レンダリング前に `devtools --audit` で実寸フレームに対する非破壊レイアウト監査を行えます（Run-time は無変更のまま、全テキストフィールドの実枠容量 `rec_chars`・使用量 `used`・残余 `headroom`・充填率 `fill_ratio`・判定 `status` および計測単位 `unit` [`em`/`char`] を単一行 JSON の `fields` で返却。超過のみ出力したい場合は `--over-only` を併用可能。全項目枠内なら Exit `0`、超過・引数不正・入力サイズ超過・スキーマ不正なら Exit `1`、エンジン障害なら Exit `2`、I/O エラーなら Exit `3`）。
+
+```bash
+# ファイル指定での Pre-flight 監査（全フィールドの容量・充填率を出力）
+python -m slide_engine.devtools --audit examples/sample_deck.json
+
+# STDIN パイプでの Pre-flight 監査（エージェント自己修正ループ向け・超過項目のみ出力）
+cat draft_deck.json | python -m slide_engine.devtools --audit - --over-only
+```
 
 ### Step 2: CLI / Docker による `.pptx` ファイルの生成
 
@@ -133,37 +147,36 @@ docker compose run --rm engine \
 | 終了コード | 状態 | 発生条件と対処方法 |
 | :---: | :--- | :--- |
 | **`0`** | **正常完了 (Success)** | すべてのスライドが正常に `.pptx` として出力された状態。 |
-| **`1`** | **入力・構造検証エラー (Validation Error)** | JSON構文エラー、未知の `template_id`、必須キーの欠落、リスト要素数の上限・下限違反、テーブルの列数不一致、チャートの系列数不一致など、構造的な不整合がある場合。`STDERR` のエラー箇所を確認してJSONを修正します。 |
+| **`1`** | **入力・構造検証エラー (Validation Error)** | 不正な CLI 引数、入力サイズ上限（10 MiB）超過、JSON構文エラー、未知の `template_id`、必須キーの欠落、リスト要素数の上限・下限違反、テーブルの列数不一致、チャートの系列数不一致などがある場合。`STDERR` の単一行 JSON テレメトリで原因箇所を確認して修正します。 |
 | **`2`** | **エンジン実行時エラー (Engine Error)** | 描画ディスパッチやプレゼンテーション生成中に継続不可能な例外が発生した場合。 |
 | **`3`** | **入出力エラー (I/O Error)** | 入力 JSON ファイルの読み込み失敗、または出力先ディレクトリの書き込み権限不足・保存失敗時。 |
 
 <!-- BEGIN_SPEC_SUMMARY -->
-*(※現行凍結仕様：上余白 `0.320in`・下余白 `0.340in`・実効ボディ高 `5.100in`（`takeaway` 併用時は `4.340in`）、共通タイトル `24pt`（1行厳守・上限33字・必須）／リード `16pt`（2行以内・上限88字・必須）／下段帯 `takeaway` `12pt`（2行以内・上限113字・任意／対応テンプレート限定）／フッター・ページ番号 `10pt`、フォント階層 `24 → 16 → 14 → 12 → 11 → 10pt`（表紙タイトル `36pt`・KPI数値 `36pt`/`26pt`）、和欧フォント分離（和文 `BIZ UDPGothic` / 欧文 `Arial`）、16:9 白紙プレゼンテーション固定生成。)*
+*(※現行凍結仕様：上余白 `0.320in`・下余白 `0.340in`・実効ボディ高 `5.100in`（`takeaway` 併用時は `4.340in`）、共通タイトル `24pt`（1行厳守・上限33字・必須）／リード `16pt`（2行以内・上限87字・必須）／下段帯 `takeaway` `12pt`（2行以内・上限112字・任意／対応テンプレート限定）／フッター・ページ番号 `10pt`、フォント階層 `24 → 16 → 14 → 12 → 11 → 10pt`（表紙タイトル `36pt`・KPI数値 `36pt`/`26pt`）、和欧フォント分離（和文 `BIZ UDPGothic` / 欧文 `Arial`）、16:9 白紙プレゼンテーション固定生成。)*
 <!-- END_SPEC_SUMMARY -->
 
 #### 構造化テレメトリログ
 
-生成完了時、**標準エラー出力（`STDERR`）** に以下の JSON ログが1行出力されます。
+すべての終了経路（Exit Code `0 / 1 / 2 / 3`）において、**標準エラー出力（`STDERR`）** には単一行 JSON テレメトリのみが出力されます。
 
-```json
-{"event": "deck_generation_summary", "total_slides": 21, "rendered_slides": 21, "duration_ms": 135.4}
-```
-
-また、エンジン障害（Exit Code `2`）発生時には、障害原因の追跡用として単一行 JSON の障害テレメトリ（`event: "fatal_engine_error"`, `error_type`, `message`, `traceback`）が `STDERR` に出力されます。
+- **Exit Code `0`（成功）:** `{"event": "deck_generation_summary", "total_slides": 21, "rendered_slides": 21, "duration_ms": 135.4}`
+- **Exit Code `1`（入力・検証エラー）:** `event: "validation_error"`（構造化 `errors` 配列）、`event: "cli_usage_error"`、または `event: "input_size_error"`（`max_bytes` 付き）
+- **Exit Code `2`（エンジン障害）:** `event: "fatal_engine_error"`（`error_type`, `message`, `traceback` 付き）
+- **Exit Code `3`（I/O エラー）:** `event: "io_error"`（`stage: "input" | "output"`, `error_type`, `message` 付き）
 
 ### Step 3: 人間による最終確認・微調整（Post-Process）
 
 生成された `.pptx` ファイルをPowerPointで開き、以下の最終仕上げを行います。
 
-1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または外部共有フォルダ等で管理する標準 Excel ひな形（`BIZ UDPGothic` / `Arial`・標準カラー準拠、SSOT ドリフト防止のためリポジトリ外管理）で作成した **ウォーターフォール（増減ブリッジ）・2軸複合グラフ** を枠内へ貼り付けます。なお、ネイティブ生成された 4 チャート（`CORE-30` 縦棒・`CORE-31` 横棒・`CORE-32` 折れ線・`CORE-35` 100%縦積み）は、PowerPoint 上の「データの編集」から直接数値を手直しできます。
-2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。単一テーブル統合済みテンプレート（`CORE-02`, `CORE-10`, `CORE-25`, `CORE-70`, `CORE-90`）では行削除や行高調整に後続行が自動追従しますが、テーブル下端が直下の `takeaway` 帯やフッターと干渉しないよう、最終的には文言の短縮・改行調整または表高さの引き上げと連動して枠内に収めてください。独立カード・チャート要素（`CORE-03`, `CORE-20`, `CORE-30`, `CORE-31`, `CORE-32`, `CORE-35`, `CORE-40`, `CORE-60`）では自動押し下げを行わないため、文言の調整で収めてください。
+1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または外部共有フォルダ等で管理する標準 Excel ひな形（`BIZ UDPGothic` / `Arial`・標準カラー準拠、SSOT ドリフト防止のためリポジトリ外管理）で作成した **ウォーターフォール（増減ブリッジ）** 等を枠内へ貼り付けます。なお、ネイティブ生成された 5 チャート（`CORE-30` 縦棒・`CORE-31` 横棒・`CORE-32` 折れ線・`CORE-33` 2軸複合・`CORE-35` 100%縦積み）は、PowerPoint 上の「データの編集」から直接数値を手直しできます。
+2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。単一テーブル統合済みテンプレート（`CORE-02`, `CORE-10`, `CORE-25`, `CORE-70`, `CORE-90`）では行削除や行高調整に後続行が自動追従しますが、テーブル下端が直下の `takeaway` 帯やフッターと干渉しないよう、最終的には文言の短縮・改行調整または表高さの引き上げと連動して枠内に収めてください。独立カード・チャート要素（`CORE-03`, `CORE-20`, `CORE-30`, `CORE-31`, `CORE-32`, `CORE-33`, `CORE-35`, `CORE-40`, `CORE-60`）では自動押し下げを行わないため、文言の調整で収めてください。
 
 ---
 
 ## 5. 標準テンプレートカタログ
 
 <!-- BEGIN_TEMPLATE_CATALOG -->
-登録テンプレート数: **15種**（`src/slide_engine/render_core_*.py` から自動同期）
+登録テンプレート数: **16種**（`src/slide_engine/render_core_*.py` から自動同期）
 
 | ID | テンプレート名 | 左右分割 | 下段帯 | 用途・構造制約 |
 | :--- | :--- | :---: | :---: | :--- |
@@ -176,9 +189,10 @@ docker compose run --rm engine \
 | `CORE-30` | Native Clustered Column Chart | 対応 | 対応 | OpenXML 集合縦棒グラフ (単体2〜6カテゴリ / 分割時2〜4カテゴリ・1〜4系列・系列または単一系列カテゴリ強調) |
 | `CORE-31` | Native Clustered Horizontal Bar Chart | 対応 | 対応 | OpenXML 集合横棒グラフ (単体2〜6カテゴリ / 分割時2〜5カテゴリ・1〜2系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調) |
 | `CORE-32` | Native Line Trend Chart | 対応 | 対応 | OpenXML マーカー付き折れ線グラフ (単体2〜12カテゴリ・分割時2〜8カテゴリ・1〜4系列・時系列推移/トレンド比較・系列強調) |
+| `CORE-33` | Native Dual-Axis Combo Chart | 対応 | 対応 | OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体2〜6 / 分割時2〜4カテゴリ・左右異単位並列) |
 | `CORE-35` | 100% Stacked Composition Chart | 対応 | 対応 | 100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨) |
 | `CORE-40` | 2x2 Matrix | 不可 | 不可 | 縦軸・横軸（両極ラベル可変）付き4象限マトリクス (各象限1〜3点箇条書き・強調は最大1象限) |
-| `CORE-50` | Visual Guide Frame | 対応 (40%可) | 対応 | 手動図解・スクショ・外部Excel複合/ブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション |
+| `CORE-50` | Visual Guide Frame | 対応 (40%可) | 対応 | 手動図解・スクショ・外部Excelブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション |
 | `CORE-60` | KPI Summary Cards | 対応 | 不可 | 重要指標ビッグナンバー縦積み横長カード (2〜3枚／左バー異常値強調・単位統合・要因解説必須) |
 | `CORE-70` | Comparison Box | 不可 | 不可 | 観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点) |
 | `CORE-90` | Structured Takeaways | 対応 (40%可) | 不可 | 事実に対する示唆・論点整理ブロック (2〜3項目×各1〜2ポイント、単体全幅2カラム／左右分割縦積み対応) |
@@ -215,6 +229,7 @@ python -m slide_engine.devtools
 このモジュールが全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下を一括同期します。
 
 - `artifacts/AI_SLIDE_RULES.md`（最新の上限文字数が反映されたAI用プロンプト仕様書）
+- `artifacts/ai_slide_rules.json`（段階的プロンプト配信・Structured Outputs 向けの機械可読ルール＆JSON Schema）
 - `examples/sample_deck.json`（全テンプレートの全ケースを一貫ストーリーで統合した通しサンプルJSON）
 - `README.md`（標準テンプレートカタログ一覧テーブルおよび登録数）
 - `artifacts/visual_check_deck.pptx`（最新の上限文字数・安全率適用後を詰め込んだ目視確認用スライド）
@@ -234,4 +249,4 @@ pytest tests/ -v
 
 #### 手順4：コミットとプルリクエスト
 
-変更した `.py` ファイルと、自動同期された `artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` をコミットしてプルリクエストを作成します（pre-commit フック有効時は自動ステージングされます）。
+変更した `.py` ファイルと、自動同期された `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` をコミットしてプルリクエストを作成します（pre-commit フック有効時は自動ステージングされます）。

@@ -10,14 +10,18 @@ import argparse
 import io
 import json
 import sys
-import traceback
-from enum import IntEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
-from pydantic import ValidationError
-
-from slide_engine.controller import PresentationDeck, generate_presentation
+from slide_engine.controller import (
+    CliUsageError,
+    PresentationDeck,
+    StrictArgumentParser,
+    format_deck_load_error,
+    format_engine_error,
+    generate_presentation,
+    load_deck_bounded,
+)
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
@@ -25,47 +29,15 @@ if TYPE_CHECKING:
 __all__ = ["main"]
 
 
-class _ExitCode(IntEnum):
-    SUCCESS = 0
-    VALIDATION_ERROR = 1
-    ENGINE_ERROR = 2
-    IO_ERROR = 3
-
-
-def _load_deck(input_file: Path | None) -> PresentationDeck:
-    """Read and validate the PresentationDeck from file or stdin."""
-    raw_bytes = input_file.read_bytes() if input_file is not None else sys.stdin.buffer.read()
-    return PresentationDeck.model_validate_json(raw_bytes)
-
-
-def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
-    """Save the Presentation to a file or stream to stdout buffer."""
-    if output_file is not None:
-        with output_file.open("wb") as fh:
-            prs.save(fh)
-        return
-    buffer = io.BytesIO()
-    prs.save(buffer)
-    sys.stdout.buffer.write(buffer.getvalue())
-    sys.stdout.buffer.flush()
-
-
-def _emit_fatal_engine_error(exc: Exception) -> _ExitCode:
-    """Emit single-line JSON error telemetry with traceback to stderr and return ENGINE_ERROR."""
-    error_payload = {
-        "event": "fatal_engine_error",
-        "error_type": type(exc).__name__,
-        "message": str(exc),
-        "traceback": traceback.format_exc(),
-    }
-    sys.stderr.write(json.dumps(error_payload, ensure_ascii=False) + "\n")
+def _emit_telemetry(payload: dict[str, Any]) -> None:
+    """Emit a single-line JSON telemetry event to stderr."""
+    sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stderr.flush()
-    return _ExitCode.ENGINE_ERROR
 
 
-def _run() -> _ExitCode:
-    """Run CLI pipeline and return deterministic exit code without premature telemetry."""
-    parser = argparse.ArgumentParser(
+def _parse_args() -> argparse.Namespace:
+    """Parse CLI arguments using strict error routing."""
+    parser = StrictArgumentParser(
         description="Slide Engine - Production automated PowerPoint generation CLI"
     )
     parser.add_argument(
@@ -82,35 +54,67 @@ def _run() -> _ExitCode:
         type=Path,
         help="Output .pptx file path (defaults to STDOUT)",
     )
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def _load_deck(input_file: Path | None) -> PresentationDeck:
+    """Read bounded bytes and validate the PresentationDeck from file or stdin."""
+    return load_deck_bounded(input_file if input_file is not None else sys.stdin.buffer)
+
+
+def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
+    """Save the Presentation to a file or stream to stdout buffer."""
+    if output_file is not None:
+        with output_file.open("wb") as fh:
+            prs.save(fh)
+        return
+    buffer = io.BytesIO()
+    prs.save(buffer)
+    sys.stdout.buffer.write(buffer.getvalue())
+    sys.stdout.buffer.flush()
+
+
+def _run() -> int:
+    """Run CLI pipeline and return deterministic exit code with single-line JSON telemetry."""
+    try:
+        args = _parse_args()
+    except CliUsageError as exc:
+        _emit_telemetry({"event": "cli_usage_error", "message": str(exc)})
+        return 1
 
     try:
         deck = _load_deck(args.input_file)
-    except OSError as exc:
-        sys.stderr.write(f"Input I/O Error: {exc}\n")
-        return _ExitCode.IO_ERROR
-    except ValidationError as exc:
-        sys.stderr.write(f"Schema Validation Error: {exc}\n")
-        return _ExitCode.VALIDATION_ERROR
     except Exception as exc:
-        return _emit_fatal_engine_error(exc)
+        code, payload = format_deck_load_error(exc, include_stage=True)
+        _emit_telemetry(payload)
+        return code
 
     try:
         prs, summary = generate_presentation(deck)
     except Exception as exc:
-        return _emit_fatal_engine_error(exc)
+        code, payload = format_engine_error(exc)
+        _emit_telemetry(payload)
+        return code
 
     try:
         _save_presentation(prs, args.output_file)
     except OSError as exc:
-        sys.stderr.write(f"Output I/O Error: {exc}\n")
-        return _ExitCode.IO_ERROR
+        _emit_telemetry(
+            {
+                "event": "io_error",
+                "stage": "output",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            }
+        )
+        return 3
     except Exception as exc:
-        return _emit_fatal_engine_error(exc)
+        code, payload = format_engine_error(exc)
+        _emit_telemetry(payload)
+        return code
 
-    sys.stderr.write(json.dumps(summary) + "\n")
-    sys.stderr.flush()
-    return _ExitCode.SUCCESS
+    _emit_telemetry(dict(summary))
+    return 0
 
 
 def main() -> NoReturn:

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final
 from xml.sax.saxutils import quoteattr
 
+from pptx.chart.axis import ValueAxis
 from pptx.chart.data import ChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_AXIS_CROSSES
@@ -20,17 +21,14 @@ from pptx.util import Centipoints, Length, Pt
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
     from pptx.slide import Slide
-    from pptx.text.text import TextFrame
 
 __all__ = [
     "OoxmlColor",
-    "append_paragraph",
-    "apply_d_lbl_white_bg",
     "apply_native_bullet_xml",
     "apply_table_cell_tc_pr",
     "build_chart_data",
+    "configure_d_lbl_xml",
     "configure_font",
-    "configure_point_d_lbl_xml",
     "disable_point_invert_if_negative",
     "insert_slidenum_field_xml",
     "pin_value_axis_crosses_max",
@@ -42,6 +40,7 @@ __all__ = [
     "set_line_style",
     "set_solid_fill",
     "shape_supports_adjustment",
+    "split_combo_bar_line_chart",
     "strip_table_style_id",
 ]
 
@@ -66,6 +65,16 @@ _D_PT_POST_INVERT_TAGS: Final[tuple[str, ...]] = (
     "c:pictureOptions",
     "c:extLst",
 )
+_VAL_AX_POST_CROSS_BETWEEN_TAGS: Final[tuple[str, ...]] = (
+    "c:majorUnit",
+    "c:minorUnit",
+    "c:dispUnits",
+    "c:extLst",
+)
+_PRIMARY_CAT_AX_ID: Final[int] = 2068027336
+_PRIMARY_VAL_AX_ID: Final[int] = 2113994440
+_SECONDARY_CAT_AX_ID: Final[int] = 2068027337
+_SECONDARY_VAL_AX_ID: Final[int] = 2113994441
 _D_LBL_CHILD_ORDER: Final[tuple[str, ...]] = (
     "c:numFmt",
     "c:spPr",
@@ -128,11 +137,6 @@ def configure_font(
     font.size = Centipoints(round(font_pt * 100))
     font.color.rgb = color
     font.bold = bold
-
-
-def append_paragraph(tf: TextFrame) -> Any:
-    """Append and return a new paragraph inside a TextFrame."""
-    return tf.add_paragraph()  # type: ignore[no-untyped-call]
 
 
 def apply_native_bullet_xml(
@@ -219,16 +223,87 @@ def apply_table_cell_tc_pr(
 
 
 def build_chart_data(
-    number_format: str,
     categories: Sequence[str],
-    series: Sequence[tuple[str, Sequence[float]]],
+    series: Sequence[tuple[str, Sequence[float], str]],
 ) -> Any:
-    """Construct a python-pptx ChartData instance populated with categories and series."""
-    chart_data = ChartData(number_format=number_format)  # type: ignore[no-untyped-call]
+    """Construct ChartData with per-series Excel number formats in a single embedded workbook."""
+    chart_data = ChartData()  # type: ignore[no-untyped-call]
     chart_data.categories = list(categories)
-    for name, values in series:
-        chart_data.add_series(name, list(values))  # type: ignore[no-untyped-call]
+    for name, values, number_format in series:
+        chart_data.add_series(name, list(values), number_format=number_format)  # type: ignore[no-untyped-call]
     return chart_data
+
+
+def split_combo_bar_line_chart(chart: Any, bar_series_count: int) -> tuple[Any, Any]:
+    """Split trailing series into a secondary-axis <c:lineChart> with a 4-axis ECMA-376 pair."""
+    plot_area: Any = chart._chartSpace.plotArea
+    bar_chart: Any = plot_area.xCharts[0]
+    cat_ax_1: Any = plot_area.catAx_lst[0]
+    val_ax_1: Any = plot_area.valAx_lst[0]
+    for ax_el, ax_id in zip(
+        bar_chart.findall(qn("c:axId")), (_PRIMARY_CAT_AX_ID, _PRIMARY_VAL_AX_ID), strict=True
+    ):
+        ax_el.set("val", str(ax_id))
+    for ax, tag, ax_id in (
+        (cat_ax_1, "c:axId", _PRIMARY_CAT_AX_ID),
+        (cat_ax_1, "c:crossAx", _PRIMARY_VAL_AX_ID),
+        (val_ax_1, "c:axId", _PRIMARY_VAL_AX_ID),
+        (val_ax_1, "c:crossAx", _PRIMARY_CAT_AX_ID),
+    ):
+        ax.find(qn(tag)).set("val", str(ax_id))
+    val_ax_1.remove_all("c:crossBetween")
+    val_ax_1.insert_element_before(
+        parse_xml(f'<c:crossBetween {nsdecls("c")} val="between"/>'),
+        *_VAL_AX_POST_CROSS_BETWEEN_TAGS,
+    )
+
+    line_chart: Any = parse_xml(
+        f"<c:lineChart {nsdecls('c')}>"
+        '<c:grouping val="standard"/>'
+        '<c:varyColors val="0"/>'
+        '<c:marker val="1"/>'
+        '<c:smooth val="0"/>'
+        f'<c:axId val="{_SECONDARY_CAT_AX_ID}"/>'
+        f'<c:axId val="{_SECONDARY_VAL_AX_ID}"/>'
+        "</c:lineChart>"
+    )
+    marker_el: Any = line_chart.find(qn("c:marker"))
+    for ser in bar_chart.sers[bar_series_count:]:
+        ser.remove_all("c:invertIfNegative", "c:pictureOptions", "c:shape")
+        marker_el.addprevious(ser)
+    bar_chart.addnext(line_chart)
+
+    cat_ax_2: Any = parse_xml(
+        f"<c:catAx {nsdecls('c')}>"
+        f'<c:axId val="{_SECONDARY_CAT_AX_ID}"/>'
+        '<c:scaling><c:orientation val="minMax"/></c:scaling>'
+        '<c:delete val="1"/>'
+        '<c:axPos val="b"/>'
+        '<c:majorTickMark val="none"/>'
+        '<c:minorTickMark val="none"/>'
+        '<c:tickLblPos val="none"/>'
+        f'<c:crossAx val="{_SECONDARY_VAL_AX_ID}"/>'
+        '<c:crosses val="autoZero"/>'
+        '<c:auto val="1"/>'
+        '<c:lblAlgn val="ctr"/>'
+        '<c:lblOffset val="100"/>'
+        '<c:noMultiLvlLbl val="0"/>'
+        "</c:catAx>"
+    )
+    val_ax_2: Any = parse_xml(
+        f"<c:valAx {nsdecls('c')}>"
+        f'<c:axId val="{_SECONDARY_VAL_AX_ID}"/>'
+        '<c:scaling><c:orientation val="minMax"/></c:scaling>'
+        '<c:axPos val="r"/>'
+        '<c:tickLblPos val="nextTo"/>'
+        f'<c:crossAx val="{_SECONDARY_CAT_AX_ID}"/>'
+        '<c:crosses val="max"/>'
+        '<c:crossBetween val="between"/>'
+        "</c:valAx>"
+    )
+    val_ax_1.addnext(cat_ax_2)
+    cat_ax_2.addnext(val_ax_2)
+    return ValueAxis(val_ax_1), ValueAxis(val_ax_2)  # type: ignore[no-untyped-call]
 
 
 def pin_value_axis_crosses_max(val_axis: Any) -> None:
@@ -262,38 +337,39 @@ def _insert_d_lbl_child(el: Any, tag: str, xml: str) -> None:
     )
 
 
-def _apply_d_lbl_el_white_bg(el: Any, white_color: OoxmlColor) -> None:
-    """Apply an opaque white knockout fill and zero border to a c:dLbl/c:dLbls element."""
-    el.remove_all("c:spPr")
-    _insert_d_lbl_child(
-        el,
-        "c:spPr",
-        f"<c:spPr {nsdecls('c', 'a')}>"
-        f'<a:solidFill><a:srgbClr val="{white_color}"/></a:solidFill>'
-        "<a:ln><a:noFill/></a:ln>"
-        "</c:spPr>",
-    )
-
-
-def apply_d_lbl_white_bg(data_labels: Any, white_color: OoxmlColor) -> None:
-    """Apply an opaque white knockout fill and zero border to series data_labels."""
-    _apply_d_lbl_el_white_bg(data_labels._element, white_color)
-
-
-def configure_point_d_lbl_xml(
-    pt_dl: Any,
-    number_format: str,
+def configure_d_lbl_xml(
+    d_lbl_obj: Any,
     *,
+    number_format: str | None = None,
     white_color: OoxmlColor | None = None,
+    show_val: bool = False,
 ) -> None:
-    """Write explicit c:numFmt, optional white c:spPr, and c:showVal='1' on a point data label."""
-    d_lbl: Any = pt_dl._get_or_add_dLbl()
-    d_lbl.remove_all("c:numFmt", "c:showVal")
-    _insert_d_lbl_child(
-        d_lbl,
-        "c:numFmt",
-        f'<c:numFmt {nsdecls("c")} formatCode={quoteattr(number_format)} sourceLinked="0"/>',
+    """Apply schema-ordered c:numFmt, white knockout c:spPr, and c:showVal on c:dLbl/c:dLbls."""
+    el: Any = (
+        d_lbl_obj._get_or_add_dLbl()
+        if hasattr(d_lbl_obj, "_get_or_add_dLbl")
+        else d_lbl_obj._element
     )
+    updates: list[tuple[str, str]] = []
+    if number_format is not None:
+        updates.append(
+            (
+                "c:numFmt",
+                f'<c:numFmt {nsdecls("c")} formatCode={quoteattr(number_format)} sourceLinked="0"/>',
+            )
+        )
     if white_color is not None:
-        _apply_d_lbl_el_white_bg(d_lbl, white_color)
-    _insert_d_lbl_child(d_lbl, "c:showVal", f'<c:showVal {nsdecls("c")} val="1"/>')
+        updates.append(
+            (
+                "c:spPr",
+                f"<c:spPr {nsdecls('c', 'a')}>"
+                f'<a:solidFill><a:srgbClr val="{white_color}"/></a:solidFill>'
+                "<a:ln><a:noFill/></a:ln>"
+                "</c:spPr>",
+            )
+        )
+    if show_val:
+        updates.append(("c:showVal", f'<c:showVal {nsdecls("c")} val="1"/>'))
+    for tag, xml in updates:
+        el.remove_all(tag)
+        _insert_d_lbl_child(el, tag, xml)

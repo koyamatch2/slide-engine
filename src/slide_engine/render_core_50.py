@@ -1,6 +1,6 @@
 """Renderer for Visual Guide Frame slide (CORE-50).
 
-Non-native charts (waterfall bridges and dual-axis combo charts) are routed to
+Non-native charts (such as waterfall bridges) are routed to
 CORE-50 + external Excel rather than pseudo-shape drawing or transparent-base
 stacked-column workarounds, so post-export value edits in PowerPoint never
 break hidden base series or connector geometry.
@@ -48,10 +48,10 @@ SPEC = TemplateSpec(
     supports_narrow_pane=True,
     supports_takeaway=True,
     description="Visual Guide Frame",
-    summary_ja="手動図解・スクショ・外部Excel複合/ブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション",
+    summary_ja="手動図解・スクショ・外部Excelブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション",
     prompt_rules=(
-        "**非ネイティブ複合・ブリッジチャートの受け皿運用:** 2軸複合グラフ（売上高×利益率など異単位の重ね合わせ）やウォーターフォール（増減ブリッジ）は、まず左右分割（棒グラフ×折れ線グラフ等）やデータ表テンプレートでの自動描画を優先検討し、単一プロット上での重ね合わせ・段階接続が不可欠な場合のみ本テンプレート（外部Excel作成→手動貼付枠）を選択せよ。",
-        "**チャート代替時の配置幅と `brief` 執筆様式:** 外部Excelチャート貼付用途で本テンプレートを使用する場合は軸・数値ラベルの可読性確保のため 40%狭幅ペイン配置（`60:40` の右・`40:60` の左）を避け、単体全幅または `50:50`／`60%` 広幅ペインに配置せよ（画面キャプチャや簡易構成図用途では 40% 狭幅可）。`brief` にはグラフ種別・対象期間・主要数値（期首/増減/期末や左右軸の単位）を上限文字数内で簡潔に要約せよ。",
+        "**非ネイティブブリッジチャートの受け皿運用:** ウォーターフォール（増減ブリッジ）等の非ネイティブチャートは、まず標準チャートやデータ表テンプレートでの自動描画を優先検討し、段階接続が不可欠な場合のみ本テンプレート（外部Excel作成→手動貼付枠）を選択せよ。",
+        "**チャート代替時の配置幅と `brief` 執筆様式:** 外部Excelチャート貼付用途で本テンプレートを使用する場合は軸・数値ラベルの可読性確保のため 40%狭幅ペイン配置（`60:40` の右・`40:60` の左）を避け、単体全幅または `50:50`／`60%` 広幅ペインに配置せよ（画面キャプチャや簡易構成図用途では 40% 狭幅可）。`brief` にはグラフ種別・対象期間・主要数値（期首/増減内訳/期末や単位）を上限文字数内で簡潔に要約せよ。",
     ),
 )
 

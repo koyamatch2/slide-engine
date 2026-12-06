@@ -1,0 +1,272 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-33",
+      "title": "全社連結売上高と営業利益率の2軸推移（FY23〜FY28）",
+      "lead": "クラウド等の成長領域がFY28に475億円へ拡大し、全社売上620億円と営業利益率18.5%の高収益体質を両立する。",
+      "footnote": "出典：経営企画部 中期事業損益計画（FY23実績〜FY28計画） [CORE-33]",
+      "takeaway": "成長戦略：高付加価値のクラウド・AI領域へ開発投資を集中し、売上拡大と利益率向上を同時に加速させる。",
+      "payload": {
+        "subtitle": "連結売上内訳（左軸）× 営業利益率（右軸）",
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "成長事業",
+            "values": [
+              148.0,
+              194.0,
+              245.0,
+              310.0,
+              386.0,
+              475.0
+            ]
+          },
+          {
+            "name": "既存事業",
+            "values": [
+              212.0,
+              206.0,
+              185.0,
+              172.0,
+              154.0,
+              145.0
+            ]
+          }
+        ],
+        "line_series": [
+          {
+            "name": "営業利益率",
+            "values": [
+              6.2,
+              7.8,
+              9.5,
+              12.4,
+              15.6,
+              18.5
+            ]
+          }
+        ],
+        "bar_data_label_mode": "none",
+        "line_data_label_mode": "endpoints",
+        "bar_decimal_places": 0,
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "国内・海外拠点別の売上成長と利益率改善の並列比較",
+      "lead": "国内は成長事業比率の上昇で利益率19.2%へ到達し、海外も共通基盤の横展開により黒字化と規模拡大を同時達成する。",
+      "footnote": "出典：営業統括部・グローバル推進室 地域別計画 [CORE-33×CORE-33 50:50]",
+      "payload": {
+        "subtitle": "国内拠点：売上 × 利益率",
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "国内成長",
+            "values": [
+              215.0,
+              268.0,
+              330.0,
+              402.0
+            ]
+          },
+          {
+            "name": "国内既存",
+            "values": [
+              175.0,
+              168.0,
+              160.0,
+              148.0
+            ]
+          }
+        ],
+        "line_series": [
+          {
+            "name": "利益率",
+            "values": [
+              10.5,
+              13.2,
+              16.4,
+              19.2
+            ]
+          }
+        ],
+        "bar_data_label_mode": "none",
+        "line_data_label_mode": "endpoints",
+        "bar_decimal_places": 0,
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-33",
+      "right_payload": {
+        "subtitle": "海外拠点：売上 × 利益率",
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "欧米売上",
+            "values": [
+              29.0,
+              34.5,
+              42.5,
+              55.0
+            ]
+          },
+          {
+            "name": "アジア他",
+            "values": [
+              11.0,
+              11.5,
+              14.0,
+              19.0
+            ]
+          }
+        ],
+        "line_series": [
+          {
+            "name": "利益率",
+            "values": [
+              -2.5,
+              3.2,
+              9.8,
+              14.5
+            ]
+          }
+        ],
+        "bar_data_label_mode": "none",
+        "line_data_label_mode": "all",
+        "bar_decimal_places": 1,
+        "line_decimal_places": 1
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "DX基盤投資の単年度ネット損益と累積ROIの回復推移",
+      "lead": "初年度FY26は初期構築費で-2.8億円の投資先行となるが、FY27に+14.3億円へ黒字転換し累積ROIは28.5%へ伸長する。",
+      "footnote": "出典：財務統括部 DX投資採算シミュレーション（控除後） [CORE-33]",
+      "payload": {
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28",
+          "FY29"
+        ],
+        "bar_series": [
+          {
+            "name": "単年損益",
+            "values": [
+              -2.8,
+              14.3,
+              14.5,
+              18.2
+            ]
+          }
+        ],
+        "line_series": [
+          {
+            "name": "累積ROI",
+            "values": [
+              -8.5,
+              12.4,
+              21.0,
+              28.5
+            ]
+          }
+        ],
+        "bar_data_label_mode": "all",
+        "line_data_label_mode": "endpoints",
+        "bar_decimal_places": 1,
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "クラウド売上拡大に伴う売上対比IT保守費率の構造改善",
+      "lead": "統合基盤の自動運用化により、売上規模が1.7倍に拡大する中で売上対比のIT保守費率は8.6%から4.2%へ半減する。",
+      "footnote": "出典：財務統括部・IT基盤部 ITコスト構造計画 [CORE-33×CORE-90 60:40]",
+      "payload": {
+        "subtitle": "全社売上（左軸）× IT保守費率（右軸）",
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "全社売上",
+            "values": [
+              430.0,
+              482.0,
+              540.0,
+              620.0
+            ]
+          }
+        ],
+        "line_series": [
+          {
+            "name": "IT保守費率",
+            "values": [
+              8.6,
+              7.4,
+              5.6,
+              4.2
+            ]
+          }
+        ],
+        "bar_data_label_mode": "all",
+        "line_data_label_mode": "none",
+        "bar_decimal_places": 0,
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "固定費圧縮：旧系停止と自動化",
+            "points": [
+              "重複廃止：旧4系統の段階停止で保守費半減",
+              "運用無人化：AIOpsによる夜間定型監視の自動化"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "規模効果：限界利益率の向上",
+            "points": [
+              "共通基盤：売上伸長に対する追加運用費を抑制",
+              "投資還流：創出原資をAI業務支援へ再配分"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    }
+  ]
+}

@@ -18,7 +18,6 @@ from pptx.util import Inches, Length
 
 from slide_engine._ooxml import (
     OoxmlColor,
-    append_paragraph,
     apply_native_bullet_xml,
     apply_table_cell_tc_pr,
     configure_font,
@@ -448,7 +447,7 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
     tf.word_wrap = True
     last_idx = len(specs) - 1
     for idx, spec in enumerate(specs):
-        p = tf.paragraphs[0] if idx == 0 else append_paragraph(tf)
+        p: Any = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()  # type: ignore[no-untyped-call]
         color = SlideMaster.COLORS[spec.color_key]
         configure_font(
             p.font, spec.font_pt, color, typefaces=SlideMaster.FONT_TYPEFACES, bold=spec.bold

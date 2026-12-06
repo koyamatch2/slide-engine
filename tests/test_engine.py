@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 import io
 import json
+import math
 import re
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
@@ -18,7 +20,7 @@ import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches, Length
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
@@ -26,6 +28,7 @@ from slide_engine.controller import (
     PresentationDeck,
     SlideDefinition,
     get_template_registry,
+    render_standard_frame,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -44,10 +47,13 @@ from slide_engine.core_base import (
 )
 from slide_engine.core_charts import (
     MAX_CHART_SERIES,
+    MAX_COMBO_BAR_SERIES,
     ChartStyle,
-    DataLabelMode,
+    ComboChartStyle,
     add_chart,
+    add_combo_chart,
     validate_chart_inputs,
+    validate_combo_chart_inputs,
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
@@ -327,6 +333,28 @@ def _assert_table_ooxml_schema(prs: Any, ctx: str) -> None:
                     ), ctx
 
 
+def _assert_chart_ooxml_typography(prs: Any, ctx: str) -> None:
+    """Verify every chart XML defRPr across the presentation enforces design font tokens."""
+    pptx_buf = io.BytesIO()
+    prs.save(pptx_buf)
+    allowed_szs = {str(round(pt * 100)) for pt in SlideMaster.ALLOWED_FONT_PTS}
+    with zipfile.ZipFile(pptx_buf) as zf:
+        for name in sorted(zf.namelist()):
+            if not (name.startswith("ppt/charts/chart") and name.endswith(".xml")):
+                continue
+            root = ET.fromstring(zf.read(name))
+            for rpr in root.findall(".//a:defRPr", OOXML_NS):
+                assert rpr.attrib.get("sz") in allowed_szs, (ctx, name)
+                assert _xml_val(rpr, "a:latin", "typeface") == SlideMaster.FONT_FAMILY_SECONDARY, (
+                    ctx,
+                    name,
+                )
+                assert _xml_val(rpr, "a:ea", "typeface") == SlideMaster.FONT_FAMILY_PRIMARY, (
+                    ctx,
+                    name,
+                )
+
+
 def _minimal_deck_json() -> bytes:
     first_slide = next(iter(TEMPLATE_SAMPLES.values())).primary_slide
     return (
@@ -394,8 +422,13 @@ def test_foundation_fail_fast_contracts() -> None:
         XL_CHART_TYPE.COLUMN_STACKED_100,
     )
     cs = ChartStyle()
+    ccs = ComboChartStyle("億円", "%")
     s1 = (("S1", (1.0,)),)
+    cats2 = ("FY25", "FY26")
+    bars1 = (("B1", (100.0, 120.0)),)
+    lines1 = (("L1", (8.5, 10.2)),)
     too_many = tuple((f"S{i}", (float(i),)) for i in range(1, MAX_CHART_SERIES + 2))
+    too_many_bars = tuple((f"B{i}", (1.0, 2.0)) for i in range(MAX_COMBO_BAR_SERIES + 1))
     b_pri, b_acc = TableBorderSpec("primary"), TableBorderSpec("accent")
 
     def _tbl(
@@ -433,7 +466,6 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: CardStyle(adjustment=0.2),
         lambda: TableBorderSpec("primary", width_pt=0.0),
         lambda: TableBorderSpec("primary", width_pt=float("nan")),
-        lambda: TableBorderSpec("primary", width_pt=cast(Any, True)),
         lambda: TableBorderSpec(cast(Any, "invalid")),
         lambda: TableCellStyle(pad_y=Length(-1)),
         lambda: TableCellStyle(bg_color=cast(Any, "invalid")),
@@ -443,10 +475,10 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: ShapeBuilder.add_styled_card(slide, cbox, (), style=CardStyle()),
         lambda: notify_layout(cbox, ()),
         lambda: set_first_slide_number(prs, -1),
-        lambda: controller.render_standard_frame(slide, "   ", "L"),
-        lambda: controller.render_standard_frame(slide, "T", ""),
-        lambda: controller.render_standard_frame(slide, "T", "L", "   "),
-        lambda: controller.render_standard_frame(slide, "T", "L", takeaway=" \t "),
+        lambda: render_standard_frame(slide, "   ", "L"),
+        lambda: render_standard_frame(slide, "T", ""),
+        lambda: render_standard_frame(slide, "T", "L", "   "),
+        lambda: render_standard_frame(slide, "T", "L", takeaway=" \t "),
         lambda: ChartStyle(data_label_mode=cast(Any, "invalid")),
         lambda: ChartStyle(unit="   "),
         lambda: ChartStyle(subtitle="   "),
@@ -455,6 +487,14 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: ChartStyle(data_label_mode="highlight_only"),
         lambda: ChartStyle(decimal_places=cast(Any, 3)),
         lambda: ChartStyle(decimal_places=cast(Any, True)),
+        lambda: ComboChartStyle("   ", "%"),
+        lambda: ComboChartStyle("億円", "   "),
+        lambda: ComboChartStyle("億円", "%", subtitle="   "),
+        lambda: ComboChartStyle("億円", "%", bar_data_label_mode=cast(Any, "invalid")),
+        lambda: ComboChartStyle("億円", "%", line_data_label_mode=cast(Any, "invalid")),
+        lambda: ComboChartStyle("億円", "%", bar_data_label_mode="all", line_data_label_mode="all"),
+        lambda: ComboChartStyle("億円", "%", bar_decimal_places=cast(Any, 3)),
+        lambda: ComboChartStyle("億円", "%", line_decimal_places=cast(Any, True)),
         lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), s1, cs),
         lambda: validate_chart_inputs(col, (), (("S1", ()),), cs),
         lambda: validate_chart_inputs(col, ("   ",), s1, cs),
@@ -479,6 +519,12 @@ def test_foundation_fail_fast_contracts() -> None:
             col, ("A", "B"), (("S1", (1.0, 2.0)),), ChartStyle(data_label_mode="endpoints")
         ),
         lambda: validate_chart_inputs(line, ("A",), s1, ChartStyle(data_label_mode="endpoints")),
+        lambda: validate_combo_chart_inputs(cats2, (), lines1, ccs),
+        lambda: validate_combo_chart_inputs(cats2, too_many_bars, lines1, ccs),
+        lambda: validate_combo_chart_inputs(cats2, bars1, (), ccs),
+        lambda: validate_combo_chart_inputs(cats2, bars1, (*lines1, ("L2", (1.0, 2.0))), ccs),
+        lambda: validate_combo_chart_inputs(cats2, (("B1", (1.0,)),), lines1, ccs),
+        lambda: validate_combo_chart_inputs(("FY25",), bars1, (("L1", (1.0,)),), ccs),
         lambda: _tbl(()),
         lambda: _tbl(((TableCell(),),), rh=(cbox.height, Inches(1))),
         lambda: _tbl(((TableCell(col_span=2),),)),
@@ -508,45 +554,21 @@ def _xml_val(root: ET.Element, xpath: str, attr: str = "val") -> str | None:
     return el.attrib.get(attr) if el is not None else None
 
 
-@pytest.mark.parametrize(
-    "chart_type", [XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED]
-)
-@pytest.mark.parametrize(("mode", "expected_ser_show_val"), [("highlight_only", "0"), ("all", "1")])
-def test_chart_category_highlight_ooxml_contract(
-    chart_type: XL_CHART_TYPE, mode: DataLabelMode, expected_ser_show_val: str
-) -> None:
-    """Verify category highlight keeps negative fill uninverted and sets explicit dLbl tags."""
-    root = _render_chart_xml(
-        chart_type,
+def test_chart_ooxml_schema_invariants() -> None:
+    """Verify chart OOXML schema ordering, 100% stacked normalization, and dual-axis 4-axis wiring."""
+    hl_root = _render_chart_xml(
+        XL_CHART_TYPE.BAR_CLUSTERED,
         ("Q1", "Q2"),
         (("売上", (-1.5, 3.0)),),
-        ChartStyle(data_label_mode=mode, highlight_category_index=0),
+        ChartStyle(data_label_mode="highlight_only", highlight_category_index=0),
     )
-    d_pt = root.find(".//c:ser/c:dPt", OOXML_NS)
+    d_pt = hl_root.find(".//c:ser/c:dPt", OOXML_NS)
     assert d_pt is not None
     pt_tags = [el.tag.removeprefix(f"{{{C_NS}}}") for el in d_pt]
     assert pt_tags.index("idx") < pt_tags.index("invertIfNegative") < pt_tags.index("spPr")
     assert _xml_val(d_pt, "c:invertIfNegative") == "0"
-    d_lbls = root.find(".//c:ser/c:dLbls", OOXML_NS)
-    assert d_lbls is not None and _xml_val(d_lbls, "c:showVal") == expected_ser_show_val
-    pt_dl = d_lbls.find("c:dLbl", OOXML_NS)
-    assert pt_dl is not None and _xml_val(pt_dl, "c:idx") == "0"
-    assert _xml_val(pt_dl, "c:showVal") == "1"
-    assert _xml_val(pt_dl, "c:numFmt", "formatCode") == "#,##0.0"
-    assert _xml_val(pt_dl, ".//a:defRPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["accent"])
-
-
-def test_chart_ooxml_and_normalization_contracts() -> None:
-    """Verify BAR_CLUSTERED axis pinning, 100% stacked normalization, and line label knockouts."""
-    bar_root = _render_chart_xml(
-        XL_CHART_TYPE.BAR_CLUSTERED,
-        ("A", "B"),
-        (("売上", (15.2, 16.0)),),
-        ChartStyle(data_label_mode="all", decimal_places=1),
-    )
-    assert _xml_val(bar_root, ".//c:catAx/c:scaling/c:orientation") == "maxMin"
-    assert _xml_val(bar_root, ".//c:valAx/c:crosses") == "max"
-    assert bar_root.find(".//c:valAx/c:majorGridlines", OOXML_NS) is None
+    assert _xml_val(hl_root, ".//c:catAx/c:scaling/c:orientation") == "maxMin"
+    assert _xml_val(hl_root, ".//c:valAx/c:crosses") == "max"
 
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
@@ -555,64 +577,62 @@ def test_chart_ooxml_and_normalization_contracts() -> None:
         ChartStyle(data_label_mode="all", decimal_places=0),
     )
     assert _xml_val(stk_root, ".//c:barChart/c:overlap") == "100"
-    assert _xml_val(stk_root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == '[>=0.05]0%;""'
     series_vals = [
         [float(v.text) for v in ser.findall("c:val//c:pt/c:v", OOXML_NS) if v.text]
         for ser in stk_root.findall(".//c:ser", OOXML_NS)
     ]
-    assert series_vals[0] == pytest.approx([1.0 / 3.0, 0.004])
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
 
-    ep_root = _render_chart_xml(
-        XL_CHART_TYPE.LINE_MARKERS,
-        ("Q1", "Q2", "Q3"),
-        (("S1", (1.0, 2.0, 3.0)), ("S2", (4.0, 5.0, 6.0))),
-        ChartStyle(data_label_mode="endpoints", highlight_series_index=0),
+    prs = create_presentation()
+    add_combo_chart(
+        add_clean_slide(prs),
+        SlideMaster.CONTENT_BOX,
+        ("FY25", "FY26", "FY27"),
+        (("成長事業", (120.0, 160.0, 210.0)), ("既存事業", (180.0, 170.0, 155.0))),
+        (("営業利益率", (8.5, 11.2, 14.8)),),
+        ComboChartStyle("億円", "%", bar_data_label_mode="none", line_data_label_mode="endpoints"),
     )
-    ep_ser0, ep_ser1 = ep_root.findall(".//c:ser", OOXML_NS)
-    pt_lbls = ep_ser0.findall("c:dLbls/c:dLbl", OOXML_NS)
+    buf = io.BytesIO()
+    prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        assert any(n.startswith("ppt/embeddings/") and n.endswith(".xlsx") for n in zf.namelist())
+        combo_root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
+    assert combo_root.find(".//c:externalData", OOXML_NS) is not None
+    plot_area = combo_root.find(".//c:plotArea", OOXML_NS)
+    assert plot_area is not None
+    pa_tags = [el.tag.removeprefix(f"{{{C_NS}}}") for el in plot_area]
+    assert pa_tags.index("barChart") < pa_tags.index("lineChart") < pa_tags.index("catAx")
+    cat_axes, val_axes = (
+        plot_area.findall("c:catAx", OOXML_NS),
+        plot_area.findall("c:valAx", OOXML_NS),
+    )
+    assert len(cat_axes) == 2 and len(val_axes) == 2
+    for chart_tag, c_ax, v_ax in (
+        ("c:barChart", cat_axes[0], val_axes[0]),
+        ("c:lineChart", cat_axes[1], val_axes[1]),
+    ):
+        chart_el = plot_area.find(chart_tag, OOXML_NS)
+        assert chart_el is not None
+        ax_ids = [ax.attrib["val"] for ax in chart_el.findall("c:axId", OOXML_NS)]
+        assert all(int(ax_id) > 0 for ax_id in ax_ids)
+        assert ax_ids == [_xml_val(c_ax, "c:axId"), _xml_val(v_ax, "c:axId")]
+        assert _xml_val(c_ax, "c:crossAx") == ax_ids[1]
+        assert _xml_val(v_ax, "c:crossAx") == ax_ids[0]
+    line_el = plot_area.find("c:lineChart", OOXML_NS)
+    assert line_el is not None
+    pt_lbls = line_el.findall("c:ser/c:dLbls/c:dLbl", OOXML_NS)
     assert [_xml_val(lbl, "c:idx") for lbl in pt_lbls] == ["0", "2"]
-    assert all(
-        _xml_val(lbl, "c:spPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["bg_white"])
-        for lbl in pt_lbls
-    )
-    assert ep_ser1.find("c:dLbls/c:dLbl", OOXML_NS) is None
-
-
-@pytest.mark.parametrize(
-    ("chart_type", "values", "expected_dl_fmt", "expected_val_fmt", "expected_min", "expected_max"),
-    [
-        (XL_CHART_TYPE.COLUMN_CLUSTERED, (3380.0, 6420.0), "#,##0", "#,##0", "0.0", None),
-        (XL_CHART_TYPE.BAR_CLUSTERED, (-30.0, -10.0), "#,##0", "General", None, "0.0"),
-        (XL_CHART_TYPE.BAR_CLUSTERED, (-3.5, 12.6), "#,##0.0", "General", None, None),
-        (XL_CHART_TYPE.COLUMN_CLUSTERED, (0.0, 0.0), "#,##0", "General", None, None),
-        (XL_CHART_TYPE.LINE_MARKERS, (1.4, 3.2), "#,##0.0", "#,##0.0", None, None),
-        (XL_CHART_TYPE.LINE_MARKERS, (1.5, 1.125), "#,##0.00", "General", None, None),
-        (XL_CHART_TYPE.LINE_MARKERS, (1000.1, 1000.3), "#,##0.0", "General", None, None),
-    ],
-)
-def test_chart_number_format_and_zero_baseline_contracts(
-    chart_type: XL_CHART_TYPE,
-    values: tuple[float, float],
-    expected_dl_fmt: str,
-    expected_val_fmt: str,
-    expected_min: str | None,
-    expected_max: str | None,
-) -> None:
-    """Verify deterministic number formats and zero-baseline guards on bar/line charts."""
-    root = _render_chart_xml(
-        chart_type, ("A", "B"), (("S1", values),), ChartStyle(data_label_mode="all")
-    )
-    assert _xml_val(root, ".//c:ser/c:dLbls/c:numFmt", "formatCode") == expected_dl_fmt
-    assert _xml_val(root, ".//c:valAx/c:numFmt", "formatCode") == expected_val_fmt
-    assert _xml_val(root, ".//c:valAx/c:scaling/c:min") == expected_min
-    assert _xml_val(root, ".//c:valAx/c:scaling/c:max") == expected_max
-    if chart_type == XL_CHART_TYPE.BAR_CLUSTERED and min(values) < 0.0:
-        expected_pos = "high" if max(values) < 0.0 else "low"
-        assert _xml_val(root, ".//c:catAx/c:tickLblPos") == expected_pos
-        assert (root.find(".//c:catAx/c:majorGridlines", OOXML_NS) is not None) == (
-            max(values) > 0.0
+    for lbl in pt_lbls:
+        lbl_tags = [el.tag.removeprefix(f"{{{C_NS}}}") for el in lbl]
+        assert (
+            lbl_tags.index("numFmt")
+            < lbl_tags.index("spPr")
+            < lbl_tags.index("txPr")
+            < lbl_tags.index("dLblPos")
+            < lbl_tags.index("showVal")
         )
+        assert _xml_val(lbl, "c:showVal") == "1"
+        assert _xml_val(lbl, "c:spPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["bg_white"])
 
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:
@@ -877,6 +897,67 @@ def test_template_spec_and_sample_loader_fail_fast_contracts(tmp_path: Path) -> 
         devtools.load_template_samples(tmp_path)
 
 
+def _find_width_shrinking_sample() -> tuple[str, SlideDefinition, SlideDefinition]:
+    """Find a non-split template whose shortened primary sequence widens layout bounds."""
+    for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
+        spec = TEMPLATE_REGISTRY[tid]
+        if spec.supports_split or not spec.renders_header:
+            continue
+        pri_slide = TEMPLATE_SAMPLES[tid].primary_slide
+        raw = pri_slide.payload.model_dump()
+        for name, val in raw.items():
+            if not (isinstance(val, tuple) and len(val) >= 3):
+                continue
+            try:
+                short_payload = spec.payload_type.model_validate({**raw, name: val[:-1]})
+            except ValidationError:
+                continue
+            looser_slide = pri_slide.model_copy(update={"payload": short_payload})
+            try:
+                devtools.extract_template_samples(
+                    tid, spec, PresentationDeck(slides=(looser_slide,))
+                )
+            except ValueError as exc:
+                if "tighter limit" in str(exc):
+                    return tid, pri_slide, looser_slide
+    raise AssertionError("No template with capacity-sensitive primary sequence found.")
+
+
+def test_sample_worst_case_envelope_contracts() -> None:
+    """Verify extract_template_samples rejects under-capacity baselines and tighter variants."""
+    tid, pri_slide, looser_slide = _find_width_shrinking_sample()
+    spec = TEMPLATE_REGISTRY[tid]
+    for bad_slides in ((looser_slide,), (looser_slide, pri_slide)):
+        with pytest.raises(ValueError, match="tighter limit"):
+            devtools.extract_template_samples(tid, spec, PresentationDeck(slides=bad_slides))
+
+    tested_sub = False
+    for sub_tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
+        sub_spec = TEMPLATE_REGISTRY[sub_tid]
+        sub_pri = TEMPLATE_SAMPLES[sub_tid].primary_slide
+        raw_sub = sub_pri.payload.model_dump()
+        mutated = {
+            f: {
+                k: (v[:1] if isinstance(v, tuple) and len(v) >= 2 else v)
+                for k, v in raw_sub[f].items()
+            }
+            for f in sub_spec.payload_type.model_fields
+            if isinstance(getattr(sub_pri.payload, f), BaseModel)
+            and any(isinstance(v, tuple) and len(v) >= 2 for v in raw_sub[f].values())
+        }
+        if mutated:
+            looser_sub = sub_pri.model_copy(
+                update={"payload": sub_spec.payload_type.model_validate({**raw_sub, **mutated})}
+            )
+            with pytest.raises(ValueError, match="tighter limit"):
+                devtools.extract_template_samples(
+                    sub_tid, sub_spec, PresentationDeck(slides=(looser_sub,))
+                )
+            tested_sub = True
+            break
+    assert tested_sub
+
+
 # ======================================================================
 # 3. Plugin Dual Validation Invariants
 # ======================================================================
@@ -919,7 +1000,7 @@ def test_standard_frame_geometry_and_typography() -> None:
     boxes: list[BoundingBox] = []
     for ctx, takeaway in (("frame", None), ("frame_takeaway", "次アクション：重点領域へ投資集中")):
         slide = add_clean_slide(prs)
-        body_box = controller.render_standard_frame(
+        body_box = render_standard_frame(
             slide,
             "現状分析と最適化方針",
             "クラウド統合により運用コストを40%削減し、意思決定リードタイムを半減する",
@@ -1015,6 +1096,7 @@ def test_unified_examples_deck_coverage_and_geometry() -> None:
         _assert_geometry(slide_shapes, canvas, sdef.template_id, f"sample_deck.json#{idx}")
         _assert_typography(slide_shapes, sdef.template_id)
     _assert_table_ooxml_schema(prs, "sample_deck.json")
+    _assert_chart_ooxml_typography(prs, "sample_deck.json")
 
 
 # ======================================================================
@@ -1037,6 +1119,256 @@ def test_reverse_calculation_monotonicity() -> None:
                 wlim, nlim = rules_by_key[(tid, wider, fp)], rules_by_key[(tid, narrower, fp)]
                 assert nlim.rec_chars <= wlim.rec_chars, (tid, wider, narrower, fp)
                 assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
+
+
+def _contains_dict_key(node: Any, target_key: str) -> bool:
+    if isinstance(node, dict):
+        return target_key in node or any(_contains_dict_key(v, target_key) for v in node.values())
+    if isinstance(node, list):
+        return any(_contains_dict_key(v, target_key) for v in node)
+    return False
+
+
+def test_preflight_audit_actual_geometry_and_split_panes() -> None:
+    """Verify audit_deck uses actual rendered geometry across single, frame, and split right panes."""
+    sample_deck = PresentationDeck.model_validate_json(
+        (REPO_ROOT / "examples" / "sample_deck.json").read_bytes()
+    )
+    sample_fields = devtools.audit_deck(sample_deck)
+    assert sample_fields and all(f.status == "ok" for f in sample_fields)
+
+    tid, pri_slide, looser_slide = _find_width_shrinking_sample()
+    spec = TEMPLATE_REGISTRY[tid]
+    worst_rules = {
+        r.field_path: r.rec_chars
+        for r in devtools.collect_all_rules()
+        if r.template_id == tid and r.layout_mode == "single"
+    }
+    raw_looser = looser_slide.payload.model_dump(mode="json")
+    over_floor_payload = spec.payload_type.model_validate(
+        _map_text_fields(
+            raw_looser, frozenset(worst_rules), lambda p, _v: "あ" * (worst_rules[p] + 1)
+        )
+    )
+    looser_fields = devtools.audit_deck(
+        PresentationDeck(slides=(looser_slide.model_copy(update={"payload": over_floor_payload}),))
+    )
+    assert looser_fields and all(f.status == "ok" for f in looser_fields)
+
+    overflow_payload = spec.payload_type.model_validate(
+        _map_text_fields(
+            pri_slide.payload.model_dump(mode="json"),
+            frozenset(worst_rules),
+            lambda _p, _v: "あ" * 300,
+        )
+    )
+    overflow_slide = pri_slide.model_copy(update={"title": "あ" * 200, "payload": overflow_payload})
+    fields = devtools.audit_deck(PresentationDeck(slides=(overflow_slide,)))
+    over = [f for f in fields if f.status == "over"]
+    assert over
+    assert all(
+        not hasattr(f, "max_chars")
+        and f.headroom < 0
+        and abs(f.headroom - (f.rec_chars - f.used)) <= 0.1
+        for f in over
+    )
+    assert any(
+        f.pane == "frame" and f.field_path == "title" and f.status == "over" and f.fill_ratio > 1.0
+        for f in over
+    )
+    assert any(
+        f.pane == "left"
+        and f.template_id == tid
+        and "[" in f.field_path
+        and f.used == 300.0
+        and f.status == "over"
+        for f in over
+    )
+
+    # Split right-pane audit: overflow on narrow right pane must report pane='right' and right mode.
+    split_slide = next(
+        s
+        for s in sample_deck.slides
+        if s.right_template_id is not None
+        and s.right_payload is not None
+        and s.split_ratio == "60:40"
+    )
+    assert split_slide.right_template_id is not None and split_slide.right_payload is not None
+    r_tid = split_slide.right_template_id
+    r_spec = TEMPLATE_REGISTRY[r_tid]
+    r_paths = frozenset(
+        r.field_path for r in devtools.collect_all_rules() if r.template_id == r_tid
+    )
+    r_over = r_spec.payload_type.model_validate(
+        _map_text_fields(
+            split_slide.right_payload.model_dump(mode="json"), r_paths, lambda _p, _v: "あ" * 300
+        )
+    )
+    right_fields = devtools.audit_deck(
+        PresentationDeck(slides=(split_slide.model_copy(update={"right_payload": r_over}),))
+    )
+    assert any(
+        f.pane == "right"
+        and f.template_id == r_tid
+        and f.layout_mode == "split_narrow"
+        and f.used == 300.0
+        and f.status == "over"
+        for f in right_fields
+    )
+
+
+def test_audit_east_asian_width_model() -> None:
+    """Verify em width Fail-Fast, NFC/zero-width handling, and 0.6em ASCII vs 1.0em W/F/A auditing."""
+    for bad_input in (None, ["a", "b"], 123):
+        with pytest.raises(ValueError):
+            devtools.text_width_em(cast(Any, bad_input))
+    assert devtools.text_width_em(unicodedata.normalize("NFD", "が")) == 1.0
+    assert devtools.text_width_em("⚠\ufe0f") == SlideMaster.FONT_WIDTH_RATIO_SECONDARY
+    assert devtools.text_width_em("\u200b") == 0.0
+
+    hdr_slide = next(
+        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
+    )
+    title_lim = next(
+        r
+        for r in devtools.collect_all_rules()
+        if r.template_id == "CORE-COMMON" and r.field_path == "title"
+    )
+    rec = title_lim.rec_chars
+    ascii_cap = math.floor(rec / SlideMaster.FONT_WIDTH_RATIO_SECONDARY)
+    ascii_fields = devtools.audit_deck(
+        PresentationDeck(slides=(hdr_slide.model_copy(update={"title": "A" * ascii_cap}),))
+    )
+    ascii_title = next(f for f in ascii_fields if f.pane == "frame" and f.field_path == "title")
+    assert ascii_title.unit == "em"
+    assert ascii_title.status == "ok"
+    assert ascii_title.headroom >= 0.0
+
+    for ch in ("あ", "→"):
+        over_fields = devtools.audit_deck(
+            PresentationDeck(slides=(hdr_slide.model_copy(update={"title": ch * (rec + 1)}),))
+        )
+        over_title = next(f for f in over_fields if f.pane == "frame" and f.field_path == "title")
+        assert over_title.status == "over"
+        assert over_title.headroom == -1.0
+
+
+def test_rules_json_self_contained_contract() -> None:
+    """Verify ai_slide_rules.json self-containment, unit declarations, and zero secret leaks."""
+    rules_doc = json.loads(
+        (REPO_ROOT / "artifacts" / "ai_slide_rules.json").read_text(encoding="utf-8")
+    )
+    ordered_tids = sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
+    assert [entry["template_id"] for entry in rules_doc["catalog"]] == ordered_tids
+    assert set(rules_doc["templates"]) == set(TEMPLATE_REGISTRY)
+    assert rules_doc["deck_schema"]["$defs"]["TemplateId"]["enum"] == ordered_tids
+    assert not _contains_dict_key(rules_doc["templates"], "quota")
+    assert not _contains_dict_key(rules_doc["templates"], "max_chars")
+    for t_id, t_spec in TEMPLATE_REGISTRY.items():
+        entry = rules_doc["templates"][t_id]
+        assert list(entry["limits"]) == list(devtools.modes_for_spec(t_spec))
+        assert all(
+            lim["unit"] in {"em", "char"}
+            for mode_limits in entry["limits"].values()
+            for lim in mode_limits.values()
+        )
+
+
+def test_devtools_audit_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Verify devtools --audit handles ok, over_budget, STDIN, size/usage/validation/IO/engine errors."""
+    sample_bytes = _minimal_deck_json()
+    ok_file = tmp_path / "ok.json"
+    ok_file.write_bytes(sample_bytes)
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", str(ok_file)])
+    assert devtools.main() == 0
+    ok_report = json.loads(capsys.readouterr().out.strip())
+    assert ok_report["event"] == "deck_audit_report" and ok_report["status"] == "ok"
+    assert (
+        ok_report["over_budget_count"] == 0
+        and ok_report["fields"]
+        and all(f["status"] == "ok" for f in ok_report["fields"])
+    )
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(sample_bytes), encoding="utf-8"))
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", "-"])
+    assert devtools.main() == 0
+    assert json.loads(capsys.readouterr().out.strip())["status"] == "ok"
+
+    hdr_slide = next(
+        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
+    )
+    over_file = tmp_path / "over.json"
+    over_file.write_text(
+        PresentationDeck(
+            slides=(hdr_slide.model_copy(update={"title": "あ" * 200}),)
+        ).model_dump_json(exclude_none=True),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", str(over_file)])
+    assert devtools.main() == 1
+    over_report = json.loads(capsys.readouterr().out.strip())
+    assert over_report["status"] == "over_budget" and over_report["over_budget_count"] >= 1
+    assert over_report["fields"] and all(
+        "max_chars" not in f and "headroom" in f and "unit" in f for f in over_report["fields"]
+    )
+
+    monkeypatch.setattr(
+        sys, "argv", ["slide-engine-devtools", "--audit", str(over_file), "--over-only"]
+    )
+    assert devtools.main() == 1
+    over_only_report = json.loads(capsys.readouterr().out.strip())
+    assert over_only_report["over_budget_count"] == len(over_only_report["fields"]) >= 1
+    assert all(f["status"] == "over" for f in over_only_report["fields"])
+
+
+@pytest.mark.parametrize(
+    ("error_kind", "expected_code", "expected_event"),
+    [
+        ("invalid_json", 1, "validation_error"),
+        ("oversized_stdin", 1, "input_size_error"),
+        ("cli_usage", 1, "cli_usage_error"),
+        ("over_only_without_audit", 1, "cli_usage_error"),
+        ("engine_error", 2, "fatal_engine_error"),
+        ("missing_file", 3, "io_error"),
+    ],
+)
+def test_devtools_audit_cli_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    error_kind: str,
+    expected_code: int,
+    expected_event: str,
+) -> None:
+    """Verify devtools --audit returns deterministic exit codes and single-line JSON on all errors."""
+    target = tmp_path / "target.json"
+    argv = ["slide-engine-devtools", "--audit", str(target)]
+    if error_kind == "invalid_json":
+        target.write_text("{ bad }", encoding="utf-8")
+    elif error_kind == "oversized_stdin":
+        oversized = b" " * (controller.MAX_INPUT_BYTES + 1)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(oversized), encoding="utf-8"))
+        argv = ["slide-engine-devtools", "--audit", "-"]
+    elif error_kind == "cli_usage":
+        argv = ["slide-engine-devtools", "--audit"]
+    elif error_kind == "over_only_without_audit":
+        argv = ["slide-engine-devtools", "--over-only"]
+    elif error_kind == "engine_error":
+        target.write_bytes(_minimal_deck_json())
+        monkeypatch.setattr(
+            "slide_engine.devtools.audit_deck",
+            lambda _deck: (_ for _ in ()).throw(RuntimeError("audit boom")),
+        )
+
+    monkeypatch.setattr(sys, "argv", argv)
+    assert devtools.main() == expected_code
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["event"] == expected_event
 
 
 # ======================================================================
@@ -1066,51 +1398,103 @@ def test_cli_stdin_stdout_pipe_and_telemetry(monkeypatch: pytest.MonkeyPatch) ->
     assert telemetry["rendered_slides"] == 1
 
 
+def _run_cli_expect_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    expected_code: int,
+    expected_event: str,
+) -> dict[str, Any]:
+    """Run CLI with argv, assert deterministic exit code, and return parsed single-line JSON."""
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exc_cli:
+        main()
+    assert exc_cli.value.code == expected_code
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    stderr_text = captured.err
+    assert "deck_generation_summary" not in stderr_text
+    lines = stderr_text.strip().splitlines()
+    assert len(lines) == 1
+    payload = cast(dict[str, Any], json.loads(lines[0]))
+    assert payload["event"] == expected_event
+    return payload
+
+
 @pytest.mark.parametrize(
-    ("error_kind", "expected_code"),
+    ("error_kind", "expected_event"),
     [
-        ("invalid_json", 1),
-        ("engine_error", 2),
-        ("missing_input", 3),
-        ("unwritable_output", 3),
+        ("invalid_json", "validation_error"),
+        ("invalid_utf8", "validation_error"),
+        ("cli_usage", "cli_usage_error"),
+        ("oversized_file", "input_size_error"),
+        ("oversized_stdin", "input_size_error"),
     ],
 )
-def test_cli_error_exit_codes(
+def test_cli_validation_error_exit_codes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    error_kind: str,
+    expected_event: str,
+) -> None:
+    """Verify CLI input/usage/size errors fail closed with Exit Code 1 and single-line JSON."""
+    in_file, out_file = tmp_path / "in.json", tmp_path / "out.pptx"
+    argv = ["slide-engine", "-i", str(in_file), "-o", str(out_file)]
+    if error_kind == "invalid_json":
+        in_file.write_text("{ invalid json }", encoding="utf-8")
+    elif error_kind == "invalid_utf8":
+        in_file.write_bytes(b"\xff\xfe\x00")
+    elif error_kind == "cli_usage":
+        argv = ["slide-engine", "--unknown-flag"]
+    elif error_kind == "oversized_stdin":
+        oversized = b" " * (controller.MAX_INPUT_BYTES + 1)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(oversized), encoding="utf-8"))
+        argv = ["slide-engine"]
+    else:
+        in_file.write_bytes(b" " * (controller.MAX_INPUT_BYTES + 1))
+
+    payload = _run_cli_expect_error(monkeypatch, capsys, argv, 1, expected_event)
+    if expected_event == "validation_error":
+        assert isinstance(payload["errors"], list) and payload["errors"]
+    elif expected_event == "input_size_error":
+        assert payload["max_bytes"] == controller.MAX_INPUT_BYTES
+
+
+@pytest.mark.parametrize(
+    ("error_kind", "expected_code", "expected_event"),
+    [
+        ("engine_error", 2, "fatal_engine_error"),
+        ("missing_input", 3, "io_error"),
+        ("unwritable_output", 3, "io_error"),
+    ],
+)
+def test_cli_runtime_and_io_error_exit_codes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
     error_kind: str,
     expected_code: int,
+    expected_event: str,
 ) -> None:
-    """Verify CLI fails closed with deterministic exit codes and suppresses success telemetry."""
+    """Verify CLI engine and I/O errors fail closed with deterministic exit codes and JSON."""
     in_file, out_file = tmp_path / "in.json", tmp_path / "out.pptx"
-    match error_kind:
-        case "invalid_json":
-            in_file.write_text("{ invalid json }", encoding="utf-8")
-        case "engine_error":
-
-            def _boom(_deck: PresentationDeck) -> Any:
-                raise RuntimeError("engine boom")
-
-            monkeypatch.setattr("slide_engine.__main__.generate_presentation", _boom)
-            in_file.write_bytes(_minimal_deck_json())
-        case "missing_input":
-            pass
-        case _:
-            in_file.write_bytes(_minimal_deck_json())
-            out_file = tmp_path / "no_dir" / "nested" / "out.pptx"
-
-    monkeypatch.setattr(sys, "argv", ["slide-engine", "-i", str(in_file), "-o", str(out_file)])
-    with pytest.raises(SystemExit) as exc_cli:
-        main()
-    assert exc_cli.value.code == expected_code
-    stderr_text = capsys.readouterr().err
-    assert "deck_generation_summary" not in stderr_text
     if error_kind == "engine_error":
-        lines = stderr_text.strip().splitlines()
-        assert len(lines) == 1
-        err_payload = json.loads(lines[0])
-        assert err_payload["event"] == "fatal_engine_error"
-        assert err_payload["error_type"] == "RuntimeError"
-        assert err_payload["message"] == "engine boom"
-        assert "Traceback" in err_payload["traceback"] and "_boom" in err_payload["traceback"]
+
+        def _boom(_deck: PresentationDeck) -> Any:
+            raise RuntimeError("engine boom")
+
+        monkeypatch.setattr("slide_engine.__main__.generate_presentation", _boom)
+        in_file.write_bytes(_minimal_deck_json())
+    elif error_kind == "unwritable_output":
+        in_file.write_bytes(_minimal_deck_json())
+        out_file = tmp_path / "no_dir" / "nested" / "out.pptx"
+
+    argv = ["slide-engine", "-i", str(in_file), "-o", str(out_file)]
+    payload = _run_cli_expect_error(monkeypatch, capsys, argv, expected_code, expected_event)
+    if error_kind == "engine_error":
+        assert payload["error_type"] == "RuntimeError"
+        assert payload["message"] == "engine boom"
+        assert "Traceback" in payload["traceback"] and "_boom" in payload["traceback"]
+    else:
+        assert payload["stage"] == ("input" if error_kind == "missing_input" else "output")

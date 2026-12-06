@@ -32,6 +32,7 @@ RUN mkdir -p /app/output /app/examples && \
 
 COPY --from=builder /install/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /install/bin/slide-engine /usr/local/bin/slide-engine
+COPY --from=builder /install/bin/slide-engine-devtools /usr/local/bin/slide-engine-devtools
 
 COPY --chown=appuser:appuser examples/ /app/examples/
 

@@ -6,7 +6,7 @@ cd "$REPO_ROOT"
 
 STAGED="$(git diff --cached --name-only)"
 case "$STAGED" in
-  *src/slide_engine/*|*examples/*|*artifacts/AI_SLIDE_RULES.md*|*README.md*)
+  *src/slide_engine/*|*examples/*|*artifacts/AI_SLIDE_RULES.md*|*artifacts/ai_slide_rules.json*|*README.md*)
     ;;
   *)
     exit 0
@@ -34,4 +34,4 @@ run_devtools() {
 
 echo "[pre-commit] Synchronizing derived template files via slide_engine.devtools..."
 run_devtools
-git add artifacts/AI_SLIDE_RULES.md examples/sample_deck.json README.md
+git add artifacts/AI_SLIDE_RULES.md artifacts/ai_slide_rules.json examples/sample_deck.json README.md

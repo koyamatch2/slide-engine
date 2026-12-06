@@ -8,7 +8,7 @@
 
 ### 4層分離と単方向 DAG・OCP
 1. **第1層 SSOT (`_ooxml.py`, `core_base.py`, `core_charts.py`, `models.py`, `render_core_*.py`)**: `_ooxml.py`（OOXML 低レベル操作の腐敗防止層）、`SlideMaster`（寸法・余白・色・固定フォント）と汎用図形・表プリミティブ（`core_base.py`）、ネイティブチャート描画・検証サブシステム（`core_charts.py`）、プラグイン基底契約（`models.py`）、および各テンプレートの自己完結定義を保持する。
-2. **第2層 Build-time 逆算 (`devtools.py`, `examples/core_*.json`)**: 単一フォルダ `examples/` 配下のテンプレート別サンプルデック JSON（`examples/core_*.json`）を本番同一の `PresentationDeck.model_validate_json` で読み込み、`observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期する。
+2. **第2層 Build-time 逆算 (`devtools.py`, `examples/core_*.json`)**: 単一フォルダ `examples/` 配下のテンプレート別サンプルデック JSON（`examples/core_*.json`）を本番同一の `PresentationDeck.model_validate_json` で読み込み、`observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数を逆算し、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期するとともに、任意デックに対する非破壊 Pre-flight レイアウト監査（`devtools --audit`）を提供する。
 3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` を参照し、上限文字数内に要約した構造化 JSON を出力する。
 4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。
 - **DAG 原則**: 依存方向は `_ooxml ← core_base ← core_charts` および `(core_base, core_charts, models) ← render_core_* ← controller ← __main__ / devtools` に厳格固定する（`_ooxml` への直接参照は `core_base` と `core_charts` に限定し、`controller` から `core_charts` への依存およびテンプレート間の横参照を禁ずる）。
