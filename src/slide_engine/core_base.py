@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, final, get_args
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Length
 
 from slide_engine._ooxml import (
@@ -38,7 +38,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BoundingBox",
-    "CardStyle",
     "ColorKey",
     "ParagraphSpec",
     "ShapeBuilder",
@@ -362,6 +361,10 @@ class ParagraphSpec:
             not (self.is_heading and self.is_bullet),
             "ParagraphSpec cannot set both is_heading and is_bullet.",
         )
+        if self.alignment is not None:
+            _require(
+                isinstance(self.alignment, PP_ALIGN), f"Invalid alignment: {self.alignment!r}."
+            )
         if self.space_after_pt is not None:
             _finite_float(self.space_after_pt)
         if self.max_lines is not None:
@@ -430,14 +433,12 @@ _ZERO_LEN: Final[Length] = Length(0)
 def _init_text_frame(
     tf: TextFrame,
     anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE,
-    pad_x: Length | tuple[Length, Length] = _ZERO_LEN,
-    pad_y: Length = _ZERO_LEN,
     *,
     word_wrap: bool = True,
 ) -> TextFrame:
     tf.word_wrap = word_wrap
-    tf.margin_left, tf.margin_right = _pad_pair(pad_x)
-    tf.margin_top = tf.margin_bottom = pad_y
+    tf.auto_size = MSO_AUTO_SIZE.NONE
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = _ZERO_LEN
     tf.vertical_anchor = anchor
     return tf
 
@@ -475,44 +476,6 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
 
 
 # ======================================================================
-# Shapes & Cards
-# ======================================================================
-
-
-@dataclass(frozen=True, slots=True)
-class CardStyle:
-    """Visual styling tokens for OpenXML shape cards."""
-
-    bg_color: ColorKey = "bg_white"
-    pad_x: Length | tuple[Length, Length] = SlideMaster.CARD_PADDING_X
-    pad_y: Length = SlideMaster.CARD_PADDING_Y
-    shape_type: MSO_SHAPE = MSO_SHAPE.RECTANGLE
-    adjustment: float | None = None
-
-    def __post_init__(self) -> None:
-        _check_color(self.bg_color)
-        object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
-        object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
-        if self.adjustment is not None:
-            adj = _finite_float(self.adjustment)
-            _require(
-                0.0 <= adj <= 1.0 and shape_supports_adjustment(self.shape_type),
-                f"Invalid adjustment {self.adjustment!r} for {self.shape_type!r}.",
-            )
-
-
-def _add_solid_shape(
-    slide: Slide, shape_type: MSO_SHAPE, box: BoundingBox, bg_color: ColorKey
-) -> Any:
-    _check_color(bg_color)
-    shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
-    shape.shadow.inherit = False
-    set_solid_fill(shape.fill, SlideMaster.COLORS[bg_color])
-    shape.line.fill.background()
-    return shape
-
-
-# ======================================================================
 # Tables
 # ======================================================================
 
@@ -547,6 +510,10 @@ class TableCellStyle:
     def __post_init__(self) -> None:
         if self.bg_color is not None:
             _check_color(self.bg_color)
+        _require(
+            isinstance(self.vertical_anchor, MSO_ANCHOR),
+            f"Invalid vertical_anchor: {self.vertical_anchor!r}.",
+        )
         object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
         object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
 
@@ -732,9 +699,34 @@ class ShapeBuilder:
         insert_slidenum_field_xml(p, slide.slide_id)
 
     @staticmethod
+    def add_shape(
+        slide: Slide,
+        shape_type: MSO_SHAPE,
+        box: BoundingBox,
+        bg_color: ColorKey,
+        *,
+        adjustment: float | None = None,
+    ) -> None:
+        """Add a solid borderless OpenXML auto-shape with optional geometry adjustment."""
+        _require(isinstance(shape_type, MSO_SHAPE), f"Invalid MSO_SHAPE: {shape_type!r}.")
+        _check_color(bg_color)
+        adj = _finite_float(adjustment) if adjustment is not None else None
+        if adj is not None:
+            _require(
+                adj <= 1.0 and shape_supports_adjustment(shape_type),
+                f"Invalid adjustment {adjustment!r} for {shape_type!r}.",
+            )
+        shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
+        shape.shadow.inherit = False
+        set_solid_fill(shape.fill, SlideMaster.COLORS[bg_color])
+        shape.line.fill.background()
+        if adj is not None:
+            shape.adjustments[0] = adj
+
+    @staticmethod
     def add_rect(slide: Slide, box: BoundingBox, bg_color: ColorKey) -> None:
         """Add a sharp rectangular shape accepting only SlideMaster ColorKey tokens."""
-        _add_solid_shape(slide, MSO_SHAPE.RECTANGLE, box, bg_color)
+        ShapeBuilder.add_shape(slide, MSO_SHAPE.RECTANGLE, box, bg_color)
 
     @staticmethod
     def add_textbox(
@@ -745,6 +737,10 @@ class ShapeBuilder:
         vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE,
     ) -> None:
         """Create a zero-margin textbox and render styled paragraph(s)."""
+        _require(
+            isinstance(vertical_anchor, MSO_ANCHOR),
+            f"Invalid vertical_anchor: {vertical_anchor!r}.",
+        )
         spec_seq = (specs,) if isinstance(specs, ParagraphSpec) else specs
         if not (active := notify_layout(box, spec_seq)):
             return
@@ -753,20 +749,6 @@ class ShapeBuilder:
             vertical_anchor,
         )
         _write_paragraphs(tf, active)
-
-    @staticmethod
-    def add_styled_card(
-        slide: Slide, box: BoundingBox, specs: Sequence[ParagraphSpec], *, style: CardStyle
-    ) -> None:
-        """Render a styled shape card and populate an inset paragraph stack."""
-        active = notify_layout(box.inset(style.pad_x, style.pad_y), specs)
-        shape = _add_solid_shape(slide, style.shape_type, box, style.bg_color)
-        if style.adjustment is not None:
-            shape.adjustments[0] = style.adjustment
-        if active:
-            _write_paragraphs(
-                _init_text_frame(shape.text_frame, pad_x=style.pad_x, pad_y=style.pad_y), active
-            )
 
     @staticmethod
     def add_table(

@@ -19,6 +19,7 @@ from typing import Any, Final, Literal, cast
 import pytest
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches, Length
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -32,7 +33,6 @@ from slide_engine.controller import (
 )
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
@@ -312,8 +312,8 @@ def _render_chart_xml(
         return ET.fromstring(zf.read(chart_xml))
 
 
-def _assert_table_ooxml_schema(prs: Any, ctx: str) -> None:
-    """Verify table OpenXML omits default tableStyleId and keeps ECMA-376 tcPr child order."""
+def _assert_slide_ooxml_schema(prs: Any, ctx: str) -> None:
+    """Verify fixed-box text frames omit autofit and tables follow ECMA-376 tcPr/tblPr rules."""
     pptx_buf = io.BytesIO()
     prs.save(pptx_buf)
     with zipfile.ZipFile(pptx_buf) as zf:
@@ -321,6 +321,8 @@ def _assert_table_ooxml_schema(prs: Any, ctx: str) -> None:
             if not (name.startswith("ppt/slides/slide") and name.endswith(".xml")):
                 continue
             root = ET.fromstring(zf.read(name))
+            assert not root.findall(".//a:spAutoFit", OOXML_NS), ctx
+            assert not root.findall(".//a:normAutofit", OOXML_NS), ctx
             for tbl in root.findall(".//a:tbl", OOXML_NS):
                 tbl_pr = tbl.find("a:tblPr", OOXML_NS)
                 assert tbl_pr is not None and tbl_pr.find("a:tableStyleId", OOXML_NS) is None, ctx
@@ -459,20 +461,25 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: ParagraphSpec("x", space_after_pt=float("nan")),
         lambda: ParagraphSpec("x", space_after_pt=cast(Any, True)),
         lambda: ParagraphSpec("x", max_lines=0),
-        lambda: CardStyle(pad_x=Length(-1)),
-        lambda: CardStyle(bg_color=cast(Any, "invalid")),
-        lambda: CardStyle(adjustment=float("nan")),
-        lambda: CardStyle(adjustment=1.5),
-        lambda: CardStyle(adjustment=0.2),
+        lambda: ParagraphSpec("x", alignment=cast(Any, "invalid")),
         lambda: TableBorderSpec("primary", width_pt=0.0),
         lambda: TableBorderSpec("primary", width_pt=float("nan")),
         lambda: TableBorderSpec(cast(Any, "invalid")),
         lambda: TableCellStyle(pad_y=Length(-1)),
         lambda: TableCellStyle(bg_color=cast(Any, "invalid")),
+        lambda: TableCellStyle(vertical_anchor=cast(Any, "invalid")),
         lambda: TableCell(col_span=0),
+        lambda: ShapeBuilder.add_shape(slide, cast(Any, "invalid"), cbox, "primary"),
+        lambda: ShapeBuilder.add_shape(
+            slide, MSO_SHAPE.CHEVRON, cbox, "primary", adjustment=float("nan")
+        ),
+        lambda: ShapeBuilder.add_shape(slide, MSO_SHAPE.CHEVRON, cbox, "primary", adjustment=1.5),
+        lambda: ShapeBuilder.add_shape(slide, MSO_SHAPE.RECTANGLE, cbox, "primary", adjustment=0.2),
         lambda: ShapeBuilder.add_rect(slide, cbox, cast(Any, "invalid")),
         lambda: ShapeBuilder.add_textbox(slide, cbox, ()),
-        lambda: ShapeBuilder.add_styled_card(slide, cbox, (), style=CardStyle()),
+        lambda: ShapeBuilder.add_textbox(
+            slide, cbox, ParagraphSpec("x"), vertical_anchor=cast(Any, "invalid")
+        ),
         lambda: notify_layout(cbox, ()),
         lambda: set_first_slide_number(prs, -1),
         lambda: render_standard_frame(slide, "   ", "L"),
@@ -681,7 +688,7 @@ def test_shape_builder_table_and_slidenum_contracts() -> None:
         col_widths=(Inches(0.25), Inches(0.25), rem_w),
         row_heights=(cbox.height,),
     )
-    _assert_table_ooxml_schema(prs, "merged_narrow_cols")
+    _assert_slide_ooxml_schema(prs, "merged_narrow_cols")
 
     ShapeBuilder.add_slide_number(s1, cbox)
     ShapeBuilder.add_slide_number(s2, cbox)
@@ -1095,7 +1102,7 @@ def test_unified_examples_deck_coverage_and_geometry() -> None:
         slide_shapes = list(slide.shapes)
         _assert_geometry(slide_shapes, canvas, sdef.template_id, f"sample_deck.json#{idx}")
         _assert_typography(slide_shapes, sdef.template_id)
-    _assert_table_ooxml_schema(prs, "sample_deck.json")
+    _assert_slide_ooxml_schema(prs, "sample_deck.json")
     _assert_chart_ooxml_typography(prs, "sample_deck.json")
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.shapes import MSO_SHAPE
@@ -11,7 +12,6 @@ from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
-    CardStyle,
     ColorKey,
     ParagraphSpec,
     ShapeBuilder,
@@ -101,12 +101,13 @@ SUB_HEADING_ROW_HEIGHT: Final[Length] = Length(
     int(SUB_HEADING_HEIGHT) + int(SUB_HEADING_RULE_GAP) * 2
 )
 
-EMPTY_SUB_HEADING_STYLE: Final[TableCellStyle] = TableCellStyle(
+EMPTY_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color=None,
     pad_x=Length(0),
     pad_y=Length(0),
     vertical_anchor=MSO_ANCHOR.TOP,
 )
+EMPTY_CELL: Final[TableCell] = TableCell((), EMPTY_CELL_STYLE)
 BULLET_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
     bg_color=None,
     pad_x=Length(0),
@@ -121,9 +122,11 @@ def _render_step_chevron(
     step: ProcessStep,
     box: BoundingBox,
 ) -> None:
-    """Render step pentagon/chevron card with centered white title/period text."""
+    """Render step pentagon/chevron shape with centered white title/period text."""
     bg_color: ColorKey = "accent" if step.is_highlighted else "primary"
-    specs: list[ParagraphSpec] = [
+    shape_type = MSO_SHAPE.PENTAGON if idx == 0 else MSO_SHAPE.CHEVRON
+    pad_x = (PENTAGON_PAD_LEFT if idx == 0 else CHEVRON_PAD_SIDE, CHEVRON_PAD_SIDE)
+    specs = (
         ParagraphSpec(
             step.title,
             SlideMaster.FONT_PT_CARD_TITLE,
@@ -134,31 +137,22 @@ def _render_step_chevron(
             max_lines=STEP_TITLE_MAX_LINES,
             is_heading=True,
         ),
-    ]
-    if step.period:
-        specs.append(
-            ParagraphSpec(
-                step.period,
-                SlideMaster.FONT_PT_CAPTION,
-                "text_light",
-                alignment=PP_ALIGN.CENTER,
-                is_heading=True,
-            )
-        )
-    style = CardStyle(
-        bg_color=bg_color,
-        pad_x=(PENTAGON_PAD_LEFT if idx == 0 else CHEVRON_PAD_SIDE, CHEVRON_PAD_SIDE),
-        pad_y=CHEVRON_PAD_Y,
-        shape_type=MSO_SHAPE.PENTAGON if idx == 0 else MSO_SHAPE.CHEVRON,
-        adjustment=CHEVRON_ADJUSTMENT,
+        ParagraphSpec(
+            step.period,
+            SlideMaster.FONT_PT_CAPTION,
+            "text_light",
+            alignment=PP_ALIGN.CENTER,
+            is_heading=True,
+        ),
     )
-    ShapeBuilder.add_styled_card(slide, box, specs, style=style)
+    ShapeBuilder.add_shape(slide, shape_type, box, bg_color, adjustment=CHEVRON_ADJUSTMENT)
+    ShapeBuilder.add_textbox(slide, box.inset(pad_x, CHEVRON_PAD_Y), specs)
 
 
 def _build_sub_heading_cell(step: ProcessStep) -> TableCell:
     """Build a sub-heading table cell with optional step-colored bottom underline."""
     if not step.sub_heading:
-        return TableCell((), EMPTY_SUB_HEADING_STYLE)
+        return EMPTY_CELL
     headline_color: ColorKey = "accent" if step.is_highlighted else "primary"
     style = TableCellStyle(
         bg_color=None,
@@ -178,38 +172,22 @@ def _build_sub_heading_cell(step: ProcessStep) -> TableCell:
     return TableCell((spec,), style)
 
 
-def _render_step_detail_table(
-    slide: Slide,
-    step: ProcessStep,
-    table_box: BoundingBox,
-    *,
-    row_heights: tuple[Length, ...],
-    has_sub_heading_row: bool,
-) -> None:
-    """Render an independent single-column detail table for a process step."""
-    bullet_cell = TableCell(
-        [ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in step.points],
-        BULLET_CELL_STYLE,
-    )
-    table_rows = (
-        ((_build_sub_heading_cell(step),), (bullet_cell,))
-        if has_sub_heading_row
-        else ((bullet_cell,),)
-    )
-    ShapeBuilder.add_table(
-        slide,
-        table_box,
-        table_rows,
-        col_widths=(table_box.width,),
-        row_heights=row_heights,
+def _interleave_gap(cells: Sequence[TableCell]) -> tuple[TableCell, ...]:
+    return tuple(
+        cell
+        for idx, step_cell in enumerate(cells)
+        for cell in ((EMPTY_CELL, step_cell) if idx else (step_cell,))
     )
 
 
 def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> None:
-    """Render full-width horizontal pentagon/chevron flow with independent step detail tables."""
+    """Render full-width horizontal pentagon/chevron flow with a unified step detail table."""
     arrow_lane, content_box = box.split_vertical_top(CHEVRON_HEIGHT, CHEVRON_CONTENT_GAP)
     num_steps = len(payload.steps)
     arrow_grid = arrow_lane.sub_grid(1, num_steps, STEP_GAP_X)
+    for idx, (step, a_box) in enumerate(zip(payload.steps, arrow_grid, strict=True)):
+        _render_step_chevron(slide, idx, step, a_box)
+
     has_sub_heading_row = any(step.sub_heading for step in payload.steps)
     row_heights: tuple[Length, ...] = (
         (
@@ -219,13 +197,29 @@ def render_core_20(slide: Slide, payload: Core20Payload, box: BoundingBox) -> No
         if has_sub_heading_row
         else (content_box.height,)
     )
-    for idx, (step, a_box) in enumerate(zip(payload.steps, arrow_grid, strict=True)):
-        _render_step_chevron(slide, idx, step, a_box)
-        table_box = BoundingBox(a_box.left, content_box.top, a_box.width, content_box.height)
-        _render_step_detail_table(
-            slide,
-            step,
-            table_box,
-            row_heights=row_heights,
-            has_sub_heading_row=has_sub_heading_row,
-        )
+    col_widths = tuple(
+        w
+        for idx, a_box in enumerate(arrow_grid)
+        for w in ((STEP_GAP_X, a_box.width) if idx else (a_box.width,))
+    )
+    bullet_row = _interleave_gap(
+        [
+            TableCell(
+                [ParagraphSpec(pt, bold_lead_in=True, is_bullet=True) for pt in step.points],
+                BULLET_CELL_STYLE,
+            )
+            for step in payload.steps
+        ]
+    )
+    table_rows = (
+        (_interleave_gap([_build_sub_heading_cell(step) for step in payload.steps]), bullet_row)
+        if has_sub_heading_row
+        else (bullet_row,)
+    )
+    ShapeBuilder.add_table(
+        slide,
+        content_box,
+        table_rows,
+        col_widths=col_widths,
+        row_heights=row_heights,
+    )
