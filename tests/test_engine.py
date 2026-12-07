@@ -12,7 +12,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from itertools import combinations, pairwise
+from itertools import combinations, count, pairwise
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
@@ -72,6 +72,7 @@ TEMPLATE_SAMPLES: Final[Mapping[str, devtools.TemplateSamples]] = devtools.load_
 
 EMU_TOL: Final[int] = 1
 METAMORPHIC_LONG_TEXT_LEN: Final[int] = 300
+_UNIQUE_ASCII_CHARS: Final[str] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 A_NS: Final[str] = "http://schemas.openxmlformats.org/drawingml/2006/main"
 C_NS: Final[str] = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 OOXML_NS: Final[dict[str, str]] = {"a": A_NS, "c": C_NS}
@@ -428,7 +429,7 @@ def test_foundation_fail_fast_contracts() -> None:
     s1 = (("S1", (1.0,)),)
     cats2 = ("FY25", "FY26")
     bars1 = (("B1", (100.0, 120.0)),)
-    lines1 = (("L1", (8.5, 10.2)),)
+    lines1 = ("L1", (8.5, 10.2))
     too_many = tuple((f"S{i}", (float(i),)) for i in range(1, MAX_CHART_SERIES + 2))
     too_many_bars = tuple((f"B{i}", (1.0, 2.0)) for i in range(MAX_COMBO_BAR_SERIES + 1))
     b_pri, b_acc = TableBorderSpec("primary"), TableBorderSpec("accent")
@@ -497,9 +498,7 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: ComboChartStyle("   ", "%"),
         lambda: ComboChartStyle("億円", "   "),
         lambda: ComboChartStyle("億円", "%", subtitle="   "),
-        lambda: ComboChartStyle("億円", "%", bar_data_label_mode=cast(Any, "invalid")),
-        lambda: ComboChartStyle("億円", "%", line_data_label_mode=cast(Any, "invalid")),
-        lambda: ComboChartStyle("億円", "%", bar_data_label_mode="all", line_data_label_mode="all"),
+        lambda: ComboChartStyle("億円", "%", data_label_mode=cast(Any, "invalid")),
         lambda: ComboChartStyle("億円", "%", bar_decimal_places=cast(Any, 3)),
         lambda: ComboChartStyle("億円", "%", line_decimal_places=cast(Any, True)),
         lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), s1, cs),
@@ -528,10 +527,8 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: validate_chart_inputs(line, ("A",), s1, ChartStyle(data_label_mode="endpoints")),
         lambda: validate_combo_chart_inputs(cats2, (), lines1, ccs),
         lambda: validate_combo_chart_inputs(cats2, too_many_bars, lines1, ccs),
-        lambda: validate_combo_chart_inputs(cats2, bars1, (), ccs),
-        lambda: validate_combo_chart_inputs(cats2, bars1, (*lines1, ("L2", (1.0, 2.0))), ccs),
         lambda: validate_combo_chart_inputs(cats2, (("B1", (1.0,)),), lines1, ccs),
-        lambda: validate_combo_chart_inputs(("FY25",), bars1, (("L1", (1.0,)),), ccs),
+        lambda: validate_combo_chart_inputs(("FY25",), bars1, ("L1", (1.0,)), ccs),
         lambda: _tbl(()),
         lambda: _tbl(((TableCell(),),), rh=(cbox.height, Inches(1))),
         lambda: _tbl(((TableCell(col_span=2),),)),
@@ -596,8 +593,8 @@ def test_chart_ooxml_schema_invariants() -> None:
         SlideMaster.CONTENT_BOX,
         ("FY25", "FY26", "FY27"),
         (("成長事業", (120.0, 160.0, 210.0)), ("既存事業", (180.0, 170.0, 155.0))),
-        (("営業利益率", (8.5, 11.2, 14.8)),),
-        ComboChartStyle("億円", "%", bar_data_label_mode="none", line_data_label_mode="endpoints"),
+        ("営業利益率", (8.5, 11.2, 14.8)),
+        ComboChartStyle("億円", "%", data_label_mode="line_endpoints"),
     )
     buf = io.BytesIO()
     prs.save(buf)
@@ -625,6 +622,8 @@ def test_chart_ooxml_schema_invariants() -> None:
         assert ax_ids == [_xml_val(c_ax, "c:axId"), _xml_val(v_ax, "c:axId")]
         assert _xml_val(c_ax, "c:crossAx") == ax_ids[1]
         assert _xml_val(v_ax, "c:crossAx") == ax_ids[0]
+    assert _xml_val(cat_axes[1], "c:crosses") == "max"
+    assert _xml_val(val_axes[1], "c:crosses") == "autoZero"
     line_el = plot_area.find("c:lineChart", OOXML_NS)
     assert line_el is not None
     pt_lbls = line_el.findall("c:ser/c:dLbls/c:dLbl", OOXML_NS)
@@ -661,6 +660,87 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
                 ChartStyle(data_label_mode="all"),
             )
             assert seen == expected
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        lambda: ChartStyle(unit="億円(連結)"),
+        lambda: ChartStyle(unit="億円（連結）"),
+        lambda: ComboChartStyle("億円(連結)", "%"),
+        lambda: ComboChartStyle("億円", "%（対売上）"),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A", "A"),
+            (("S1", (1.0, 2.0)),),
+            ChartStyle(),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A", " A "),
+            (("S1", (1.0, 2.0)),),
+            ChartStyle(),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A", "B"),
+            (("S1", (1.0, 2.0)), (" S1 ", (3.0, 4.0))),
+            ChartStyle(),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", " Q1 ", "Q3"),
+            (("B1", (1.0, 2.0, 3.0)),),
+            ("L1", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("B1", (1.0, 2.0, 3.0)), (" B1 ", (2.0, 3.0, 4.0))),
+            ("L1", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("共通名", (1.0, 2.0, 3.0)),),
+            ("共通名", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("B1", (-0.1, 2.0, 3.0)),),
+            ("L1", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("B1", (1.0, 2.0, 3.0)), ("B2", (2.0, 3.0, 4.0))),
+            ("L1", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%", data_label_mode="bar_all"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("B1", (1.0, 2.0, 3.0)),),
+            ("L1", (-1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%", data_label_mode="none"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("B1", (1.0, 2.0, 3.0)),),
+            ("L1", (-1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%", data_label_mode="bar_all"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("B1", (1.0, 2.0, 3.0)),),
+            ("L1", (5.0, -1.0, 3.0)),
+            ComboChartStyle("億円", "%", data_label_mode="line_endpoints"),
+        ),
+    ],
+)
+def test_chart_uniqueness_unit_and_combo_fail_fast_contracts(case: Callable[[], Any]) -> None:
+    """Verify uniqueness, unit parentheses, and combo sign/label contracts reject invalid inputs."""
+    with pytest.raises(ValueError):
+        case()
 
 
 def test_shape_builder_table_and_slidenum_contracts() -> None:
@@ -953,9 +1033,11 @@ def test_sample_worst_case_envelope_contracts() -> None:
             and any(isinstance(v, tuple) and len(v) >= 2 for v in raw_sub[f].values())
         }
         if mutated:
-            looser_sub = sub_pri.model_copy(
-                update={"payload": sub_spec.payload_type.model_validate({**raw_sub, **mutated})}
-            )
+            try:
+                mutated_payload = sub_spec.payload_type.model_validate({**raw_sub, **mutated})
+            except ValidationError:
+                continue
+            looser_sub = sub_pri.model_copy(update={"payload": mutated_payload})
             with pytest.raises(ValueError, match="tighter limit"):
                 devtools.extract_template_samples(
                     sub_tid, sub_spec, PresentationDeck(slides=(looser_sub,))
@@ -990,7 +1072,10 @@ def test_plugin_dual_validation(tid: str) -> None:
         with pytest.raises(ValidationError):
             model_cls.model_validate(bad_blank)
 
-    max_payload = _map_text_fields(raw_sample, text_paths, lambda _p, _v: "A" * MAX_TEXT_LEN)
+    seq = count()
+    max_payload = _map_text_fields(
+        raw_sample, text_paths, lambda _p, _v: f"{next(seq):04d}{'A' * (MAX_TEXT_LEN - 4)}"
+    )
     model_cls.model_validate(max_payload)
 
 
@@ -1023,6 +1108,16 @@ def test_standard_frame_geometry_and_typography() -> None:
     assert boxes[1].height < boxes[0].height
 
 
+def _unique_char_mapper() -> Callable[[str, str], str]:
+    seq = count()
+    base = len(_UNIQUE_ASCII_CHARS)
+    return lambda _p, _v: (
+        _UNIQUE_ASCII_CHARS[i]
+        if (i := next(seq)) < base
+        else f"{_UNIQUE_ASCII_CHARS[i // base - 1]}{_UNIQUE_ASCII_CHARS[i % base]}"
+    )
+
+
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
 def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
     """Verify 1 EMU containment, 2D non-overlap, token typography, and font invariance per mode."""
@@ -1042,11 +1137,13 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
         )
         raw_base = base_payload.model_dump(mode="json")
         box = _assert_pane_render(prs, tid, spec, base_payload, mode, f"{mode}:base")
-        char_1 = _map_text_fields(raw_base, text_paths, lambda _p, _v: "A")
+        char_1 = _map_text_fields(raw_base, text_paths, _unique_char_mapper())
         shapes_1 = _render_shapes(prs, spec, render_fn, char_1, box)
         _assert_typography(shapes_1, tid)
         char_300 = _map_text_fields(
-            char_1, text_paths, lambda _p, ch: ch * METAMORPHIC_LONG_TEXT_LEN
+            char_1,
+            text_paths,
+            lambda _p, ch: (ch * METAMORPHIC_LONG_TEXT_LEN)[:METAMORPHIC_LONG_TEXT_LEN],
         )
         shapes_300 = _render_shapes(prs, spec, render_fn, char_300, box)
         _assert_typography(shapes_300, tid)
@@ -1279,6 +1376,9 @@ def test_rules_json_self_contained_contract() -> None:
             for mode_limits in entry["limits"].values()
             for lim in mode_limits.values()
         )
+        defs = entry["payload_schema"].get("$defs", {})
+        assert not any(k.startswith("SafeText_") for k in defs)
+        assert all("pattern" in defs[k] for k in ("AsciiText", "UnitText") if k in defs)
 
 
 def test_devtools_audit_cli(

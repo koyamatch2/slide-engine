@@ -18,7 +18,7 @@ from slide_engine.core_base import (
     TableCellStyle,
 )
 from slide_engine.models import (
-    ASCII_PRINTABLE_PATTERN,
+    AsciiText,
     BasePayload,
     ImmutableSeq,
     SafeText,
@@ -33,8 +33,7 @@ if TYPE_CHECKING:
 class SummaryItem(StrictModel):
     """Single storyline row with right-aligned quantitative impact anchor."""
 
-    number: SafeText = Field(
-        pattern=ASCII_PRINTABLE_PATTERN,
+    number: AsciiText = Field(
         description="章番号 (例: '01'〜'05'、半角英数記号のみ)",
     )
     title: SafeText = Field(description="主張見出し ('ラベル：結論' 形式、1行厳守)")

@@ -24,6 +24,7 @@ from slide_engine.models import (
     StrictIntLiteral,
     StrictModel,
     TemplateSpec,
+    UnitText,
 )
 
 if TYPE_CHECKING:
@@ -53,9 +54,9 @@ class Core30Payload(BasePayload):
         default=None,
         description="チャート上部の小見出し (左右並列比較時の識別ラベル: 国内市場・海外市場等)",
     )
-    unit: SafeText | None = Field(
+    unit: UnitText | None = Field(
         default=None,
-        description="チャート共通単位表記 (億円, 件等)",
+        description="チャート共通単位表記 (億円, 件等・括弧不可)",
     )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,

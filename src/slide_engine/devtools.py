@@ -76,7 +76,9 @@ __all__ = [
     "text_width_em",
 ]
 
-_FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"__FIELD:([0-9A-F]+)__", re.IGNORECASE)
+_FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(
+    r"__FIELD:([0-9A-F]+)(?::[0-9A-F]+)?__", re.IGNORECASE
+)
 _SPEC_SUMMARY_START: Final[str] = "<!-- BEGIN_SPEC_SUMMARY -->"
 _SPEC_SUMMARY_END: Final[str] = "<!-- END_SPEC_SUMMARY -->"
 _CATALOG_START: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
@@ -317,8 +319,9 @@ def _walk_payload_strings(
             return data
 
 
-def _encode_marker(field_path: str) -> str:
-    return f"__FIELD:{field_path.encode('utf-8').hex().upper()}__"
+def _encode_marker(field_path: str, disambiguator: str = "") -> str:
+    suffix = f":{disambiguator.encode('utf-8').hex().upper()}" if disambiguator else ""
+    return f"__FIELD:{field_path.encode('utf-8').hex().upper()}{suffix}__"
 
 
 def _compute_body_budget(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> float:
@@ -518,7 +521,7 @@ def _render_candidate_limits(
 ) -> list[FieldLimit]:
     """Render a marker-substituted candidate payload and observe its field limits."""
     metas = _extract_field_metadata(spec.payload_type)
-    marked = _walk_payload_strings(payload, metas, lambda p, _ip, _v: _encode_marker(p))
+    marked = _walk_payload_strings(payload, metas, lambda p, ip, _v: _encode_marker(p, ip))
     slide = add_clean_slide(prs)
     render_fn = build_dynamic_dispatch_table()[tid]
     return _observe_and_calculate(
@@ -542,13 +545,18 @@ def _assert_envelope_covers(
 
 
 def _append_tail_seq(seq: Sequence[Any]) -> list[Any]:
-    """Append a cloned tail element while clearing any single-highlight flag."""
+    """Append a uniquely named cloned tail element while clearing any single-highlight flag."""
     tail = seq[-1]
-    cloned = (
-        {**tail, "is_highlighted": False}
-        if isinstance(tail, dict) and "is_highlighted" in tail
-        else tail
-    )
+    if isinstance(tail, str):
+        cloned: Any = f"{tail}_{len(seq)}"
+    elif isinstance(tail, dict):
+        cloned = dict(tail)
+        if "is_highlighted" in cloned:
+            cloned["is_highlighted"] = False
+        if isinstance(cloned.get("name"), str):
+            cloned["name"] = f"{cloned['name']}_{len(seq)}"
+    else:
+        cloned = tail
     return [*seq, cloned]
 
 
@@ -794,7 +802,7 @@ def _calculate_field_limits(
         base_obj.validate_split_payload()
     metas = _extract_field_metadata(resolved_spec.payload_type)
     expected_paths = {path for path, meta in metas.items() if meta.is_text}
-    payload_obj = _walk_payload_strings(base_obj, metas, lambda p, _ip, _v: _encode_marker(p))
+    payload_obj = _walk_payload_strings(base_obj, metas, lambda p, ip, _v: _encode_marker(p, ip))
     slide = add_clean_slide(create_presentation() if prs is None else prs)
     render_fn = build_dynamic_dispatch_table()[template_id]
     limits = _observe_and_calculate(
@@ -1205,19 +1213,19 @@ def _fill_payload_to_limits(
     stamp_prefix: str = "",
 ) -> Any:
     metas = _extract_field_metadata(spec.payload_type)
-    counts: dict[str, int] = {}
+    occ = 0
     stamped = False
 
     def _fill(cpath: str, _ip: str, _val: str) -> str:
-        nonlocal stamped
-        occ = counts.get(cpath, 0)
-        counts[cpath] = occ + 1
+        nonlocal occ, stamped
+        current_occ = occ
+        occ += 1
         lim = limits_map[(tid, mode, cpath)]
         rec = lim.rec_chars
         if stamp_prefix and not stamped and lim.unit == "em" and rec > _measure_text(stamp_prefix):
             stamped = True
-            return _pad_em_width(stamp_prefix, rec, occurrence=occ)
-        return _fill_to_limit(rec, ascii_only=lim.unit == "char", occurrence=occ)
+            return _pad_em_width(stamp_prefix, rec, occurrence=current_occ)
+        return _fill_to_limit(rec, ascii_only=lim.unit == "char", occurrence=current_occ)
 
     return _walk_payload_strings(raw_payload, metas, _fill)
 

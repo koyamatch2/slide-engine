@@ -49,7 +49,7 @@
   - ペイロードは `BasePayload`、文字列は `SafeText` を使用し、`SPEC = TemplateSpec(...)` と `render_core_<数値>(slide, payload, box) -> None` を定義する。
   - `examples/core_<数値>.json` は本番同一の `PresentationDeck`（`{"slides": [...]}`）形式とし、全テンプレート共通の一貫したストーリーのもと、先頭スライドに単体配置の最小枠ワーストケース（最大要素数・最小期間スパン・最多系列数等）、続けて左右分割・任意項目有無・要素数境界等の全パターンケースを網羅する。
   - 共通の寸法・余白・色・フォントサイズは `SlideMaster` 定数と `ColorKey` を参照し、テンプレート固有の局所ジオメトリ寸法のみモジュール先頭の `Final[Length]` 定数として定義する（インラインのマジックナンバーや `Length` への `Inches()` 二重スケーリングは禁止）。
-  - 図形・テキスト・表の描画は `ShapeBuilder` プリミティブ経由、ネイティブチャートの描画は `add_chart()` 経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
+  - 図形・テキスト・表の描画は `ShapeBuilder` プリミティブ経由、ネイティブチャートの描画は `add_chart()` / `add_combo_chart()` 経由で行い、`box` 起点の相対座標で 1 EMU 以内に収め、`observe_layout()` の逆算経路に乗せる。
 
 ---
 

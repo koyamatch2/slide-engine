@@ -14,6 +14,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    WithJsonSchema,
     model_validator,
 )
 from pydantic import FiniteFloat as _PydanticFiniteFloat
@@ -21,6 +22,8 @@ from pydantic import FiniteFloat as _PydanticFiniteFloat
 __all__ = [
     "ASCII_PRINTABLE_PATTERN",
     "MAX_TEXT_LEN",
+    "UNIT_TEXT_PATTERN",
+    "AsciiText",
     "BasePayload",
     "FiniteFloat",
     "ImmutableSeq",
@@ -29,11 +32,13 @@ __all__ = [
     "StrictIntLiteral",
     "StrictModel",
     "TemplateSpec",
+    "UnitText",
     "discover_core_files",
     "natural_sort_key",
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
+UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
 _DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
@@ -114,6 +119,30 @@ type SafeText = Annotated[
     str,
     BeforeValidator(_normalize_line_breaks),
     StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
+]
+type AsciiText = Annotated[
+    SafeText,
+    StringConstraints(pattern=ASCII_PRINTABLE_PATTERN),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_TEXT_LEN,
+            "pattern": ASCII_PRINTABLE_PATTERN,
+        }
+    ),
+]
+type UnitText = Annotated[
+    SafeText,
+    StringConstraints(pattern=UNIT_TEXT_PATTERN),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_TEXT_LEN,
+            "pattern": UNIT_TEXT_PATTERN,
+        }
+    ),
 ]
 type FiniteFloat = Annotated[
     _PydanticFiniteFloat,

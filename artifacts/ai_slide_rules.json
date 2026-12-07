@@ -37,7 +37,7 @@
     "**異単位混載の禁止（単一軸チャート）:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列を単一軸チャートへ混載することは軸スケールが破綻するため厳禁とする（2軸複合グラフで左右軸を分離するか、左右分割等で別チャートに分離せよ）。",
     "**系列名・カテゴリ名の重複禁止:** 同一チャート内の系列名（凡例）およびカテゴリ名は重複させず、すべて一意の名称を付与せよ。",
     "**単位スケーリング・括弧禁止・小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `bar_decimal_places` / `line_decimal_places`、標準 `0` / `1` / `2`、テンプレート別制限は第7項参照）を明示指定し、データラベルの小数桁位置を揃えよ。",
-    "**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（`all` / `highlight_only` / `endpoints` / `none`）を、2軸複合グラフでは `bar_data_label_mode` / `line_data_label_mode` を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、以下のテンプレート別規律（第7項）に従うこと。",
+    "**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（`all` / `highlight_only` / `endpoints` / `none`）を、2軸複合グラフでは `data_label_mode`（`line_all` / `line_endpoints` / `bar_all` / `none`）を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、以下のテンプレート別規律（第7項）に従うこと。",
     "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
     "**並列チャート配置時の凡例整合:** `50:50` 等の左右分割で 2 つのチャートを並列配置する際は、プロットエリアの上端高さを揃えるため、可能な限り凡例の有無（両方複数系列、または両方単一系列）を一致させよ。",
     "**横軸ラベルの短縮表記:** 縦棒・折れ線・構成比など横軸カテゴリを持つチャートでは、`FY26`・`Q4`・`12月` 等の短縮形で統一せよ。"
@@ -365,7 +365,7 @@
     {
       "template_id": "CORE-33",
       "description": "Native Dual-Axis Combo Chart",
-      "summary_ja": "OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体2〜6 / 分割時2〜4カテゴリ・左右異単位並列)",
+      "summary_ja": "OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体3〜8 / 分割時3〜5カテゴリ・左右異単位並列)",
       "layout_type": "body",
       "renders_header": true,
       "supports_split": true,
@@ -622,6 +622,12 @@
       },
       "payload_schema": {
         "$defs": {
+          "AsciiText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[\\x20-\\x7e]+$",
+            "type": "string"
+          },
           "ImmutableSeq_SummaryItem__MinLen_min_length_3_": {
             "items": {
               "$ref": "#/$defs/SummaryItem"
@@ -633,19 +639,13 @@
             "minLength": 1,
             "type": "string"
           },
-          "SafeText___x20-__x7e_____": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "type": "string"
-          },
           "SummaryItem": {
             "additionalProperties": false,
             "description": "Single storyline row with right-aligned quantitative impact anchor.",
             "properties": {
               "number": {
-                "$ref": "#/$defs/SafeText___x20-__x7e_____",
-                "description": "章番号 (例: '01'〜'05'、半角英数記号のみ)",
-                "title": "Number"
+                "$ref": "#/$defs/AsciiText",
+                "description": "章番号 (例: '01'〜'05'、半角英数記号のみ)"
               },
               "title": {
                 "$ref": "#/$defs/SafeText",
@@ -814,7 +814,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "テーブル右上の単位表記 (例: 億円、%)"
+            "notes": "テーブル右上の単位表記 (例: 億円、%・括弧不可)"
           }
         }
       },
@@ -867,6 +867,12 @@
               "right"
             ],
             "type": "string"
+          },
+          "UnitText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^()（）]+$",
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -875,14 +881,14 @@
           "unit": {
             "anyOf": [
               {
-                "$ref": "#/$defs/SafeText"
+                "$ref": "#/$defs/UnitText"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "テーブル右上の単位表記 (例: 億円、%)"
+            "description": "テーブル右上の単位表記 (例: 億円、%・括弧不可)"
           },
           "headers": {
             "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_1_",
@@ -1363,7 +1369,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (億円, 件等)"
+            "notes": "チャート共通単位表記 (億円, 件等・括弧不可)"
           }
         },
         "split_wide": {
@@ -1375,7 +1381,7 @@
             "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
           },
           "series.name": {
-            "rec_chars": 9,
+            "rec_chars": 8,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -1393,7 +1399,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (億円, 件等)"
+            "notes": "チャート共通単位表記 (億円, 件等・括弧不可)"
           }
         },
         "split_half": {
@@ -1405,7 +1411,7 @@
             "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
           },
           "series.name": {
-            "rec_chars": 7,
+            "rec_chars": 6,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -1423,7 +1429,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (億円, 件等)"
+            "notes": "チャート共通単位表記 (億円, 件等・括弧不可)"
           }
         }
       },
@@ -1496,6 +1502,12 @@
           },
           "StrictIntLiteral_DecimalPlaces_": {
             "$ref": "#/$defs/DecimalPlaces"
+          },
+          "UnitText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^()（）]+$",
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -1516,14 +1528,14 @@
           "unit": {
             "anyOf": [
               {
-                "$ref": "#/$defs/SafeText"
+                "$ref": "#/$defs/UnitText"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "チャート共通単位表記 (億円, 件等)"
+            "description": "チャート共通単位表記 (億円, 件等・括弧不可)"
           },
           "categories": {
             "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_2_",
@@ -1607,7 +1619,7 @@
             "notes": "Y軸項目ラベル (単体2〜6項目・分割時2〜5項目・上から順に表示)"
           },
           "series.name": {
-            "rec_chars": 31,
+            "rec_chars": 33,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -1618,7 +1630,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (%, 億円, 点等)"
+            "notes": "チャート共通単位表記 (%, 億円, 点等・括弧不可)"
           }
         },
         "split_wide": {
@@ -1641,7 +1653,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (%, 億円, 点等)"
+            "notes": "チャート共通単位表記 (%, 億円, 点等・括弧不可)"
           }
         },
         "split_half": {
@@ -1664,7 +1676,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (%, 億円, 点等)"
+            "notes": "チャート共通単位表記 (%, 億円, 点等・括弧不可)"
           }
         }
       },
@@ -1735,6 +1747,12 @@
           },
           "StrictIntLiteral_DecimalPlaces_": {
             "$ref": "#/$defs/DecimalPlaces"
+          },
+          "UnitText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^()（）]+$",
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -1743,14 +1761,14 @@
           "unit": {
             "anyOf": [
               {
-                "$ref": "#/$defs/SafeText"
+                "$ref": "#/$defs/UnitText"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "チャート共通単位表記 (%, 億円, 点等)"
+            "description": "チャート共通単位表記 (%, 億円, 点等・括弧不可)"
           },
           "categories": {
             "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_2_",
@@ -1852,7 +1870,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (%, 億円, ms等)"
+            "notes": "チャート共通単位表記 (%, 億円, ms等・括弧不可)"
           }
         },
         "split_wide": {
@@ -1864,7 +1882,7 @@
             "notes": "X軸時系列ラベル (単体2〜12・分割時2〜8)"
           },
           "series.name": {
-            "rec_chars": 9,
+            "rec_chars": 8,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -1882,7 +1900,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (%, 億円, ms等)"
+            "notes": "チャート共通単位表記 (%, 億円, ms等・括弧不可)"
           }
         },
         "split_half": {
@@ -1894,7 +1912,7 @@
             "notes": "X軸時系列ラベル (単体2〜12・分割時2〜8)"
           },
           "series.name": {
-            "rec_chars": 7,
+            "rec_chars": 6,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -1912,7 +1930,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "チャート共通単位表記 (%, 億円, ms等)"
+            "notes": "チャート共通単位表記 (%, 億円, ms等・括弧不可)"
           }
         }
       },
@@ -1985,6 +2003,12 @@
           },
           "StrictIntLiteral_DecimalPlaces_": {
             "$ref": "#/$defs/DecimalPlaces"
+          },
+          "UnitText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^()（）]+$",
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2005,14 +2029,14 @@
           "unit": {
             "anyOf": [
               {
-                "$ref": "#/$defs/SafeText"
+                "$ref": "#/$defs/UnitText"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "チャート共通単位表記 (%, 億円, ms等)"
+            "description": "チャート共通単位表記 (%, 億円, ms等・括弧不可)"
           },
           "categories": {
             "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_2_",
@@ -2068,28 +2092,30 @@
     },
     "CORE-33": {
       "prompt_rules": [
-        "**棒・線ラベルの同時全表示禁止:** 棒グラフと折れ線グラフが同一プロット内で重なるため、`bar_data_label_mode='all'` と `line_data_label_mode='all'` の同時指定は禁止している。通常は棒を `none` にして折れ線を `endpoints` または `all` にし、棒の数値を主役にする場合は棒 `all` × 折れ線 `endpoints` または `none` を選択せよ（左右分割時の棒 2 系列は `bar_data_label_mode='none'` 必須）。",
-        "**左右単位ヘッダーと対応軸の明示:** `unit`（左軸・棒）と `secondary_unit`（右軸・折れ線）は双方とも必須かつ括弧なしで簡潔に記載せよ（例: `億円`, `%`）。左右軸は誤読防止のため常時表示される。",
-        "**並列配置と分割制約:** 40% 狭幅ペインへの配置は禁止している（単体全幅・`50:50`・`60%` 広幅ペインのみ）。左右分割で 2 つの複合グラフを並べる際は各ペインに `subtitle` を付与して比較対象を識別せよ。"
+        "**X軸と2指標の適合条件:** X軸は時系列または順序尺度（期間・段階）に限定し、左軸（棒）と右軸（折れ線）には因果・比率関係（例: 売上×利益率、投資額×ROI）のある2指標のみを組み合わせよ。",
+        "**非負・負値制約とラベル制御:** 左軸の棒系列は非負（`0`以上）に限定される。右軸の折れ線は負値を許容するが、負値点には必ずラベル表示が必要である（中間期＝起点・終点以外に負値を含む場合は `data_label_mode='line_all'` 必須、起点・終点のみ負値の場合は `line_all` または `line_endpoints` 必須とし、`none` / `bar_all` を禁止する）。",
+        "**ラベルプリセットの使い分けと棒2系列制約:** `data_label_mode` は単一プリセット（`line_endpoints` / `line_all` / `bar_all` / `none`）で指定する。棒グラフが2系列の場合は全幅・分割を問わず `bar_all` を禁止している。通常は `line_endpoints` または `line_all` を用い、棒1系列の数値を主役にする場合のみ `bar_all` を選択せよ。",
+        "**左右単位ヘッダーと対応軸の明示:** `unit`（左軸・棒）と `secondary_unit`（右軸・折れ線）は双方とも必須かつ括弧なしで簡潔に記載せよ（例: `億円`, `%`）。左右軸は誤読防止のため色分けして常時表示される。",
+        "**並列配置は原則 60:40 解説並列を推奨:** 40% 狭幅ペインへの配置は禁止している（単体全幅・`50:50`・`60%` 広幅ペインのみ）。左右分割は原則 `60%` 複合グラフ × `40%` テキスト解説の構成を推奨し、`50:50` で2つの複合グラフを並列する際は左右4軸が無同期でスケールが異なるため絶対水準の直接比較を避け、各ペインに `subtitle` を付与して比較対象を識別せよ。"
       ],
       "limits": {
         "single": {
           "bar_series.name": {
-            "rec_chars": 20,
+            "rec_chars": 21,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
             "notes": "凡例・系列名"
           },
           "categories": {
-            "rec_chars": 10,
+            "rec_chars": 6,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
-            "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
+            "notes": "X軸時系列・順序尺度ラベル (単体3〜8・分割時3〜5)"
           },
           "line_series.name": {
-            "rec_chars": 20,
+            "rec_chars": 21,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -2100,7 +2126,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "右軸（折れ線）の単位表記 (%, pt等)"
+            "notes": "右軸（折れ線）の単位表記 (%, pt等・括弧不可)"
           },
           "subtitle": {
             "rec_chars": 66,
@@ -2114,7 +2140,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "左軸（縦棒）の単位表記 (億円, 件等)"
+            "notes": "左軸（縦棒）の単位表記 (億円, 件等・括弧不可)"
           }
         },
         "split_wide": {
@@ -2126,11 +2152,11 @@
             "notes": "凡例・系列名"
           },
           "categories": {
-            "rec_chars": 9,
+            "rec_chars": 6,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
-            "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
+            "notes": "X軸時系列・順序尺度ラベル (単体3〜8・分割時3〜5)"
           },
           "line_series.name": {
             "rec_chars": 11,
@@ -2144,7 +2170,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "右軸（折れ線）の単位表記 (%, pt等)"
+            "notes": "右軸（折れ線）の単位表記 (%, pt等・括弧不可)"
           },
           "subtitle": {
             "rec_chars": 37,
@@ -2158,7 +2184,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "左軸（縦棒）の単位表記 (億円, 件等)"
+            "notes": "左軸（縦棒）の単位表記 (億円, 件等・括弧不可)"
           }
         },
         "split_half": {
@@ -2170,11 +2196,11 @@
             "notes": "凡例・系列名"
           },
           "categories": {
-            "rec_chars": 8,
+            "rec_chars": 5,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
-            "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
+            "notes": "X軸時系列・順序尺度ラベル (単体3〜8・分割時3〜5)"
           },
           "line_series.name": {
             "rec_chars": 9,
@@ -2188,7 +2214,7 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "右軸（折れ線）の単位表記 (%, pt等)"
+            "notes": "右軸（折れ線）の単位表記 (%, pt等・括弧不可)"
           },
           "subtitle": {
             "rec_chars": 31,
@@ -2202,47 +2228,63 @@
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": false,
-            "notes": "左軸（縦棒）の単位表記 (億円, 件等)"
+            "notes": "左軸（縦棒）の単位表記 (億円, 件等・括弧不可)"
           }
         }
       },
       "payload_schema": {
         "$defs": {
-          "ComboBarLabelMode": {
-            "enum": [
-              "all",
-              "none"
-            ],
-            "type": "string"
-          },
-          "ComboLineLabelMode": {
-            "enum": [
-              "all",
-              "endpoints",
-              "none"
-            ],
-            "type": "string"
-          },
-          "ComboSeries": {
+          "ComboBarSeries": {
             "additionalProperties": false,
-            "description": "Data series for native dual-axis bar+line combo charts.",
+            "description": "Non-negative bar data series for native dual-axis combo charts.",
             "properties": {
               "name": {
                 "$ref": "#/$defs/SafeText",
                 "description": "凡例・系列名"
               },
               "values": {
-                "$ref": "#/$defs/ImmutableSeq_FiniteFloat__MinLen_min_length_2_",
-                "description": "系列データ数値リスト",
-                "maxItems": 6,
-                "minItems": 2
+                "$ref": "#/$defs/ImmutableSeq_NonNegativeFiniteFloat__MinLen_min_length_3_",
+                "description": "左軸・非負の棒グラフ数値リスト (0以上)",
+                "maxItems": 8,
+                "minItems": 3
               }
             },
             "required": [
               "name",
               "values"
             ],
-            "title": "ComboSeries",
+            "title": "ComboBarSeries",
+            "type": "object"
+          },
+          "ComboDataLabelMode": {
+            "enum": [
+              "line_all",
+              "line_endpoints",
+              "bar_all",
+              "none"
+            ],
+            "type": "string"
+          },
+          "ComboLineSeries": {
+            "additionalProperties": false,
+            "description": "Line data series for native dual-axis combo charts.",
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/SafeText",
+                "description": "凡例・系列名"
+              },
+              "values": {
+                "$ref": "#/$defs/ImmutableSeq_FiniteFloat__MinLen_min_length_3_",
+                "description": "右軸・折れ線グラフ数値リスト (負値許容)",
+                "maxItems": 8,
+                "minItems": 3
+              }
+            },
+            "required": [
+              "name",
+              "values"
+            ],
+            "title": "ComboLineSeries",
             "type": "object"
           },
           "DecimalPlaces": {
@@ -2256,23 +2298,33 @@
           "FiniteFloat": {
             "type": "number"
           },
-          "ImmutableSeq_ComboSeries__MinLen_min_length_1_": {
+          "ImmutableSeq_ComboBarSeries__MinLen_min_length_1_": {
             "items": {
-              "$ref": "#/$defs/ComboSeries"
+              "$ref": "#/$defs/ComboBarSeries"
             },
             "type": "array"
           },
-          "ImmutableSeq_FiniteFloat__MinLen_min_length_2_": {
+          "ImmutableSeq_FiniteFloat__MinLen_min_length_3_": {
             "items": {
               "$ref": "#/$defs/FiniteFloat"
             },
             "type": "array"
           },
-          "ImmutableSeq_SafeText__MinLen_min_length_2_": {
+          "ImmutableSeq_NonNegativeFiniteFloat__MinLen_min_length_3_": {
+            "items": {
+              "$ref": "#/$defs/NonNegativeFiniteFloat"
+            },
+            "type": "array"
+          },
+          "ImmutableSeq_SafeText__MinLen_min_length_3_": {
             "items": {
               "$ref": "#/$defs/SafeText"
             },
             "type": "array"
+          },
+          "NonNegativeFiniteFloat": {
+            "$ref": "#/$defs/FiniteFloat",
+            "ge": 0.0
           },
           "SafeText": {
             "maxLength": 1000,
@@ -2281,6 +2333,12 @@
           },
           "StrictIntLiteral_DecimalPlaces_": {
             "$ref": "#/$defs/DecimalPlaces"
+          },
+          "UnitText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^()（）]+$",
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -2299,38 +2357,32 @@
             "description": "チャート上部の小見出し (左右並列比較時の識別ラベル: 国内事業・海外事業等)"
           },
           "unit": {
-            "$ref": "#/$defs/SafeText",
-            "description": "左軸（縦棒）の単位表記 (億円, 件等)"
+            "$ref": "#/$defs/UnitText",
+            "description": "左軸（縦棒）の単位表記 (億円, 件等・括弧不可)"
           },
           "secondary_unit": {
-            "$ref": "#/$defs/SafeText",
-            "description": "右軸（折れ線）の単位表記 (%, pt等)"
+            "$ref": "#/$defs/UnitText",
+            "description": "右軸（折れ線）の単位表記 (%, pt等・括弧不可)"
           },
           "categories": {
-            "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_2_",
-            "description": "X軸カテゴリラベル (単体2〜6・分割時2〜4)",
-            "maxItems": 6,
-            "minItems": 2
+            "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_3_",
+            "description": "X軸時系列・順序尺度ラベル (単体3〜8・分割時3〜5)",
+            "maxItems": 8,
+            "minItems": 3
           },
           "bar_series": {
-            "$ref": "#/$defs/ImmutableSeq_ComboSeries__MinLen_min_length_1_",
-            "description": "左軸・集合縦棒データ系列リスト (1〜2系列)",
+            "$ref": "#/$defs/ImmutableSeq_ComboBarSeries__MinLen_min_length_1_",
+            "description": "左軸・集合縦棒データ系列リスト (1〜2系列・全値0以上)",
             "maxItems": 2,
             "minItems": 1
           },
           "line_series": {
-            "$ref": "#/$defs/ImmutableSeq_ComboSeries__MinLen_min_length_1_",
-            "description": "右軸・折れ線データ系列リスト (1系列固定)",
-            "maxItems": 1,
-            "minItems": 1
+            "$ref": "#/$defs/ComboLineSeries",
+            "description": "右軸・折れ線データ系列 (1系列固定・負値許容)"
           },
-          "bar_data_label_mode": {
-            "$ref": "#/$defs/ComboBarLabelMode",
-            "description": "棒グラフのデータラベル表示モード (all: 全表示 [分割時は棒1系列のみ可・line_data_label_mode='all'との併用不可], none: 非表示)"
-          },
-          "line_data_label_mode": {
-            "$ref": "#/$defs/ComboLineLabelMode",
-            "description": "折れ線グラフのデータラベル表示モード (all: 全表示 [bar_data_label_mode='all'との併用不可], endpoints: 起点・終点のみ, none: 非表示)"
+          "data_label_mode": {
+            "$ref": "#/$defs/ComboDataLabelMode",
+            "description": "データラベル表示モード (line_endpoints: 折れ線起点・終点のみ [中間期に負値がある場合は不可], line_all: 折れ線全点, bar_all: 棒全点 [棒1系列のみ可・折れ線負値時は不可], none: 非表示 [折れ線負値時は不可])"
           },
           "bar_decimal_places": {
             "anyOf": [
@@ -2342,7 +2394,7 @@
               }
             ],
             "default": null,
-            "description": "棒グラフ・左軸の固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は自動)"
+            "description": "棒グラフのデータラベル固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は最大小数第2位まで自動桁揃え)"
           },
           "line_decimal_places": {
             "anyOf": [
@@ -2354,7 +2406,7 @@
               }
             ],
             "default": null,
-            "description": "折れ線・右軸の固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は自動)"
+            "description": "折れ線グラフのデータラベル固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は最大小数第2位まで自動桁揃え)"
           }
         },
         "required": [
@@ -2363,8 +2415,7 @@
           "categories",
           "bar_series",
           "line_series",
-          "bar_data_label_mode",
-          "line_data_label_mode"
+          "data_label_mode"
         ],
         "title": "Core33Payload",
         "type": "object"
@@ -2409,7 +2460,7 @@
             "notes": "比較軸カテゴリラベル (単体2〜6・分割時2〜4: 年度・事業部・競合等)"
           },
           "series.name": {
-            "rec_chars": 9,
+            "rec_chars": 8,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -2432,7 +2483,7 @@
             "notes": "比較軸カテゴリラベル (単体2〜6・分割時2〜4: 年度・事業部・競合等)"
           },
           "series.name": {
-            "rec_chars": 7,
+            "rec_chars": 6,
             "unit": "em",
             "font_pt": 10.0,
             "is_heading": true,
@@ -3003,7 +3054,7 @@
             "unit": "em",
             "font_pt": 12.0,
             "is_heading": true,
-            "notes": "数値単位表記 (億円, %等・指標名へ括弧書きで統合)"
+            "notes": "数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)"
           },
           "metrics.value": {
             "rec_chars": 10,
@@ -3040,7 +3091,7 @@
             "unit": "em",
             "font_pt": 12.0,
             "is_heading": true,
-            "notes": "数値単位表記 (億円, %等・指標名へ括弧書きで統合)"
+            "notes": "数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)"
           },
           "metrics.value": {
             "rec_chars": 9,
@@ -3077,7 +3128,7 @@
             "unit": "em",
             "font_pt": 12.0,
             "is_heading": true,
-            "notes": "数値単位表記 (億円, %等・指標名へ括弧書きで統合)"
+            "notes": "数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)"
           },
           "metrics.value": {
             "rec_chars": 8,
@@ -3090,6 +3141,12 @@
       },
       "payload_schema": {
         "$defs": {
+          "AsciiText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[\\x20-\\x7e]+$",
+            "type": "string"
+          },
           "ImmutableSeq_KpiMetric__MinLen_min_length_2_": {
             "items": {
               "$ref": "#/$defs/KpiMetric"
@@ -3101,21 +3158,20 @@
             "description": "Metric item for KPI summary card.",
             "properties": {
               "value": {
-                "$ref": "#/$defs/SafeText___x20-__x7e_____",
-                "description": "KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)",
-                "title": "Value"
+                "$ref": "#/$defs/AsciiText",
+                "description": "KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)"
               },
               "unit": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/SafeText"
+                    "$ref": "#/$defs/UnitText"
                   },
                   {
                     "type": "null"
                   }
                 ],
                 "default": null,
-                "description": "数値単位表記 (億円, %等・指標名へ括弧書きで統合)"
+                "description": "数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)"
               },
               "label": {
                 "$ref": "#/$defs/SafeText",
@@ -3164,9 +3220,10 @@
             "minLength": 1,
             "type": "string"
           },
-          "SafeText___x20-__x7e_____": {
+          "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
+            "pattern": "^[^()（）]+$",
             "type": "string"
           }
         },

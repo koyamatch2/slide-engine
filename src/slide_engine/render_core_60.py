@@ -21,12 +21,13 @@ from slide_engine.core_base import (
     TableCellStyle,
 )
 from slide_engine.models import (
-    ASCII_PRINTABLE_PATTERN,
+    AsciiText,
     BasePayload,
     ImmutableSeq,
     SafeText,
     StrictModel,
     TemplateSpec,
+    UnitText,
 )
 
 if TYPE_CHECKING:
@@ -36,13 +37,12 @@ if TYPE_CHECKING:
 class KpiMetric(StrictModel):
     """Metric item for KPI summary card."""
 
-    value: SafeText = Field(
-        pattern=ASCII_PRINTABLE_PATTERN,
+    value: AsciiText = Field(
         description="KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)",
     )
-    unit: SafeText | None = Field(
+    unit: UnitText | None = Field(
         default=None,
-        description="数値単位表記 (億円, %等・指標名へ括弧書きで統合)",
+        description="数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)",
         json_schema_extra={"quota": 4},
     )
     label: SafeText = Field(

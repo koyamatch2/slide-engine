@@ -20,7 +20,7 @@ from pptx.enum.chart import (
     XL_TICK_MARK,
 )
 from pptx.enum.text import PP_ALIGN
-from pptx.util import Length
+from pptx.util import Inches, Length
 
 from slide_engine._ooxml import (
     OoxmlColor,
@@ -54,9 +54,8 @@ __all__ = [
     "MAX_CHART_SERIES",
     "MAX_COMBO_BAR_SERIES",
     "ChartStyle",
-    "ComboBarLabelMode",
     "ComboChartStyle",
-    "ComboLineLabelMode",
+    "ComboDataLabelMode",
     "DataLabelMode",
     "DecimalPlaces",
     "add_chart",
@@ -66,11 +65,13 @@ __all__ = [
 ]
 
 type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
-type ComboBarLabelMode = Literal["all", "none"]
-type ComboLineLabelMode = Literal["all", "endpoints", "none"]
+type ComboDataLabelMode = Literal["line_all", "line_endpoints", "bar_all", "none"]
 type DecimalPlaces = Literal[0, 1, 2]
 
 _LABEL_MODES_DOC: Final[str] = " / ".join(f"`{m}`" for m in get_args(DataLabelMode.__value__))
+_COMBO_LABEL_MODES_DOC: Final[str] = " / ".join(
+    f"`{m}`" for m in get_args(ComboDataLabelMode.__value__)
+)
 _DECIMAL_PLACES_DOC: Final[str] = " / ".join(f"`{d}`" for d in get_args(DecimalPlaces.__value__))
 CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
     "**異単位混載の禁止（単一軸チャート）:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列を単一軸チャートへ混載することは軸スケールが破綻するため厳禁とする（2軸複合グラフで左右軸を分離するか、左右分割等で別チャートに分離せよ）。",
@@ -80,7 +81,7 @@ CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
         "なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。"
         f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `bar_decimal_places` / `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は第7項参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
     ),
-    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `bar_data_label_mode` / `line_data_label_mode` を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、以下のテンプレート別規律（第7項）に従うこと。",
+    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、以下のテンプレート別規律（第7項）に従うこと。",
     "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
     "**並列チャート配置時の凡例整合:** `50:50` 等の左右分割で 2 つのチャートを並列配置する際は、プロットエリアの上端高さを揃えるため、可能な限り凡例の有無（両方複数系列、または両方単一系列）を一致させよ。",
     "**横軸ラベルの短縮表記:** 縦棒・折れ線・構成比など横軸カテゴリを持つチャートでは、`FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
@@ -187,8 +188,7 @@ _CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
     {0: '[>=0.05]0%;""', 1: '[>=0.05]0.0%;""'}
 )
 _DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(DataLabelMode.__value__))
-_COMBO_BAR_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(ComboBarLabelMode.__value__))
-_COMBO_LINE_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(ComboLineLabelMode.__value__))
+_COMBO_DATA_LABEL_MODES: Final[frozenset[str]] = frozenset(get_args(ComboDataLabelMode.__value__))
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
 
 # ======================================================================
@@ -196,8 +196,22 @@ _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
 # ======================================================================
 
 _CHART_CAT_WIDTH_RATIO: Final[float] = 0.85
+_CHART_COMBO_CAT_WIDTH_RATIO: Final[float] = 0.72
 _CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
-_CHART_SER_WIDTH_RATIO: Final[float] = 0.80
+_CHART_LEGEND_WIDTH_RATIO: Final[float] = 0.90
+_CHART_LEGEND_ITEM_OVERHEAD: Final[Length] = Inches(0.320)
+_CHART_SUBTITLE_UNIT_GAP: Final[Length] = Inches(0.080)
+_UNIT_FORBIDDEN_PARENS: Final[frozenset[str]] = frozenset("()（）")
+
+
+@dataclass(frozen=True, slots=True)
+class _UnitHeaderSpec:
+    """Visual styling specification for a chart unit header."""
+
+    text: str
+    align: PP_ALIGN
+    color_key: ColorKey = "text_muted"
+    bold: bool = False
 
 
 def _require(condition: bool, message: str) -> None:
@@ -216,6 +230,16 @@ def _validate_optional_texts(owner: str, fields: Sequence[tuple[str, str | None]
                 val,
                 f"{owner} {field_name} must be a non-empty string when specified, got {val!r}.",
             )
+
+
+def _validate_unit_text(owner: str, field_name: str, value: str) -> None:
+    _validate_non_empty_text(
+        value, f"{owner} {field_name} must be a non-empty string, got {value!r}."
+    )
+    _require(
+        not any(ch in _UNIT_FORBIDDEN_PARENS for ch in value),
+        f"{owner} {field_name} must not contain parentheses '()' or '（）', got {value!r}.",
+    )
 
 
 def _validate_mode(value: str, allowed: frozenset[str], name: str) -> None:
@@ -267,7 +291,9 @@ class ChartStyle:
 
     def __post_init__(self) -> None:
         _validate_mode(self.data_label_mode, _DATA_LABEL_MODES, "data_label_mode")
-        _validate_optional_texts("ChartStyle", (("unit", self.unit), ("subtitle", self.subtitle)))
+        _validate_optional_texts("ChartStyle", (("subtitle", self.subtitle),))
+        if self.unit is not None:
+            _validate_unit_text("ChartStyle", "unit", self.unit)
         _require(
             self.highlight_series_index is None or self.highlight_category_index is None,
             "Cannot specify both highlight_series_index and highlight_category_index.",
@@ -293,27 +319,16 @@ class ComboChartStyle:
 
     unit: str
     secondary_unit: str
-    bar_data_label_mode: ComboBarLabelMode = "none"
-    line_data_label_mode: ComboLineLabelMode = "endpoints"
+    data_label_mode: ComboDataLabelMode = "line_endpoints"
     bar_decimal_places: DecimalPlaces | None = None
     line_decimal_places: DecimalPlaces | None = None
     subtitle: str | None = None
 
     def __post_init__(self) -> None:
-        _validate_non_empty_text(
-            self.unit, f"ComboChartStyle unit must be a non-empty string, got {self.unit!r}."
-        )
-        _validate_non_empty_text(
-            self.secondary_unit,
-            f"ComboChartStyle secondary_unit must be a non-empty string, got {self.secondary_unit!r}.",
-        )
+        _validate_unit_text("ComboChartStyle", "unit", self.unit)
+        _validate_unit_text("ComboChartStyle", "secondary_unit", self.secondary_unit)
         _validate_optional_texts("ComboChartStyle", (("subtitle", self.subtitle),))
-        _validate_mode(self.bar_data_label_mode, _COMBO_BAR_LABEL_MODES, "bar_data_label_mode")
-        _validate_mode(self.line_data_label_mode, _COMBO_LINE_LABEL_MODES, "line_data_label_mode")
-        _require(
-            not (self.bar_data_label_mode == "all" and self.line_data_label_mode == "all"),
-            "Cannot specify data_label_mode='all' for both bar and line series simultaneously.",
-        )
+        _validate_mode(self.data_label_mode, _COMBO_DATA_LABEL_MODES, "data_label_mode")
         _validate_decimal_places(self.bar_decimal_places)
         _validate_decimal_places(self.line_decimal_places)
 
@@ -422,13 +437,17 @@ def _pin_zero_baseline(val_axis: Any, *, min_val: float, max_val: float) -> None
 
 
 def _style_value_axis_ticks_and_grid(
-    val_axis: Any, axis_number_format: str, *, show_gridlines: bool
+    val_axis: Any,
+    axis_number_format: str,
+    *,
+    show_gridlines: bool,
+    color_key: ColorKey = "text_muted",
 ) -> None:
-    """Apply format, muted font, hidden spine, and optional hairline major gridlines."""
+    """Apply format, font color, hidden spine, and optional hairline major gridlines."""
     val_axis.visible = True
     val_axis.tick_labels.number_format = axis_number_format
     val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
-    _chart_font(val_axis.tick_labels.font, "text_muted")
+    _chart_font(val_axis.tick_labels.font, color_key)
     val_axis.format.line.fill.background()
     val_axis.has_major_gridlines = show_gridlines
     if show_gridlines:
@@ -504,7 +523,12 @@ def _style_chart_plot(chart: Chart, profile: _ChartProfile) -> None:
 
 
 def _style_line_series_appearance(
-    series: Any, color: OoxmlColor, line_w: float, marker_size: int
+    series: Any,
+    color: OoxmlColor,
+    line_w: float,
+    marker_size: int,
+    *,
+    marker_halo: bool = False,
 ) -> None:
     """Apply circle marker, solid fill/stroke, and straight-segment styling to a line series."""
     if isinstance(series, LineSeries):
@@ -513,7 +537,13 @@ def _style_line_series_appearance(
     series.marker.size = marker_size
     set_line_style(series.format.line, color, line_w)
     set_solid_fill(series.marker.format.fill, color)
-    set_line_style(series.marker.format.line, color, SlideMaster.BORDER_WIDTH_DEFAULT_PT)
+    border_color = SlideMaster.COLORS["bg_white"] if marker_halo else color
+    border_w = (
+        SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
+        if marker_halo
+        else SlideMaster.BORDER_WIDTH_DEFAULT_PT
+    )
+    set_line_style(series.marker.format.line, border_color, border_w)
 
 
 def _style_bar_series_fill(series: Any, color: OoxmlColor) -> None:
@@ -710,6 +740,8 @@ def _notify_chart_labels(
     profile: _ChartProfile,
     categories: Sequence[str],
     series_names: Sequence[str],
+    *,
+    cat_width_ratio: float = _CHART_CAT_WIDTH_RATIO,
 ) -> None:
     """Notify active layout observers of approximate chart category and legend label bounding boxes.
 
@@ -719,14 +751,19 @@ def _notify_chart_labels(
     if not has_layout_observers():
         return
     cat_ratio = (
-        _CHART_HBAR_CAT_WIDTH_RATIO
-        if profile.horizontal_bar
-        else _CHART_CAT_WIDTH_RATIO / len(categories)
+        _CHART_HBAR_CAT_WIDTH_RATIO if profile.horizontal_bar else cat_width_ratio / len(categories)
     )
     cat_w = Length(round(chart_box.width * cat_ratio))
     label_groups: list[tuple[Sequence[str], Length]] = [(categories, cat_w)]
     if len(series_names) > 1:
-        ser_w = Length(round((chart_box.width * _CHART_SER_WIDTH_RATIO) / len(series_names)))
+        avail_w = round(chart_box.width * _CHART_LEGEND_WIDTH_RATIO) - (
+            len(series_names) * _CHART_LEGEND_ITEM_OVERHEAD
+        )
+        _require(
+            avail_w > 0,
+            f"Insufficient chart width ({chart_box.width}) for {len(series_names)} legend items.",
+        )
+        ser_w = Length(round(avail_w / len(series_names)))
         label_groups.append((series_names, ser_w))
     for items, lbl_w in label_groups:
         lbl_box = BoundingBox(chart_box.left, chart_box.top, lbl_w, chart_box.height)
@@ -791,6 +828,14 @@ def _validate_categories_and_series(
         ),
         "All chart series values must be finite numbers.",
     )
+    _require(
+        len({c.strip() for c in categories}) == len(categories),
+        "Chart categories must be unique.",
+    )
+    _require(
+        len({name.strip() for name, _ in series}) == len(series),
+        "Chart series names must be unique.",
+    )
 
 
 def validate_chart_inputs(
@@ -850,7 +895,7 @@ def validate_chart_inputs(
 def validate_combo_chart_inputs(
     categories: Sequence[str],
     bar_series: Sequence[tuple[str, Sequence[float]]],
-    line_series: Sequence[tuple[str, Sequence[float]]],
+    line_series: tuple[str, Sequence[float]],
     style: ComboChartStyle,
 ) -> None:
     """Validate dual-axis combo chart dimensions, series counts, and label constraints fail-fast."""
@@ -858,15 +903,31 @@ def validate_combo_chart_inputs(
         1 <= len(bar_series) <= MAX_COMBO_BAR_SERIES,
         f"Combo bar_series count must be between 1 and {MAX_COMBO_BAR_SERIES}, got {len(bar_series)}.",
     )
+    _validate_categories_and_series(categories, (*bar_series, line_series))
     _require(
-        len(line_series) == 1,
-        f"Combo line_series count must be 1, got {len(line_series)}.",
+        all(v >= 0.0 for _, values in bar_series for v in values),
+        "Combo bar_series values must be >= 0.",
     )
-    _validate_categories_and_series(categories, (*bar_series, *line_series))
-    if style.line_data_label_mode == "endpoints":
+    _require(
+        not (len(bar_series) > 1 and style.data_label_mode == "bar_all"),
+        "Combo chart forbids data_label_mode='bar_all' with multiple bar series.",
+    )
+    line_vals = line_series[1]
+    if style.data_label_mode == "line_all":
+        unlabeled_line_vals: Sequence[float] = ()
+    elif style.data_label_mode == "line_endpoints":
+        unlabeled_line_vals = line_vals[1:-1]
+    else:
+        unlabeled_line_vals = line_vals
+    _require(
+        all(v >= 0.0 for v in unlabeled_line_vals),
+        "Combo chart requires visible data labels on all negative line_series points "
+        "(use 'line_all', or 'line_endpoints' when only endpoints are negative).",
+    )
+    if style.data_label_mode == "line_endpoints":
         _require(
             len(categories) >= _CHART_SPARSE_MAX_CATS,
-            f"line_data_label_mode='endpoints' requires at least {_CHART_SPARSE_MAX_CATS} categories.",
+            f"data_label_mode='line_endpoints' requires at least {_CHART_SPARSE_MAX_CATS} categories.",
         )
 
 
@@ -875,13 +936,18 @@ def _render_chart_headers(
     box: BoundingBox,
     *,
     subtitle: str | None,
-    unit_specs: Sequence[tuple[str, PP_ALIGN]],
+    unit_specs: Sequence[_UnitHeaderSpec],
     has_legend: bool,
 ) -> BoundingBox:
     """Render optional subtitle and 1- or 2-column unit headers above a chart."""
     chart_box = box
     if subtitle:
-        sub_gap = Length(0) if (not unit_specs and has_legend) else SlideMaster.UNIT_HEADER_GAP
+        if unit_specs:
+            sub_gap = _CHART_SUBTITLE_UNIT_GAP
+        elif has_legend:
+            sub_gap = Length(0)
+        else:
+            sub_gap = SlideMaster.UNIT_HEADER_GAP
         sub_box, chart_box = chart_box.split_vertical_top(SlideMaster.UNIT_HEADER_HEIGHT, sub_gap)
         ShapeBuilder.add_textbox(
             slide,
@@ -895,31 +961,25 @@ def _render_chart_headers(
                 is_heading=True,
             ),
         )
-    if len(unit_specs) == 1:
-        text, align = unit_specs[0]
+    if unit_specs:
         unit_gap = Length(0) if has_legend else SlideMaster.UNIT_HEADER_GAP
-        unit_box, chart_box = chart_box.split_vertical_top(SlideMaster.UNIT_HEADER_HEIGHT, unit_gap)
-        ShapeBuilder.add_textbox(
-            slide,
-            unit_box,
-            ParagraphSpec(
-                text, SlideMaster.FONT_PT_CAPTION, "text_muted", alignment=align, max_lines=1
-            ),
+        unit_row, chart_box = chart_box.split_vertical_top(SlideMaster.UNIT_HEADER_HEIGHT, unit_gap)
+        pane_boxes = (
+            (unit_row,)
+            if len(unit_specs) == 1
+            else unit_row.split_horizontal_weights((1,) * len(unit_specs), SlideMaster.GRID_GAP)
         )
-    elif unit_specs:
-        unit_row, chart_box = chart_box.split_vertical_top(
-            SlideMaster.UNIT_HEADER_HEIGHT, Length(0)
-        )
-        for pane_box, (text, align) in zip(
-            unit_row.split_horizontal_weights((1, 1), SlideMaster.GRID_GAP),
-            unit_specs,
-            strict=True,
-        ):
+        for pane_box, spec in zip(pane_boxes, unit_specs, strict=True):
             ShapeBuilder.add_textbox(
                 slide,
                 pane_box,
                 ParagraphSpec(
-                    text, SlideMaster.FONT_PT_CAPTION, "text_muted", alignment=align, max_lines=1
+                    spec.text,
+                    SlideMaster.FONT_PT_CAPTION,
+                    spec.color_key,
+                    bold=spec.bold,
+                    alignment=spec.align,
+                    max_lines=1,
                 ),
             )
     return chart_box
@@ -952,7 +1012,12 @@ def add_chart(
     all_vals = [v for _, values in series for v in values]
     min_val, max_val = min(all_vals), max(all_vals)
     unit_specs = (
-        ((f"(単位: {style.unit})", PP_ALIGN.RIGHT if profile.horizontal_bar else PP_ALIGN.LEFT),)
+        (
+            _UnitHeaderSpec(
+                f"(単位: {style.unit})",
+                PP_ALIGN.RIGHT if profile.horizontal_bar else PP_ALIGN.LEFT,
+            ),
+        )
         if style.unit
         else ()
     )
@@ -1000,8 +1065,10 @@ def _style_combo_axes(
 
     _style_category_axis(chart.category_axis, col_profile, min_val=bar_min, max_val=bar_max)
     _pin_zero_baseline(val_ax_1, min_val=bar_min, max_val=bar_max)
-    _style_value_axis_ticks_and_grid(val_ax_1, bar_ax_fmt, show_gridlines=True)
-    _style_value_axis_ticks_and_grid(val_ax_2, line_ax_fmt, show_gridlines=False)
+    _style_value_axis_ticks_and_grid(val_ax_1, bar_ax_fmt, show_gridlines=True, color_key="primary")
+    _style_value_axis_ticks_and_grid(
+        val_ax_2, line_ax_fmt, show_gridlines=False, color_key="accent"
+    )
 
 
 def _style_combo_series_and_labels(
@@ -1022,7 +1089,7 @@ def _style_combo_series_and_labels(
 
     for ser, color in zip(bar_plot.series, _COMBO_BAR_COLORS[: len(bar_plot.series)], strict=True):
         _style_bar_series_fill(ser, color)
-        if style.bar_data_label_mode == "all":
+        if style.data_label_mode == "bar_all":
             _apply_series_data_labels(
                 ser,
                 _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED].label_position,
@@ -1032,14 +1099,18 @@ def _style_combo_series_and_labels(
 
     line_ser = line_plot.series[0]
     _style_line_series_appearance(
-        line_ser, _COMBO_LINE_COLOR, _CHART_LINE_EMPHASIS_PT, _CHART_MARKER_SIZE_EMPHASIS
+        line_ser,
+        _COMBO_LINE_COLOR,
+        _CHART_LINE_EMPHASIS_PT,
+        _CHART_MARKER_SIZE_EMPHASIS,
+        marker_halo=True,
     )
     line_pos = _CHART_PROFILES[XL_CHART_TYPE.LINE_MARKERS].label_position
-    if style.line_data_label_mode == "all":
+    if style.data_label_mode == "line_all":
         _apply_series_data_labels(
             line_ser, line_pos, line_dl_fmt, "accent", bold=True, white_bg=True
         )
-    elif style.line_data_label_mode == "endpoints":
+    elif style.data_label_mode == "line_endpoints":
         _apply_endpoint_labels_to_series(line_ser, line_pos, line_dl_fmt, "accent", bold=True)
 
 
@@ -1048,7 +1119,7 @@ def add_combo_chart(
     box: BoundingBox,
     categories: Sequence[str],
     bar_series: Sequence[tuple[str, Sequence[float]]],
-    line_series: Sequence[tuple[str, Sequence[float]]],
+    line_series: tuple[str, Sequence[float]],
     style: ComboChartStyle,
 ) -> None:
     """Add styled native OpenXML dual-axis bar+line combo chart and notify label observers."""
@@ -1058,16 +1129,17 @@ def add_combo_chart(
         box,
         subtitle=style.subtitle,
         unit_specs=(
-            (f"(左軸: {style.unit})", PP_ALIGN.LEFT),
-            (f"(右軸: {style.secondary_unit})", PP_ALIGN.RIGHT),
+            _UnitHeaderSpec(f"(左軸: {style.unit})", PP_ALIGN.LEFT, "primary", bold=True),
+            _UnitHeaderSpec(f"(右軸: {style.secondary_unit})", PP_ALIGN.RIGHT, "accent", bold=True),
         ),
         has_legend=True,
     )
 
     col_profile = _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED]
     line_profile = _CHART_PROFILES[XL_CHART_TYPE.LINE_MARKERS]
+    line_name, line_vals_seq = line_series
     bar_vals = [v for _, values in bar_series for v in values]
-    line_vals = [v for _, values in line_series for v in values]
+    line_vals = list(line_vals_seq)
     bar_min, bar_max = min(bar_vals), max(bar_vals)
     bar_dl_fmt, bar_ax_fmt = _resolve_chart_number_formats(
         col_profile, bar_vals, style.bar_decimal_places, min_val=bar_min, max_val=bar_max
@@ -1084,7 +1156,7 @@ def add_combo_chart(
         categories,
         [
             *((name, values, bar_dl_fmt) for name, values in bar_series),
-            *((name, values, line_dl_fmt) for name, values in line_series),
+            (line_name, line_vals_seq, line_dl_fmt),
         ],
     )
     chart = _create_chart(slide, XL_CHART_TYPE.COLUMN_CLUSTERED, chart_box, chart_data)
@@ -1092,5 +1164,9 @@ def add_combo_chart(
     _style_combo_axes(chart, val_axes, (bar_min, bar_max), (bar_ax_fmt, line_ax_fmt))
     _style_combo_series_and_labels(chart, style, bar_dl_fmt=bar_dl_fmt, line_dl_fmt=line_dl_fmt)
     _notify_chart_labels(
-        chart_box, col_profile, categories, [name for name, _ in (*bar_series, *line_series)]
+        chart_box,
+        col_profile,
+        categories,
+        [*(name for name, _ in bar_series), line_name],
+        cat_width_ratio=_CHART_COMBO_CAT_WIDTH_RATIO,
     )

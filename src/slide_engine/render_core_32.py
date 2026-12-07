@@ -24,6 +24,7 @@ from slide_engine.models import (
     StrictIntLiteral,
     StrictModel,
     TemplateSpec,
+    UnitText,
 )
 
 if TYPE_CHECKING:
@@ -51,9 +52,9 @@ class Core32Payload(BasePayload):
         default=None,
         description="チャート上部の小見出し (左右並列比較時の識別ラベル: 稼働率推移・応答時間推移等)",
     )
-    unit: SafeText | None = Field(
+    unit: UnitText | None = Field(
         default=None,
-        description="チャート共通単位表記 (%, 億円, ms等)",
+        description="チャート共通単位表記 (%, 億円, ms等・括弧不可)",
     )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,

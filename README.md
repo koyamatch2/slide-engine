@@ -189,7 +189,7 @@ docker compose run --rm engine \
 | `CORE-30` | Native Clustered Column Chart | 対応 | 対応 | OpenXML 集合縦棒グラフ (単体2〜6カテゴリ / 分割時2〜4カテゴリ・1〜4系列・系列または単一系列カテゴリ強調) |
 | `CORE-31` | Native Clustered Horizontal Bar Chart | 対応 | 対応 | OpenXML 集合横棒グラフ (単体2〜6カテゴリ / 分割時2〜5カテゴリ・1〜2系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調) |
 | `CORE-32` | Native Line Trend Chart | 対応 | 対応 | OpenXML マーカー付き折れ線グラフ (単体2〜12カテゴリ・分割時2〜8カテゴリ・1〜4系列・時系列推移/トレンド比較・系列強調) |
-| `CORE-33` | Native Dual-Axis Combo Chart | 対応 | 対応 | OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体2〜6 / 分割時2〜4カテゴリ・左右異単位並列) |
+| `CORE-33` | Native Dual-Axis Combo Chart | 対応 | 対応 | OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体3〜8 / 分割時3〜5カテゴリ・左右異単位並列) |
 | `CORE-35` | 100% Stacked Composition Chart | 対応 | 対応 | 100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨) |
 | `CORE-40` | 2x2 Matrix | 不可 | 不可 | 縦軸・横軸（両極ラベル可変）付き4象限マトリクス (各象限1〜3点箇条書き・強調は最大1象限) |
 | `CORE-50` | Visual Guide Frame | 対応 (40%可) | 対応 | 手動図解・スクショ・外部Excelブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション |

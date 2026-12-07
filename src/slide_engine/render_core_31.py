@@ -22,6 +22,7 @@ from slide_engine.models import (
     StrictIntLiteral,
     StrictModel,
     TemplateSpec,
+    UnitText,
 )
 
 if TYPE_CHECKING:
@@ -49,9 +50,9 @@ class BarChartSeries(StrictModel):
 class Core31Payload(BasePayload):
     """Payload for Native Clustered Horizontal Bar Chart slide (CORE-31)."""
 
-    unit: SafeText | None = Field(
+    unit: UnitText | None = Field(
         default=None,
-        description="チャート共通単位表記 (%, 億円, 点等)",
+        description="チャート共通単位表記 (%, 億円, 点等・括弧不可)",
     )
     categories: ImmutableSeq[SafeText] = Field(
         min_length=MIN_CATEGORIES,

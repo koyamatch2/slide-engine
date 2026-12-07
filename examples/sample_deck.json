@@ -2249,15 +2249,17 @@
     },
     {
       "template_id": "CORE-33",
-      "title": "全社連結売上高と営業利益率の2軸推移（FY23〜FY28）",
+      "title": "全社連結売上高と営業利益率の8期推移（FY21〜FY28）",
       "lead": "クラウド等の成長領域がFY28に475億円へ拡大し、全社売上620億円と営業利益率18.5%の高収益体質を両立する。",
-      "footnote": "出典：経営企画部 中期事業損益計画（FY23実績〜FY28計画） [CORE-33]",
+      "footnote": "出典：経営企画部 中期事業損益計画（FY21実績〜FY28計画） [CORE-33]",
       "takeaway": "成長戦略：高付加価値のクラウド・AI領域へ開発投資を集中し、売上拡大と利益率向上を同時に加速させる。",
       "payload": {
         "subtitle": "連結売上内訳（左軸）× 営業利益率（右軸）",
         "unit": "億円",
         "secondary_unit": "%",
         "categories": [
+          "FY21",
+          "FY22",
           "FY23",
           "FY24",
           "FY25",
@@ -2269,6 +2271,8 @@
           {
             "name": "成長事業",
             "values": [
+              82.0,
+              112.0,
               148.0,
               194.0,
               245.0,
@@ -2280,6 +2284,8 @@
           {
             "name": "既存事業",
             "values": [
+              218.0,
+              215.0,
               212.0,
               206.0,
               185.0,
@@ -2289,21 +2295,20 @@
             ]
           }
         ],
-        "line_series": [
-          {
-            "name": "営業利益率",
-            "values": [
-              6.2,
-              7.8,
-              9.5,
-              12.4,
-              15.6,
-              18.5
-            ]
-          }
-        ],
-        "bar_data_label_mode": "none",
-        "line_data_label_mode": "endpoints",
+        "line_series": {
+          "name": "営業利益率",
+          "values": [
+            4.1,
+            5.0,
+            6.2,
+            7.8,
+            9.5,
+            12.4,
+            15.6,
+            18.5
+          ]
+        },
+        "data_label_mode": "line_endpoints",
         "bar_decimal_places": 0,
         "line_decimal_places": 1
       }
@@ -2318,6 +2323,7 @@
         "unit": "億円",
         "secondary_unit": "%",
         "categories": [
+          "FY24",
           "FY25",
           "FY26",
           "FY27",
@@ -2327,6 +2333,7 @@
           {
             "name": "国内成長",
             "values": [
+              178.0,
               215.0,
               268.0,
               330.0,
@@ -2336,6 +2343,7 @@
           {
             "name": "国内既存",
             "values": [
+              182.0,
               175.0,
               168.0,
               160.0,
@@ -2343,19 +2351,17 @@
             ]
           }
         ],
-        "line_series": [
-          {
-            "name": "利益率",
-            "values": [
-              10.5,
-              13.2,
-              16.4,
-              19.2
-            ]
-          }
-        ],
-        "bar_data_label_mode": "none",
-        "line_data_label_mode": "endpoints",
+        "line_series": {
+          "name": "利益率",
+          "values": [
+            8.4,
+            10.5,
+            13.2,
+            16.4,
+            19.2
+          ]
+        },
+        "data_label_mode": "none",
         "bar_decimal_places": 0,
         "line_decimal_places": 1
       },
@@ -2365,6 +2371,7 @@
         "unit": "億円",
         "secondary_unit": "%",
         "categories": [
+          "FY24",
           "FY25",
           "FY26",
           "FY27",
@@ -2374,6 +2381,7 @@
           {
             "name": "欧米売上",
             "values": [
+              24.0,
               29.0,
               34.5,
               42.5,
@@ -2383,6 +2391,7 @@
           {
             "name": "アジア他",
             "values": [
+              9.5,
               11.0,
               11.5,
               14.0,
@@ -2390,19 +2399,17 @@
             ]
           }
         ],
-        "line_series": [
-          {
-            "name": "利益率",
-            "values": [
-              -2.5,
-              3.2,
-              9.8,
-              14.5
-            ]
-          }
-        ],
-        "bar_data_label_mode": "none",
-        "line_data_label_mode": "all",
+        "line_series": {
+          "name": "利益率",
+          "values": [
+            -5.2,
+            -2.5,
+            3.2,
+            9.8,
+            14.5
+          ]
+        },
+        "data_label_mode": "line_all",
         "bar_decimal_places": 1,
         "line_decimal_places": 1
       },
@@ -2410,9 +2417,9 @@
     },
     {
       "template_id": "CORE-33",
-      "title": "DX基盤投資の単年度ネット損益と累積ROIの回復推移",
-      "lead": "初年度FY26は初期構築費で-2.8億円の投資先行となるが、FY27に+14.3億円へ黒字転換し累積ROIは28.5%へ伸長する。",
-      "footnote": "出典：財務統括部 DX投資採算シミュレーション（控除後） [CORE-33]",
+      "title": "DX基盤投資額の段階縮小と累積ROIの回復推移",
+      "lead": "初年度FY26は18.5億円の初期投資で累積ROIが-8.5%となるが、投資縮小と効果発現によりFY29には28.5%へ伸長する。",
+      "footnote": "出典：財務統括部 DX投資採算シミュレーション [CORE-33]",
       "payload": {
         "unit": "億円",
         "secondary_unit": "%",
@@ -2424,28 +2431,25 @@
         ],
         "bar_series": [
           {
-            "name": "単年損益",
+            "name": "DX投資額",
             "values": [
-              -2.8,
-              14.3,
-              14.5,
-              18.2
+              18.5,
+              14.2,
+              11.0,
+              9.5
             ]
           }
         ],
-        "line_series": [
-          {
-            "name": "累積ROI",
-            "values": [
-              -8.5,
-              12.4,
-              21.0,
-              28.5
-            ]
-          }
-        ],
-        "bar_data_label_mode": "all",
-        "line_data_label_mode": "endpoints",
+        "line_series": {
+          "name": "累積ROI",
+          "values": [
+            -8.5,
+            12.4,
+            21.0,
+            28.5
+          ]
+        },
+        "data_label_mode": "line_endpoints",
         "bar_decimal_places": 1,
         "line_decimal_places": 1
       }
@@ -2476,19 +2480,16 @@
             ]
           }
         ],
-        "line_series": [
-          {
-            "name": "IT保守費率",
-            "values": [
-              8.6,
-              7.4,
-              5.6,
-              4.2
-            ]
-          }
-        ],
-        "bar_data_label_mode": "all",
-        "line_data_label_mode": "none",
+        "line_series": {
+          "name": "IT保守費率",
+          "values": [
+            8.6,
+            7.4,
+            5.6,
+            4.2
+          ]
+        },
+        "data_label_mode": "bar_all",
         "bar_decimal_places": 0,
         "line_decimal_places": 1
       },

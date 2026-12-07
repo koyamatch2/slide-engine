@@ -20,7 +20,7 @@ from slide_engine.core_base import (
     TableCell,
     TableCellStyle,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, TemplateSpec, UnitText
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -35,9 +35,9 @@ type ColWidthWeight = Annotated[int, Field(ge=MIN_COL_WIDTH_WEIGHT, le=MAX_COL_W
 class Core10Payload(BasePayload):
     """Payload for Data Table slide (CORE-10)."""
 
-    unit: SafeText | None = Field(
+    unit: UnitText | None = Field(
         default=None,
-        description="テーブル右上の単位表記 (例: 億円、%)",
+        description="テーブル右上の単位表記 (例: 億円、%・括弧不可)",
     )
     headers: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=5, description="テーブル列ヘッダー"
