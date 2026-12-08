@@ -31,7 +31,7 @@ __all__ = [
     "configure_font",
     "disable_point_invert_if_negative",
     "insert_slidenum_field_xml",
-    "pin_value_axis_crosses_max",
+    "pin_category_axis_crosses_max",
     "pt_length",
     "purge_slide_shapes",
     "rgb_color",
@@ -49,6 +49,14 @@ type OoxmlColor = RGBColor
 _OOXML_BULLET_SIZE_PCT: Final[str] = "100000"
 _OOXML_LANG: Final[str] = "ja-JP"
 _SLIDE_NUM_NAMESPACE: Final[uuid.UUID] = uuid.UUID("b6f15528-f159-4107-2d45-c7b5e268a3e5")
+_P_PR_BULLET_TAGS: Final[tuple[str, ...]] = (
+    "a:buNone",
+    "a:buClr",
+    "a:buSzPct",
+    "a:buFont",
+    "a:buChar",
+    "a:buAutoNum",
+)
 _P_PR_POST_BULLET_TAGS: Final[tuple[str, ...]] = ("a:tabLst", "a:defRPr", "a:extLst")
 _R_PR_POST_FONT_TAGS: Final[tuple[str, ...]] = (
     "a:sym",
@@ -131,7 +139,7 @@ def configure_font(
     r_pr.remove_all("a:ea", "a:cs")
     for tag, typeface in (("ea", primary_tf), ("cs", secondary_tf)):
         r_pr.insert_element_before(
-            parse_xml(f'<a:{tag} {nsdecls("a")} typeface="{typeface}"/>'),
+            parse_xml(f"<a:{tag} {nsdecls('a')} typeface={quoteattr(typeface)}/>"),
             *_R_PR_POST_FONT_TAGS,
         )
     font.size = Centipoints(round(font_pt * 100))
@@ -150,10 +158,11 @@ def apply_native_bullet_xml(
     p_pr = paragraph._p.get_or_add_pPr()
     p_pr.set("marL", str(indent_emu))
     p_pr.set("indent", str(-indent_emu))
+    p_pr.remove_all(*_P_PR_BULLET_TAGS)
     for xml in (
         f'<a:buClr {nsdecls("a")}><a:srgbClr val="{color}"/></a:buClr>',
         f'<a:buSzPct {nsdecls("a")} val="{_OOXML_BULLET_SIZE_PCT}"/>',
-        f'<a:buFont {nsdecls("a")} typeface="{bullet_typeface}"/>',
+        f"<a:buFont {nsdecls('a')} typeface={quoteattr(bullet_typeface)}/>",
         f'<a:buChar {nsdecls("a")} char="•"/>',
     ):
         p_pr.insert_element_before(parse_xml(xml), *_P_PR_POST_BULLET_TAGS)
@@ -206,13 +215,17 @@ def _border_xml(tag: str, spec: tuple[float, OoxmlColor] | None) -> str:
 
 def apply_table_cell_tc_pr(
     cell: Any,
-    borders: Sequence[tuple[str, tuple[float, OoxmlColor] | None]],
+    *,
+    left: tuple[float, OoxmlColor] | None,
+    right: tuple[float, OoxmlColor] | None,
+    top: tuple[float, OoxmlColor] | None,
+    bottom: tuple[float, OoxmlColor] | None,
     fill_color: OoxmlColor | None,
 ) -> None:
-    """Apply ECMA-376 ordered borders and fill to a native table cell's tcPr element."""
+    """Apply ECMA-376 ordered borders (lnL, lnR, lnT, lnB) and fill to a native table cell's tcPr element."""
     tc_pr = cell._tc.get_or_add_tcPr()
     del tc_pr[:]
-    for tag, spec in borders:
+    for tag, spec in (("lnL", left), ("lnR", right), ("lnT", top), ("lnB", bottom)):
         tc_pr.append(parse_xml(_border_xml(tag, spec)))
     fill_xml = (
         f'<a:solidFill {nsdecls("a")}><a:srgbClr val="{fill_color}"/></a:solidFill>'
@@ -238,6 +251,11 @@ def split_combo_bar_line_chart(chart: Any, bar_series_count: int) -> tuple[Any, 
     """Split trailing series into a secondary-axis <c:lineChart> with a 4-axis ECMA-376 pair."""
     plot_area: Any = chart._chartSpace.plotArea
     bar_chart: Any = plot_area.xCharts[0]
+    total_series = len(bar_chart.sers)
+    if isinstance(bar_series_count, bool) or not (1 <= bar_series_count < total_series):
+        raise ValueError(
+            f"bar_series_count must satisfy 1 <= bar_series_count < {total_series}, got {bar_series_count!r}."
+        )
     cat_ax_1: Any = plot_area.catAx_lst[0]
     val_ax_1: Any = plot_area.valAx_lst[0]
     for ax_el, ax_id in zip(
@@ -306,11 +324,11 @@ def split_combo_bar_line_chart(chart: Any, bar_series_count: int) -> tuple[Any, 
     return ValueAxis(val_ax_1), ValueAxis(val_ax_2)  # type: ignore[no-untyped-call]
 
 
-def pin_value_axis_crosses_max(val_axis: Any) -> None:
-    """Set <c:valAx>/<c:crosses val='max'/> directly so horizontal bars keep bottom axis."""
-    val_ax_el: Any = val_axis._element
-    val_ax_el._remove_crossesAt()
-    val_ax_el.get_or_add_crosses().val = XL_AXIS_CROSSES.MAXIMUM
+def pin_category_axis_crosses_max(cat_axis: Any) -> None:
+    """Set <c:catAx>/<c:crosses val='max'/> so reversed horizontal-bar value axis stays at bottom."""
+    cat_ax_el: Any = cat_axis._element
+    cat_ax_el._remove_crossesAt()
+    cat_ax_el.get_or_add_crosses().val = XL_AXIS_CROSSES.MAXIMUM
 
 
 def set_bar_plot_overlap(plot: Any, overlap: int) -> None:

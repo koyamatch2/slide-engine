@@ -50,6 +50,7 @@ from slide_engine.core_charts import (
     MAX_COMBO_BAR_SERIES,
     ChartStyle,
     ComboChartStyle,
+    DecimalPlaces,
     add_chart,
     add_combo_chart,
     validate_chart_inputs,
@@ -57,11 +58,13 @@ from slide_engine.core_charts import (
 )
 from slide_engine.models import (
     MAX_TEXT_LEN,
+    AsciiText,
     BasePayload,
     FiniteFloat,
     SafeText,
     StrictIntLiteral,
     TemplateSpec,
+    UnitText,
     natural_sort_key,
 )
 
@@ -529,6 +532,22 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: validate_combo_chart_inputs(cats2, too_many_bars, lines1, ccs),
         lambda: validate_combo_chart_inputs(cats2, (("B1", (1.0,)),), lines1, ccs),
         lambda: validate_combo_chart_inputs(("FY25",), bars1, ("L1", (1.0,)), ccs),
+        lambda: add_chart(
+            slide,
+            col,
+            BoundingBox(Length(0), Length(0), Inches(0.5), Inches(2)),
+            ("A", "B"),
+            (("S1", (1.0, 2.0)), ("S2", (3.0, 4.0))),
+            cs,
+        ),
+        lambda: add_combo_chart(
+            slide,
+            BoundingBox(Length(0), Length(0), Inches(0.5), Inches(2)),
+            cats2,
+            bars1,
+            lines1,
+            ccs,
+        ),
         lambda: _tbl(()),
         lambda: _tbl(((TableCell(),),), rh=(cbox.height, Inches(1))),
         lambda: _tbl(((TableCell(col_span=2),),)),
@@ -572,7 +591,8 @@ def test_chart_ooxml_schema_invariants() -> None:
     assert pt_tags.index("idx") < pt_tags.index("invertIfNegative") < pt_tags.index("spPr")
     assert _xml_val(d_pt, "c:invertIfNegative") == "0"
     assert _xml_val(hl_root, ".//c:catAx/c:scaling/c:orientation") == "maxMin"
-    assert _xml_val(hl_root, ".//c:valAx/c:crosses") == "max"
+    assert _xml_val(hl_root, ".//c:catAx/c:crosses") == "max"
+    assert _xml_val(hl_root, ".//c:valAx/c:crosses") == "autoZero"
 
     stk_root = _render_chart_xml(
         XL_CHART_TYPE.COLUMN_STACKED_100,
@@ -663,6 +683,34 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
 
 
 @pytest.mark.parametrize(
+    ("chart_type", "values", "decimal_places", "expected_axis_fmt"),
+    [
+        (XL_CHART_TYPE.LINE_MARKERS, (1000.0, 1005.0), None, "#,##0.0"),
+        (XL_CHART_TYPE.LINE_MARKERS, (1000.0, 1000.0), None, "#,##0"),
+        (XL_CHART_TYPE.COLUMN_CLUSTERED, (1.0, 3.0), None, "General"),
+        (XL_CHART_TYPE.COLUMN_CLUSTERED, (0.0, 950.0), None, "#,##0"),
+        (XL_CHART_TYPE.LINE_MARKERS, (99.1, 99.9), 1, "#,##0.0"),
+        (XL_CHART_TYPE.LINE_MARKERS, (99.1, 99.3), 1, "#,##0.00"),
+        (XL_CHART_TYPE.LINE_MARKERS, (0.12, 0.85), 2, "#,##0.00"),
+    ],
+)
+def test_chart_axis_number_format_invariants(
+    chart_type: XL_CHART_TYPE,
+    values: tuple[float, float],
+    decimal_places: DecimalPlaces | None,
+    expected_axis_fmt: str,
+) -> None:
+    """Verify value axis number formats avoid comma loss and duplicate integer ticks across spans."""
+    root = _render_chart_xml(
+        chart_type,
+        ("C1", "C2"),
+        (("S1", values),),
+        ChartStyle(data_label_mode="none", decimal_places=decimal_places),
+    )
+    assert _xml_val(root, ".//c:valAx/c:numFmt", "formatCode") == expected_axis_fmt
+
+
+@pytest.mark.parametrize(
     "case",
     [
         lambda: ChartStyle(unit="億円(連結)"),
@@ -717,23 +765,15 @@ def test_chart_single_series_omits_legend_layout_notification() -> None:
             ("L1", (1.0, 2.0, 3.0)),
             ComboChartStyle("億円", "%", data_label_mode="bar_all"),
         ),
+        lambda: ComboChartStyle("億円", "億円"),
+        lambda: ComboChartStyle(" % ", "％"),
+        lambda: ComboChartStyle("ms", "MS"),
+        lambda: ComboChartStyle("億円", "%", data_label_mode=cast(Any, "none")),
         lambda: validate_combo_chart_inputs(
             ("Q1", "Q2", "Q3"),
             (("B1", (1.0, 2.0, 3.0)),),
-            ("L1", (-1.0, 2.0, 3.0)),
-            ComboChartStyle("億円", "%", data_label_mode="none"),
-        ),
-        lambda: validate_combo_chart_inputs(
-            ("Q1", "Q2", "Q3"),
-            (("B1", (1.0, 2.0, 3.0)),),
-            ("L1", (-1.0, 2.0, 3.0)),
-            ComboChartStyle("億円", "%", data_label_mode="bar_all"),
-        ),
-        lambda: validate_combo_chart_inputs(
-            ("Q1", "Q2", "Q3"),
-            (("B1", (1.0, 2.0, 3.0)),),
-            ("L1", (5.0, -1.0, 3.0)),
-            ComboChartStyle("億円", "%", data_label_mode="line_endpoints"),
+            ("L1", (-0.1, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
         ),
     ],
 )
@@ -741,6 +781,48 @@ def test_chart_uniqueness_unit_and_combo_fail_fast_contracts(case: Callable[[], 
     """Verify uniqueness, unit parentheses, and combo sign/label contracts reject invalid inputs."""
     with pytest.raises(ValueError):
         case()
+
+
+def test_zero_only_bar_chart_pins_minimum_scale() -> None:
+    """Verify all-zero bar charts pin minimum_scale=0.0 and non-positive bars pin maximum_scale=0.0."""
+    cats = ("Q1", "Q2", "Q3")
+    zeros = (0.0, 0.0, 0.0)
+    for chart_type in (XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED):
+        slide = add_clean_slide(create_presentation())
+        add_chart(slide, chart_type, SlideMaster.CONTENT_BOX, cats, (("S1", zeros),), ChartStyle())
+        chart = next(cast(Any, s).chart for s in slide.shapes if s.has_chart)
+        assert chart.value_axis.minimum_scale == 0.0
+        assert chart.value_axis.maximum_scale is None
+
+    combo_prs = create_presentation()
+    add_combo_chart(
+        add_clean_slide(combo_prs),
+        SlideMaster.CONTENT_BOX,
+        cats,
+        (("B1", zeros),),
+        ("L1", (1.0, 2.0, 3.0)),
+        ComboChartStyle("億円", "%"),
+    )
+    buf = io.BytesIO()
+    combo_prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        combo_root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
+    primary_val_ax = combo_root.findall(".//c:plotArea/c:valAx", OOXML_NS)[0]
+    assert _xml_val(primary_val_ax, "c:scaling/c:min") == "0.0"
+    assert primary_val_ax.find("c:scaling/c:max", OOXML_NS) is None
+
+    neg_slide = add_clean_slide(create_presentation())
+    add_chart(
+        neg_slide,
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        cats,
+        (("S1", (-3.0, 0.0, -1.0)),),
+        ChartStyle(),
+    )
+    neg_chart = next(cast(Any, s).chart for s in neg_slide.shapes if s.has_chart)
+    assert neg_chart.value_axis.maximum_scale == 0.0
+    assert neg_chart.value_axis.minimum_scale is None
 
 
 def test_shape_builder_table_and_slidenum_contracts() -> None:
@@ -832,6 +914,18 @@ def test_primitive_type_fail_fast_contracts() -> None:
     for bad_json in ("true", "false"):
         with pytest.raises(ValidationError):
             lit_adapter.validate_json(bad_json)
+
+    ascii_adapter: TypeAdapter[str] = TypeAdapter(AsciiText)
+    for bad_ascii in ("億円", "１２", "10％", ""):
+        with pytest.raises(ValidationError):
+            ascii_adapter.validate_python(bad_ascii)
+    assert ascii_adapter.validate_python("A\nB") == "A B"
+
+    unit_adapter: TypeAdapter[str] = TypeAdapter(UnitText)
+    for bad_unit in ("億円(連結)", "億円（連結）", "億\n(円)", "   "):
+        with pytest.raises(ValidationError):
+            unit_adapter.validate_python(bad_unit)
+    assert unit_adapter.validate_python("億円") == "億円"
 
 
 def test_slide_definition_fail_fast_contracts() -> None:

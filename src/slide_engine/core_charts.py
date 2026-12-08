@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -28,7 +29,7 @@ from slide_engine._ooxml import (
     configure_d_lbl_xml,
     configure_font,
     disable_point_invert_if_negative,
-    pin_value_axis_crosses_max,
+    pin_category_axis_crosses_max,
     rgb_color,
     set_bar_plot_overlap,
     set_line_style,
@@ -65,7 +66,7 @@ __all__ = [
 ]
 
 type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
-type ComboDataLabelMode = Literal["line_all", "line_endpoints", "bar_all", "none"]
+type ComboDataLabelMode = Literal["line_all", "line_endpoints", "bar_all"]
 type DecimalPlaces = Literal[0, 1, 2]
 
 _LABEL_MODES_DOC: Final[str] = " / ".join(f"`{m}`" for m in get_args(DataLabelMode.__value__))
@@ -78,10 +79,11 @@ CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
     "**系列名・カテゴリ名の重複禁止:** 同一チャート内の系列名（凡例）およびカテゴリ名は重複させず、すべて一意の名称を付与せよ。",
     (
         "**単位スケーリング・括弧禁止・小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。"
+        "また `%`・`pt` 等の百分率単位は割合小数（例: `0.125`）ではなく百分率実数（例: `12.5`）で渡せ（100%積み上げ棒を除く）。"
         "なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。"
-        f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `bar_decimal_places` / `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は第7項参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
+        f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `bar_decimal_places` / `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は各テンプレート規律を参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
     ),
-    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、以下のテンプレート別規律（第7項）に従うこと。",
+    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、各テンプレートの追加執筆規律に従うこと。",
     "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
     "**並列チャート配置時の凡例整合:** `50:50` 等の左右分割で 2 つのチャートを並列配置する際は、プロットエリアの上端高さを揃えるため、可能な限り凡例の有無（両方複数系列、または両方単一系列）を一致させよ。",
     "**横軸ラベルの短縮表記:** 縦棒・折れ線・構成比など横軸カテゴリを持つチャートでは、`FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
@@ -179,7 +181,7 @@ _CHART_PERCENT_MAJOR_UNIT: Final[float] = 0.2
 _CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
 _CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
 _CHART_AXIS_MIN_DEC1_SPAN: Final[float] = 0.5
-_CHART_AXIS_MAX_DEC1_SPAN: Final[float] = 5.0
+_CHART_AXIS_MIN_DEC2_SPAN: Final[float] = 1.0
 _CHART_GENERAL_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
     {0: "#,##0", 1: "#,##0.0", 2: "#,##0.00"}
 )
@@ -327,6 +329,11 @@ class ComboChartStyle:
     def __post_init__(self) -> None:
         _validate_unit_text("ComboChartStyle", "unit", self.unit)
         _validate_unit_text("ComboChartStyle", "secondary_unit", self.secondary_unit)
+        _require(
+            unicodedata.normalize("NFKC", self.unit).strip().casefold()
+            != unicodedata.normalize("NFKC", self.secondary_unit).strip().casefold(),
+            f"ComboChartStyle unit and secondary_unit must differ, got {self.unit!r} and {self.secondary_unit!r}.",
+        )
         _validate_optional_texts("ComboChartStyle", (("subtitle", self.subtitle),))
         _validate_mode(self.data_label_mode, _COMBO_DATA_LABEL_MODES, "data_label_mode")
         _validate_decimal_places(self.bar_decimal_places)
@@ -344,6 +351,29 @@ def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[
     if style.highlight_category_index is not None:
         return (SlideMaster.COLORS["text_muted"],)
     return _CHART_SERIES_COLORS[:series_count]
+
+
+def _resolve_axis_number_format(base_fmt: str, eff_min: float, eff_max: float) -> str:
+    """Resolve axis tick number format avoiding duplicate integer ticks and comma loss."""
+    span = eff_max - eff_min
+    if span >= _CHART_AXIS_MIN_INT_SPAN:
+        return _CHART_INT_NUMBER_FORMAT
+    max_abs = max(abs(eff_min), abs(eff_max))
+    if base_fmt == _CHART_GENERAL_FORMATS[2]:
+        return (
+            _CHART_GENERAL_FORMATS[2]
+            if span < _CHART_AXIS_MIN_DEC2_SPAN or max_abs >= _CHART_AXIS_COMMA_THRESHOLD
+            else _CHART_GENERAL_FORMATS[1]
+        )
+    if base_fmt == _CHART_GENERAL_FORMATS[1]:
+        return (
+            _CHART_GENERAL_FORMATS[2]
+            if span < _CHART_AXIS_MIN_DEC1_SPAN
+            else _CHART_GENERAL_FORMATS[1]
+        )
+    if max_abs >= _CHART_AXIS_COMMA_THRESHOLD:
+        return _CHART_INT_NUMBER_FORMAT if span == 0.0 else _CHART_GENERAL_FORMATS[1]
+    return _CHART_AUTO_NUMBER_FORMAT
 
 
 def _resolve_chart_number_formats(
@@ -376,20 +406,7 @@ def _resolve_chart_number_formats(
         eff_min, eff_max = min(min_val, 0.0), max(max_val, 0.0)
     else:
         eff_min, eff_max = min_val, max_val
-    span = eff_max - eff_min
-    if (
-        max(abs(eff_min), abs(eff_max)) >= _CHART_AXIS_COMMA_THRESHOLD
-        and span >= _CHART_AXIS_MIN_INT_SPAN
-    ):
-        axis_fmt = _CHART_INT_NUMBER_FORMAT
-    elif (
-        base_fmt == _CHART_GENERAL_FORMATS[1]
-        and _CHART_AXIS_MIN_DEC1_SPAN <= span < _CHART_AXIS_MAX_DEC1_SPAN
-    ):
-        axis_fmt = _CHART_GENERAL_FORMATS[1]
-    else:
-        axis_fmt = _CHART_AUTO_NUMBER_FORMAT
-    return base_fmt, axis_fmt
+    return base_fmt, _resolve_axis_number_format(base_fmt, eff_min, eff_max)
 
 
 def _style_category_axis(
@@ -424,15 +441,16 @@ def _style_category_axis(
         )
     if profile.horizontal_bar:
         cat_axis.reverse_order = True
+        pin_category_axis_crosses_max(cat_axis)
 
 
 def _pin_zero_baseline(val_axis: Any, *, min_val: float, max_val: float) -> None:
-    """Pin value axis minimum or maximum to zero when all values fall on one side of zero."""
+    """Pin value axis minimum to zero for non-negative values (including all-zero) and maximum to zero for non-positive values."""
     has_negative = min_val < 0.0
     has_positive = max_val > 0.0
-    if has_positive and not has_negative:
+    if not has_negative:
         val_axis.minimum_scale = 0.0
-    elif has_negative and not has_positive:
+    elif not has_positive:
         val_axis.maximum_scale = 0.0
 
 
@@ -468,8 +486,6 @@ def _style_value_axis(
     axis_number_format: str,
 ) -> None:
     """Pin value axis bounds/crossing, hide when redundant, or style visible gridlines."""
-    if profile.horizontal_bar:
-        pin_value_axis_crosses_max(val_axis)
     if profile.zero_baseline:
         _pin_zero_baseline(val_axis, min_val=min_val, max_val=max_val)
     val_axis.tick_labels.number_format = axis_number_format
@@ -735,35 +751,49 @@ def _style_chart_data_labels(
         )
 
 
-def _notify_chart_labels(
-    chart_box: BoundingBox,
+def _resolve_chart_label_widths(
+    box_width: Length,
     profile: _ChartProfile,
-    categories: Sequence[str],
-    series_names: Sequence[str],
+    category_count: int,
+    series_count: int,
     *,
     cat_width_ratio: float = _CHART_CAT_WIDTH_RATIO,
-) -> None:
-    """Notify active layout observers of approximate chart category and legend label bounding boxes.
+) -> tuple[Length, Length | None]:
+    """Compute and fail-fast validate approximate category and legend label widths."""
+    cat_ratio = (
+        _CHART_HBAR_CAT_WIDTH_RATIO if profile.horizontal_bar else cat_width_ratio / category_count
+    )
+    cat_w = round(box_width * cat_ratio)
+    _require(
+        cat_w >= 1,
+        f"Insufficient chart width ({box_width}) for {category_count} category labels.",
+    )
+    ser_w: Length | None = None
+    if series_count > 1:
+        avail_w = round(box_width * _CHART_LEGEND_WIDTH_RATIO) - (
+            series_count * _CHART_LEGEND_ITEM_OVERHEAD
+        )
+        ser_w_int = round(avail_w / series_count)
+        _require(
+            ser_w_int >= 1,
+            f"Insufficient chart width ({box_width}) for {series_count} legend items.",
+        )
+        ser_w = Length(ser_w_int)
+    return Length(cat_w), ser_w
 
-    OpenXML auto-layout computes actual plot bounds at render time, so conservative width ratios
-    approximate label bounds.
-    """
+
+def _notify_chart_labels(
+    chart_box: BoundingBox,
+    categories: Sequence[str],
+    series_names: Sequence[str],
+    cat_w: Length,
+    ser_w: Length | None,
+) -> None:
+    """Notify active layout observers of approximate chart category and legend label bounding boxes."""
     if not has_layout_observers():
         return
-    cat_ratio = (
-        _CHART_HBAR_CAT_WIDTH_RATIO if profile.horizontal_bar else cat_width_ratio / len(categories)
-    )
-    cat_w = Length(round(chart_box.width * cat_ratio))
     label_groups: list[tuple[Sequence[str], Length]] = [(categories, cat_w)]
-    if len(series_names) > 1:
-        avail_w = round(chart_box.width * _CHART_LEGEND_WIDTH_RATIO) - (
-            len(series_names) * _CHART_LEGEND_ITEM_OVERHEAD
-        )
-        _require(
-            avail_w > 0,
-            f"Insufficient chart width ({chart_box.width}) for {len(series_names)} legend items.",
-        )
-        ser_w = Length(round(avail_w / len(series_names)))
+    if ser_w is not None:
         label_groups.append((series_names, ser_w))
     for items, lbl_w in label_groups:
         lbl_box = BoundingBox(chart_box.left, chart_box.top, lbl_w, chart_box.height)
@@ -905,24 +935,12 @@ def validate_combo_chart_inputs(
     )
     _validate_categories_and_series(categories, (*bar_series, line_series))
     _require(
-        all(v >= 0.0 for _, values in bar_series for v in values),
-        "Combo bar_series values must be >= 0.",
+        all(v >= 0.0 for _, values in (*bar_series, line_series) for v in values),
+        "Combo bar_series and line_series values must be >= 0.",
     )
     _require(
         not (len(bar_series) > 1 and style.data_label_mode == "bar_all"),
         "Combo chart forbids data_label_mode='bar_all' with multiple bar series.",
-    )
-    line_vals = line_series[1]
-    if style.data_label_mode == "line_all":
-        unlabeled_line_vals: Sequence[float] = ()
-    elif style.data_label_mode == "line_endpoints":
-        unlabeled_line_vals = line_vals[1:-1]
-    else:
-        unlabeled_line_vals = line_vals
-    _require(
-        all(v >= 0.0 for v in unlabeled_line_vals),
-        "Combo chart requires visible data labels on all negative line_series points "
-        "(use 'line_all', or 'line_endpoints' when only endpoints are negative).",
     )
     if style.data_label_mode == "line_endpoints":
         _require(
@@ -1009,6 +1027,7 @@ def add_chart(
     validate_chart_inputs(chart_type, categories, series, style)
     series_colors = _resolve_chart_series_colors(len(series), style)
     profile = _CHART_PROFILES[chart_type]
+    cat_w, ser_w = _resolve_chart_label_widths(box.width, profile, len(categories), len(series))
     all_vals = [v for _, values in series for v in values]
     min_val, max_val = min(all_vals), max(all_vals)
     unit_specs = (
@@ -1048,7 +1067,7 @@ def add_chart(
     _style_chart_plot(chart, profile)
     _style_chart_series(chart, profile, style, series_colors)
     _style_chart_data_labels(chart, profile, style, series_colors, number_format=number_format)
-    _notify_chart_labels(chart_box, profile, categories, [name for name, _ in series])
+    _notify_chart_labels(chart_box, categories, [name for name, _ in series], cat_w, ser_w)
 
 
 def _style_combo_axes(
@@ -1095,6 +1114,7 @@ def _style_combo_series_and_labels(
                 _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED].label_position,
                 bar_dl_fmt,
                 "text_dark",
+                white_bg=True,
             )
 
     line_ser = line_plot.series[0]
@@ -1124,6 +1144,17 @@ def add_combo_chart(
 ) -> None:
     """Add styled native OpenXML dual-axis bar+line combo chart and notify label observers."""
     validate_combo_chart_inputs(categories, bar_series, line_series, style)
+    col_profile = _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED]
+    line_profile = _CHART_PROFILES[XL_CHART_TYPE.LINE_MARKERS]
+    line_name, line_vals_seq = line_series
+    series_names = [*(name for name, _ in bar_series), line_name]
+    cat_w, ser_w = _resolve_chart_label_widths(
+        box.width,
+        col_profile,
+        len(categories),
+        len(series_names),
+        cat_width_ratio=_CHART_COMBO_CAT_WIDTH_RATIO,
+    )
     chart_box = _render_chart_headers(
         slide,
         box,
@@ -1135,9 +1166,6 @@ def add_combo_chart(
         has_legend=True,
     )
 
-    col_profile = _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED]
-    line_profile = _CHART_PROFILES[XL_CHART_TYPE.LINE_MARKERS]
-    line_name, line_vals_seq = line_series
     bar_vals = [v for _, values in bar_series for v in values]
     line_vals = list(line_vals_seq)
     bar_min, bar_max = min(bar_vals), max(bar_vals)
@@ -1163,10 +1191,4 @@ def add_combo_chart(
     val_axes = split_combo_bar_line_chart(chart, len(bar_series))
     _style_combo_axes(chart, val_axes, (bar_min, bar_max), (bar_ax_fmt, line_ax_fmt))
     _style_combo_series_and_labels(chart, style, bar_dl_fmt=bar_dl_fmt, line_dl_fmt=line_dl_fmt)
-    _notify_chart_labels(
-        chart_box,
-        col_profile,
-        categories,
-        [*(name for name, _ in bar_series), line_name],
-        cat_width_ratio=_CHART_COMBO_CAT_WIDTH_RATIO,
-    )
+    _notify_chart_labels(chart_box, categories, series_names, cat_w, ser_w)

@@ -543,14 +543,15 @@ def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
     cell.margin_left, cell.margin_right = _pad_pair(style.pad_x)
     cell.margin_top = cell.margin_bottom = style.pad_y
     cell.vertical_anchor = style.vertical_anchor
-    borders = (
-        ("lnL", _border_pair(style.border_left)),
-        ("lnR", _border_pair(style.border_right)),
-        ("lnT", _border_pair(style.border_top)),
-        ("lnB", _border_pair(style.border_bottom)),
-    )
     fill_color = SlideMaster.COLORS[style.bg_color] if style.bg_color is not None else None
-    apply_table_cell_tc_pr(cell, borders, fill_color)
+    apply_table_cell_tc_pr(
+        cell,
+        left=_border_pair(style.border_left),
+        right=_border_pair(style.border_right),
+        top=_border_pair(style.border_top),
+        bottom=_border_pair(style.border_bottom),
+        fill_color=fill_color,
+    )
 
 
 def _merge_border(

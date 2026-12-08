@@ -68,9 +68,9 @@
     },
     {
       "template_id": "CORE-33",
-      "title": "国内・海外拠点別の売上成長と利益率改善の並列比較",
-      "lead": "国内は成長事業比率の上昇で利益率19.2%へ到達し、海外も共通基盤の横展開により黒字化と規模拡大を同時達成する。",
-      "footnote": "出典：営業統括部・グローバル推進室 地域別計画 [CORE-33×CORE-33 50:50]",
+      "title": "国内拠点の売上成長と利益率改善を支える構造施策",
+      "lead": "国内拠点は成長事業の伸長によりFY28に売上550億円・営業利益率19.2%へ到達し、全社収益の中核を担う。",
+      "footnote": "出典：営業統括部 国内事業中期計画 [CORE-33×CORE-90 50:50]",
       "payload": {
         "subtitle": "国内拠点：売上 × 利益率",
         "unit": "億円",
@@ -114,64 +114,37 @@
             19.2
           ]
         },
-        "data_label_mode": "none",
+        "data_label_mode": "line_endpoints",
         "bar_decimal_places": 0,
         "line_decimal_places": 1
       },
-      "right_template_id": "CORE-33",
+      "right_template_id": "CORE-90",
       "right_payload": {
-        "subtitle": "海外拠点：売上 × 利益率",
-        "unit": "億円",
-        "secondary_unit": "%",
-        "categories": [
-          "FY24",
-          "FY25",
-          "FY26",
-          "FY27",
-          "FY28"
-        ],
-        "bar_series": [
+        "blocks": [
           {
-            "name": "欧米売上",
-            "values": [
-              24.0,
-              29.0,
-              34.5,
-              42.5,
-              55.0
-            ]
+            "heading": "成長牽引：クラウド主力化と単価向上",
+            "points": [
+              "主力刷新：国内成長事業が5期で2.3倍へ拡大",
+              "単価改善：AI機能標準搭載で契約単価を底上げ"
+            ],
+            "is_highlighted": true
           },
           {
-            "name": "アジア他",
-            "values": [
-              9.5,
-              11.0,
-              11.5,
-              14.0,
-              19.0
-            ]
+            "heading": "収益転換：既存領域の選択と集中",
+            "points": [
+              "不採算整理：低マージン案件を計画的に縮小",
+              "限界利益：直販比率向上により利益率19%台へ"
+            ],
+            "is_highlighted": false
           }
-        ],
-        "line_series": {
-          "name": "利益率",
-          "values": [
-            -5.2,
-            -2.5,
-            3.2,
-            9.8,
-            14.5
-          ]
-        },
-        "data_label_mode": "line_all",
-        "bar_decimal_places": 1,
-        "line_decimal_places": 1
+        ]
       },
       "split_ratio": "50:50"
     },
     {
       "template_id": "CORE-33",
-      "title": "DX基盤投資額の段階縮小と累積ROIの回復推移",
-      "lead": "初年度FY26は18.5億円の初期投資で累積ROIが-8.5%となるが、投資縮小と効果発現によりFY29には28.5%へ伸長する。",
+      "title": "DX基盤投資額の段階縮小と投資対効果（ROI）の上昇推移",
+      "lead": "初年度FY26は18.5億円の初期投資でROIが2.5%にとどまるが、投資縮小と効果発現によりFY29には28.5%へ伸長する。",
       "footnote": "出典：財務統括部 DX投資採算シミュレーション [CORE-33]",
       "payload": {
         "unit": "億円",
@@ -194,15 +167,15 @@
           }
         ],
         "line_series": {
-          "name": "累積ROI",
+          "name": "ROI",
           "values": [
-            -8.5,
+            2.5,
             12.4,
             21.0,
             28.5
           ]
         },
-        "data_label_mode": "line_endpoints",
+        "data_label_mode": "line_all",
         "bar_decimal_places": 1,
         "line_decimal_places": 1
       }

@@ -49,13 +49,13 @@ class ComboBarSeries(StrictModel):
 
 
 class ComboLineSeries(StrictModel):
-    """Line data series for native dual-axis combo charts."""
+    """Non-negative line data series for native dual-axis combo charts."""
 
     name: SafeText = Field(description="凡例・系列名")
-    values: ImmutableSeq[FiniteFloat] = Field(
+    values: ImmutableSeq[NonNegativeFiniteFloat] = Field(
         min_length=MIN_CATEGORIES,
         max_length=MAX_CATEGORIES,
-        description="右軸・折れ線グラフ数値リスト (負値許容)",
+        description="右軸・非負の折れ線グラフ数値リスト (0以上)",
     )
 
 
@@ -64,7 +64,7 @@ class Core33Payload(BasePayload):
 
     subtitle: SafeText | None = Field(
         default=None,
-        description="チャート上部の小見出し (左右並列比較時の識別ラベル: 国内事業・海外事業等)",
+        description="チャート上部の小見出し (全幅・解説並列時の対象・構成補足: 国内拠点の売上×利益率 等)",
     )
     unit: UnitText = Field(description="左軸（縦棒）の単位表記 (億円, 件等・括弧不可)")
     secondary_unit: UnitText = Field(description="右軸（折れ線）の単位表記 (%, pt等・括弧不可)")
@@ -79,13 +79,13 @@ class Core33Payload(BasePayload):
         description=f"左軸・集合縦棒データ系列リスト (1〜{MAX_COMBO_BAR_SERIES}系列・全値0以上)",
     )
     line_series: ComboLineSeries = Field(
-        description="右軸・折れ線データ系列 (1系列固定・負値許容)",
+        description="右軸・折れ線データ系列 (1系列固定・全値0以上)",
     )
     data_label_mode: ComboDataLabelMode = Field(
         description=(
-            "データラベル表示モード (line_endpoints: 折れ線起点・終点のみ [中間期に負値がある場合は不可], "
-            "line_all: 折れ線全点, bar_all: 棒全点 [棒1系列のみ可・折れ線負値時は不可], "
-            "none: 非表示 [折れ線負値時は不可])"
+            "データラベル表示モード (line_all: 折れ線全点, "
+            "line_endpoints: 折れ線起点・終点のみ, "
+            "bar_all: 棒全点 [棒1系列のみ可])"
         ),
     )
     bar_decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
@@ -139,11 +139,11 @@ SPEC = TemplateSpec(
         f"単体{MIN_CATEGORIES}〜{MAX_CATEGORIES} / 分割時{MIN_CATEGORIES}〜{MAX_SPLIT_CATEGORIES}カテゴリ・左右異単位並列)"
     ),
     prompt_rules=(
-        "**X軸と2指標の適合条件:** X軸は時系列または順序尺度（期間・段階）に限定し、左軸（棒）と右軸（折れ線）には因果・比率関係（例: 売上×利益率、投資額×ROI）のある2指標のみを組み合わせよ。",
-        "**非負・負値制約とラベル制御:** 左軸の棒系列は非負（`0`以上）に限定される。右軸の折れ線は負値を許容するが、負値点には必ずラベル表示が必要である（中間期＝起点・終点以外に負値を含む場合は `data_label_mode='line_all'` 必須、起点・終点のみ負値の場合は `line_all` または `line_endpoints` 必須とし、`none` / `bar_all` を禁止する）。",
-        "**ラベルプリセットの使い分けと棒2系列制約:** `data_label_mode` は単一プリセット（`line_endpoints` / `line_all` / `bar_all` / `none`）で指定する。棒グラフが2系列の場合は全幅・分割を問わず `bar_all` を禁止している。通常は `line_endpoints` または `line_all` を用い、棒1系列の数値を主役にする場合のみ `bar_all` を選択せよ。",
-        "**左右単位ヘッダーと対応軸の明示:** `unit`（左軸・棒）と `secondary_unit`（右軸・折れ線）は双方とも必須かつ括弧なしで簡潔に記載せよ（例: `億円`, `%`）。左右軸は誤読防止のため色分けして常時表示される。",
-        "**並列配置は原則 60:40 解説並列を推奨:** 40% 狭幅ペインへの配置は禁止している（単体全幅・`50:50`・`60%` 広幅ペインのみ）。左右分割は原則 `60%` 複合グラフ × `40%` テキスト解説の構成を推奨し、`50:50` で2つの複合グラフを並列する際は左右4軸が無同期でスケールが異なるため絶対水準の直接比較を避け、各ペインに `subtitle` を付与して比較対象を識別せよ。",
+        "**X軸と2指標の適合条件（微小変動の2軸化回避）:** X軸は時系列または順序尺度（期間・段階）に限定し、左軸（棒）と右軸（折れ線）には因果・比率関係（例: 売上×利益率、投資額×ROI）のある2指標のみを組み合わせよ。なお、変化幅がごく小さい平坦な指標を右軸に置くと自動スケールが微小変動を過大に誇張するため、有意な変動がある場合のみ2軸化せよ。",
+        "**全系列の非負制約（負値推移の分離）:** 左軸の棒系列・右軸の折れ線系列ともに非負（`0`以上）に限定される。赤字から黒字への転換や負の成長率など負値を含む推移は、ゼロ線不在による誤読を防ぐため単一軸の折れ線グラフへ分離せよ。",
+        "**ラベルプリセットの使い分けと棒2系列制約:** `data_label_mode` は単一プリセット（`line_endpoints` / `line_all` / `bar_all`）で指定する（`none` は廃止）。棒グラフが2系列の場合は全幅・分割を問わず `bar_all` を禁止している。通常は `line_endpoints` または `line_all` を用い、棒1系列の数値を主役にする場合のみ `bar_all` を選択せよ。",
+        "**左右異単位・表記必須と対応軸の明示:** `unit`（左軸・棒）と `secondary_unit`（右軸・折れ線）は双方とも必須・括弧なしで簡潔に記載し、必ず異なる単位を指定せよ（同一単位の2軸化は禁止・単一軸グラフを用いること）。左右軸は誤読防止のため色分けして常時表示される。",
+        "**並列配置は原則 60:40 解説並列（または非グラフ要素との並列）に限定:** 40% 狭幅ペインへの配置は禁止している（単体全幅・`50:50`・`60%` 広幅ペインのみ）。2軸複合グラフ同士の `50:50` 並列は4軸無同期による誤読を招くため原則禁止し、複数対象の比較は単一軸グラフまたは表へ分離せよ。左右分割は原則 `60%` 複合グラフ × `40%` テキスト解説（または非グラフ要素との並列）に限定せよ。",
     ),
 )
 
