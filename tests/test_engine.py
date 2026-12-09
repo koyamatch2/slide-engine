@@ -502,7 +502,6 @@ def test_foundation_fail_fast_contracts() -> None:
         lambda: ComboChartStyle("億円", "   "),
         lambda: ComboChartStyle("億円", "%", subtitle="   "),
         lambda: ComboChartStyle("億円", "%", data_label_mode=cast(Any, "invalid")),
-        lambda: ComboChartStyle("億円", "%", bar_decimal_places=cast(Any, 3)),
         lambda: ComboChartStyle("億円", "%", line_decimal_places=cast(Any, True)),
         lambda: validate_chart_inputs(XL_CHART_TYPE.PIE, ("A",), s1, cs),
         lambda: validate_chart_inputs(col, (), (("S1", ()),), cs),
@@ -578,7 +577,7 @@ def _xml_val(root: ET.Element, xpath: str, attr: str = "val") -> str | None:
 
 
 def test_chart_ooxml_schema_invariants() -> None:
-    """Verify chart OOXML schema ordering, 100% stacked normalization, and dual-axis 4-axis wiring."""
+    """Verify chart OOXML schema ordering and 100% stacked normalization."""
     hl_root = _render_chart_xml(
         XL_CHART_TYPE.BAR_CLUSTERED,
         ("Q1", "Q2"),
@@ -607,6 +606,9 @@ def test_chart_ooxml_schema_invariants() -> None:
     ]
     assert all(pytest.approx(s1 + s2) == 1.0 for s1, s2 in zip(*series_vals, strict=True))
 
+
+def test_combo_chart_ooxml_schema_invariants() -> None:
+    """Verify dual-axis combo chart 4-axis wiring, synchronized scales, and white-backed labels."""
     prs = create_presentation()
     add_combo_chart(
         add_clean_slide(prs),
@@ -642,14 +644,59 @@ def test_chart_ooxml_schema_invariants() -> None:
         assert ax_ids == [_xml_val(c_ax, "c:axId"), _xml_val(v_ax, "c:axId")]
         assert _xml_val(c_ax, "c:crossAx") == ax_ids[1]
         assert _xml_val(v_ax, "c:crossAx") == ax_ids[0]
+    assert _xml_val(cat_axes[1], "c:axPos") == "t"
+    assert _xml_val(cat_axes[1], "c:delete") == "1"
     assert _xml_val(cat_axes[1], "c:crosses") == "max"
-    assert _xml_val(val_axes[1], "c:crosses") == "autoZero"
-    line_el = plot_area.find("c:lineChart", OOXML_NS)
-    assert line_el is not None
-    pt_lbls = line_el.findall("c:ser/c:dLbls/c:dLbl", OOXML_NS)
+    assert _xml_val(val_axes[1], "c:axPos") == "r"
+    assert _xml_val(val_axes[1], "c:delete") == "0"
+    assert _xml_val(val_axes[1], "c:crosses") == "max"
+    divisions = []
+    for v_ax in val_axes:
+        assert _xml_val(v_ax, "c:scaling/c:min") == "0.0"
+        raw_max, raw_unit = _xml_val(v_ax, "c:scaling/c:max"), _xml_val(v_ax, "c:majorUnit")
+        assert raw_max is not None and raw_unit is not None
+        ax_max, ax_unit = float(raw_max), float(raw_unit)
+        assert ax_max > 0.0 and ax_unit > 0.0
+        div = round(ax_max / ax_unit)
+        assert ax_max == pytest.approx(ax_unit * div)
+        divisions.append(div)
+    assert divisions[0] == divisions[1] and divisions[0] in (4, 5)
+
+
+def test_combo_chart_data_label_invariants() -> None:
+    """Verify combo bar INSIDE_BASE zero-suppressing labels and semi-transparent line labels."""
+    prs = create_presentation()
+    add_combo_chart(
+        add_clean_slide(prs),
+        SlideMaster.CONTENT_BOX,
+        ("FY25", "FY26", "FY27"),
+        (("成長事業", (120.0, 160.0, 210.0)), ("既存事業", (180.0, 170.0, 155.0))),
+        ("営業利益率", (8.5, 11.2, 14.8)),
+        ComboChartStyle("億円", "%", data_label_mode="line_endpoints"),
+    )
+    buf = io.BytesIO()
+    prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        combo_root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
+    plot_area = combo_root.find(".//c:plotArea", OOXML_NS)
+    assert plot_area is not None
+    bar_sers = plot_area.findall("c:barChart/c:ser", OOXML_NS)
+    assert len(bar_sers) == 2
+    for bar_ser in bar_sers:
+        bar_dls = bar_ser.find("c:dLbls", OOXML_NS)
+        assert bar_dls is not None
+        assert _xml_val(bar_dls, "c:dLblPos") == "inBase"
+        assert _xml_val(bar_dls, "c:showVal") == "1"
+        bar_num_fmt = bar_dls.find("c:numFmt", OOXML_NS)
+        assert bar_num_fmt is not None
+        fmt_code = bar_num_fmt.attrib.get("formatCode", "")
+        assert fmt_code.startswith("[>0]") and fmt_code.endswith(';""')
+    pt_lbls = plot_area.findall("c:lineChart/c:ser/c:dLbls/c:dLbl", OOXML_NS)
     assert [_xml_val(lbl, "c:idx") for lbl in pt_lbls] == ["0", "2"]
     for lbl in pt_lbls:
         lbl_tags = [el.tag.removeprefix(f"{{{C_NS}}}") for el in lbl]
+        fill_clr = lbl.find("c:spPr/a:solidFill/a:srgbClr", OOXML_NS)
+        assert fill_clr is not None and fill_clr.attrib.get("val") == "FFFFFF"
         assert (
             lbl_tags.index("numFmt")
             < lbl_tags.index("spPr")
@@ -658,7 +705,26 @@ def test_chart_ooxml_schema_invariants() -> None:
             < lbl_tags.index("showVal")
         )
         assert _xml_val(lbl, "c:showVal") == "1"
-        assert _xml_val(lbl, "c:spPr/a:solidFill/a:srgbClr") == str(SlideMaster.COLORS["bg_white"])
+
+
+def test_combo_chart_tiny_major_unit_format() -> None:
+    """Verify tiny-scale combo axes expand decimal precision beyond 2 places to avoid duplicate ticks."""
+    prs = create_presentation()
+    add_combo_chart(
+        add_clean_slide(prs),
+        SlideMaster.CONTENT_BOX,
+        ("Q1", "Q2", "Q3"),
+        (("件数", (10.0, 20.0, 30.0)),),
+        ("微小指標", (0.005, 0.012, 0.020)),
+        ComboChartStyle("件", "%"),
+    )
+    buf = io.BytesIO()
+    prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        combo_root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
+    sec_val_ax = combo_root.findall(".//c:plotArea/c:valAx", OOXML_NS)[1]
+    num_fmt = sec_val_ax.find("c:numFmt", OOXML_NS)
+    assert num_fmt is not None and num_fmt.attrib.get("formatCode") == "#,##0.000"
 
 
 def test_chart_single_series_omits_legend_layout_notification() -> None:
@@ -735,6 +801,18 @@ def test_chart_axis_number_format_invariants(
             (("S1", (1.0, 2.0)), (" S1 ", (3.0, 4.0))),
             ChartStyle(),
         ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("FY26", "ＦＹ２６"),
+            (("S1", (1.0, 2.0)),),
+            ChartStyle(),
+        ),
+        lambda: validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ("A", "B"),
+            (("Sales", (1.0, 2.0)), ("sales", (3.0, 4.0))),
+            ChartStyle(),
+        ),
         lambda: validate_combo_chart_inputs(
             ("Q1", " Q1 ", "Q3"),
             (("B1", (1.0, 2.0, 3.0)),),
@@ -742,8 +820,20 @@ def test_chart_axis_number_format_invariants(
             ComboChartStyle("億円", "%"),
         ),
         lambda: validate_combo_chart_inputs(
+            ("FY26", "ｆｙ２６", "FY28"),
+            (("B1", (1.0, 2.0, 3.0)),),
+            ("L1", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
+        ),
+        lambda: validate_combo_chart_inputs(
             ("Q1", "Q2", "Q3"),
             (("B1", (1.0, 2.0, 3.0)), (" B1 ", (2.0, 3.0, 4.0))),
+            ("L1", (1.0, 2.0, 3.0)),
+            ComboChartStyle("億円", "%"),
+        ),
+        lambda: validate_combo_chart_inputs(
+            ("Q1", "Q2", "Q3"),
+            (("Rev", (1.0, 2.0, 3.0)), ("ＲＥＶ", (2.0, 3.0, 4.0))),
             ("L1", (1.0, 2.0, 3.0)),
             ComboChartStyle("億円", "%"),
         ),
@@ -763,8 +853,9 @@ def test_chart_axis_number_format_invariants(
             ("Q1", "Q2", "Q3"),
             (("B1", (1.0, 2.0, 3.0)), ("B2", (2.0, 3.0, 4.0))),
             ("L1", (1.0, 2.0, 3.0)),
-            ComboChartStyle("億円", "%", data_label_mode="bar_all"),
+            ComboChartStyle("億円", "%", data_label_mode="line_all"),
         ),
+        lambda: ComboChartStyle("億円", "%", data_label_mode=cast(Any, "bar_all")),
         lambda: ComboChartStyle("億円", "億円"),
         lambda: ComboChartStyle(" % ", "％"),
         lambda: ComboChartStyle("ms", "MS"),
@@ -807,9 +898,17 @@ def test_zero_only_bar_chart_pins_minimum_scale() -> None:
     combo_prs.save(buf)
     with zipfile.ZipFile(buf) as zf:
         combo_root = ET.fromstring(zf.read("ppt/charts/chart1.xml"))
-    primary_val_ax = combo_root.findall(".//c:plotArea/c:valAx", OOXML_NS)[0]
-    assert _xml_val(primary_val_ax, "c:scaling/c:min") == "0.0"
-    assert primary_val_ax.find("c:scaling/c:max", OOXML_NS) is None
+    combo_val_axes = combo_root.findall(".//c:plotArea/c:valAx", OOXML_NS)
+    assert len(combo_val_axes) == 2
+    zero_divs = []
+    for ax in combo_val_axes:
+        assert _xml_val(ax, "c:scaling/c:min") == "0.0"
+        raw_max, raw_unit = _xml_val(ax, "c:scaling/c:max"), _xml_val(ax, "c:majorUnit")
+        assert raw_max is not None and raw_unit is not None
+        ax_max, ax_unit = float(raw_max), float(raw_unit)
+        assert ax_max > 0.0 and ax_unit > 0.0
+        zero_divs.append(round(ax_max / ax_unit))
+    assert zero_divs[0] == zero_divs[1] and zero_divs[0] in (4, 5)
 
     neg_slide = add_clean_slide(create_presentation())
     add_chart(

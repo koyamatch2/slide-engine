@@ -66,7 +66,7 @@ __all__ = [
 ]
 
 type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
-type ComboDataLabelMode = Literal["line_all", "line_endpoints", "bar_all"]
+type ComboDataLabelMode = Literal["line_all", "line_endpoints"]
 type DecimalPlaces = Literal[0, 1, 2]
 
 _LABEL_MODES_DOC: Final[str] = " / ".join(f"`{m}`" for m in get_args(DataLabelMode.__value__))
@@ -81,7 +81,7 @@ CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
         "**単位スケーリング・括弧禁止・小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。"
         "また `%`・`pt` 等の百分率単位は割合小数（例: `0.125`）ではなく百分率実数（例: `12.5`）で渡せ（100%積み上げ棒を除く）。"
         "なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。"
-        f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `bar_decimal_places` / `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は各テンプレート規律を参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
+        f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は各テンプレート規律を参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
     ),
     f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、各テンプレートの追加執筆規律に従うこと。",
     "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
@@ -102,6 +102,10 @@ _CHART_SERIES_COLORS: Final[tuple[OoxmlColor, ...]] = (
     rgb_color(106, 146, 188),
     rgb_color(134, 168, 204),
 )
+_CHART_TWO_SERIES_COLORS: Final[tuple[OoxmlColor, ...]] = (
+    SlideMaster.COLORS["primary"],
+    _CHART_SERIES_COLORS[3],
+)
 _CHART_MUTED_SERIES_COLORS: Final[tuple[OoxmlColor, ...]] = (
     SlideMaster.COLORS["text_muted"],
     rgb_color(136, 146, 158),
@@ -109,8 +113,13 @@ _CHART_MUTED_SERIES_COLORS: Final[tuple[OoxmlColor, ...]] = (
 )
 MAX_CHART_SERIES: Final[int] = min(len(_CHART_SERIES_COLORS), len(_CHART_MUTED_SERIES_COLORS) + 1)
 MAX_COMBO_BAR_SERIES: Final[int] = 2
-_COMBO_BAR_COLORS: Final[tuple[OoxmlColor, ...]] = _CHART_SERIES_COLORS[:MAX_COMBO_BAR_SERIES]
+_COMBO_BAR_COLORS: Final[tuple[OoxmlColor, ...]] = _CHART_TWO_SERIES_COLORS
 _COMBO_LINE_COLOR: Final[OoxmlColor] = SlideMaster.COLORS["accent"]
+_COMBO_NICE_STEPS: Final[tuple[float, ...]] = (1.0, 2.0, 2.5, 5.0, 10.0)
+_COMBO_TICK_DIVISIONS: Final[tuple[int, ...]] = (4, 5)
+_COMBO_LINE_HEADROOM: Final[float] = 1.08
+_COMBO_BAR_HEADROOM: Final[float] = 1.20
+_COMBO_SINGLE_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType({3: 160, 4: 150})
 _DARK_CHART_COLORS: Final[frozenset[OoxmlColor]] = frozenset(
     SlideMaster.COLORS[k] for k in ("primary", "secondary", "accent", "text_muted")
 )
@@ -214,6 +223,10 @@ class _UnitHeaderSpec:
     align: PP_ALIGN
     color_key: ColorKey = "text_muted"
     bold: bool = False
+
+
+def _norm_key(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).strip().casefold()
 
 
 def _require(condition: bool, message: str) -> None:
@@ -322,7 +335,6 @@ class ComboChartStyle:
     unit: str
     secondary_unit: str
     data_label_mode: ComboDataLabelMode = "line_endpoints"
-    bar_decimal_places: DecimalPlaces | None = None
     line_decimal_places: DecimalPlaces | None = None
     subtitle: str | None = None
 
@@ -330,13 +342,11 @@ class ComboChartStyle:
         _validate_unit_text("ComboChartStyle", "unit", self.unit)
         _validate_unit_text("ComboChartStyle", "secondary_unit", self.secondary_unit)
         _require(
-            unicodedata.normalize("NFKC", self.unit).strip().casefold()
-            != unicodedata.normalize("NFKC", self.secondary_unit).strip().casefold(),
+            _norm_key(self.unit) != _norm_key(self.secondary_unit),
             f"ComboChartStyle unit and secondary_unit must differ, got {self.unit!r} and {self.secondary_unit!r}.",
         )
         _validate_optional_texts("ComboChartStyle", (("subtitle", self.subtitle),))
         _validate_mode(self.data_label_mode, _COMBO_DATA_LABEL_MODES, "data_label_mode")
-        _validate_decimal_places(self.bar_decimal_places)
         _validate_decimal_places(self.line_decimal_places)
 
 
@@ -350,6 +360,8 @@ def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[
         )
     if style.highlight_category_index is not None:
         return (SlideMaster.COLORS["text_muted"],)
+    if series_count == len(_CHART_TWO_SERIES_COLORS):
+        return _CHART_TWO_SERIES_COLORS
     return _CHART_SERIES_COLORS[:series_count]
 
 
@@ -626,8 +638,9 @@ def _apply_endpoint_labels_to_series(
     fg_key: ColorKey,
     *,
     bold: bool = False,
+    white_bg: bool = True,
 ) -> None:
-    """Show white-backed data labels on start and end points of a single series."""
+    """Show optional white-backed data labels on start and end points of a single series."""
     ser.data_labels.show_value = False
     ser.data_labels.number_format = number_format
     for pt_idx in (0, len(ser.points) - 1):
@@ -637,7 +650,7 @@ def _apply_endpoint_labels_to_series(
             number_format,
             fg_key,
             bold=bold,
-            white_bg=True,
+            white_bg=white_bg,
         )
 
 
@@ -859,11 +872,11 @@ def _validate_categories_and_series(
         "All chart series values must be finite numbers.",
     )
     _require(
-        len({c.strip() for c in categories}) == len(categories),
+        len({_norm_key(c) for c in categories}) == len(categories),
         "Chart categories must be unique.",
     )
     _require(
-        len({name.strip() for name, _ in series}) == len(series),
+        len({_norm_key(name) for name, _ in series}) == len(series),
         "Chart series names must be unique.",
     )
 
@@ -939,8 +952,8 @@ def validate_combo_chart_inputs(
         "Combo bar_series and line_series values must be >= 0.",
     )
     _require(
-        not (len(bar_series) > 1 and style.data_label_mode == "bar_all"),
-        "Combo chart forbids data_label_mode='bar_all' with multiple bar series.",
+        not (len(bar_series) > 1 and style.data_label_mode == "line_all"),
+        "Combo chart forbids data_label_mode='line_all' with multiple bar series.",
     )
     if style.data_label_mode == "line_endpoints":
         _require(
@@ -1030,16 +1043,7 @@ def add_chart(
     cat_w, ser_w = _resolve_chart_label_widths(box.width, profile, len(categories), len(series))
     all_vals = [v for _, values in series for v in values]
     min_val, max_val = min(all_vals), max(all_vals)
-    unit_specs = (
-        (
-            _UnitHeaderSpec(
-                f"(単位: {style.unit})",
-                PP_ALIGN.RIGHT if profile.horizontal_bar else PP_ALIGN.LEFT,
-            ),
-        )
-        if style.unit
-        else ()
-    )
+    unit_specs = (_UnitHeaderSpec(f"(単位: {style.unit})", PP_ALIGN.LEFT),) if style.unit else ()
     chart_box = _render_chart_headers(
         slide,
         box,
@@ -1070,24 +1074,75 @@ def add_chart(
     _notify_chart_labels(chart_box, categories, [name for name, _ in series], cat_w, ser_w)
 
 
+def _nice_axis_step(target_max: float, divisions: int) -> tuple[float, float]:
+    """Compute a deterministic nice (maximum_scale, major_unit) pair for non-negative values."""
+    if target_max <= 0.0:
+        return float(divisions), 1.0
+    raw_step = target_max / divisions
+    mag = 10.0 ** math.floor(math.log10(raw_step))
+    threshold = raw_step * (1.0 - 1e-12)
+    for mult in _COMBO_NICE_STEPS:
+        step = mult * mag
+        if step >= threshold:
+            clean_step = round(step, 10)
+            return round(clean_step * divisions, 10), clean_step
+    clean_step = round(_COMBO_NICE_STEPS[-1] * mag, 10)
+    return round(clean_step * divisions, 10), clean_step
+
+
+def _compute_synced_combo_axes(
+    bar_max: float, line_max: float
+) -> tuple[float, float, float, float]:
+    """Select synchronized 4- or 5-division axis bounds balancing fill ratio and label headroom."""
+    best: tuple[float, int, float, float, float, float] | None = None
+    for divisions in _COMBO_TICK_DIVISIONS:
+        bar_top, bar_unit = _nice_axis_step(bar_max * _COMBO_BAR_HEADROOM, divisions)
+        line_top, line_unit = _nice_axis_step(line_max * _COMBO_LINE_HEADROOM, divisions)
+        bar_fill = bar_max / bar_top if bar_max > 0.0 else 1.0
+        line_fill = line_max / line_top if line_max > 0.0 else 1.0
+        candidate = (bar_fill + line_fill, divisions, bar_top, bar_unit, line_top, line_unit)
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
+    assert best is not None
+    return best[2], best[3], best[4], best[5]
+
+
+def _format_for_major_unit(major_unit: float) -> str:
+    """Resolve axis tick number format from the decimal precision of major_unit."""
+    exp = Decimal(str(major_unit)).normalize().as_tuple().exponent
+    decimals = max(0, -exp) if isinstance(exp, int) else 0
+    if decimals <= _MAX_AUTO_DECIMALS:
+        return _CHART_GENERAL_FORMATS[decimals]
+    return f"#,##0.{'0' * decimals}"
+
+
 def _style_combo_axes(
     chart: Chart,
     val_axes: tuple[Any, Any],
     bar_bounds: tuple[float, float],
-    axis_formats: tuple[str, str],
+    axis_scales: tuple[float, float, float, float],
 ) -> None:
-    """Style shared category axis and both primary/secondary value axes of a combo chart."""
+    """Style shared category axis and synchronized primary/secondary value axes of a combo chart."""
     col_profile = _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED]
     bar_min, bar_max = bar_bounds
-    bar_ax_fmt, line_ax_fmt = axis_formats
+    bar_top, bar_unit, line_top, line_unit = axis_scales
     val_ax_1, val_ax_2 = val_axes
 
     _style_category_axis(chart.category_axis, col_profile, min_val=bar_min, max_val=bar_max)
-    _pin_zero_baseline(val_ax_1, min_val=bar_min, max_val=bar_max)
-    _style_value_axis_ticks_and_grid(val_ax_1, bar_ax_fmt, show_gridlines=True, color_key="primary")
-    _style_value_axis_ticks_and_grid(
-        val_ax_2, line_ax_fmt, show_gridlines=False, color_key="accent"
+    axis_specs: tuple[tuple[Any, float, float, bool, ColorKey], ...] = (
+        (val_ax_1, bar_top, bar_unit, True, "primary"),
+        (val_ax_2, line_top, line_unit, False, "accent"),
     )
+    for val_ax, ax_top, ax_unit, show_grid, color_key in axis_specs:
+        val_ax.minimum_scale = 0.0
+        val_ax.maximum_scale = ax_top
+        val_ax.major_unit = ax_unit
+        _style_value_axis_ticks_and_grid(
+            val_ax,
+            _format_for_major_unit(ax_unit),
+            show_gridlines=show_grid,
+            color_key=color_key,
+        )
 
 
 def _style_combo_series_and_labels(
@@ -1104,18 +1159,19 @@ def _style_combo_series_and_labels(
 
     if isinstance(bar_plot, BarPlot):
         _style_bar_plot_geometry(bar_plot, len(bar_plot.series))
+        if len(bar_plot.series) == 1:
+            bar_plot.gap_width = _COMBO_SINGLE_GAP_BY_CATS.get(
+                len(bar_plot.categories), _CHART_SINGLE_GAP_WIDTH
+            )
     _configure_top_legend(chart)
 
+    bar_cond_fmt = f'[>0]{bar_dl_fmt};""'
     for ser, color in zip(bar_plot.series, _COMBO_BAR_COLORS[: len(bar_plot.series)], strict=True):
         _style_bar_series_fill(ser, color)
-        if style.data_label_mode == "bar_all":
-            _apply_series_data_labels(
-                ser,
-                _CHART_PROFILES[XL_CHART_TYPE.COLUMN_CLUSTERED].label_position,
-                bar_dl_fmt,
-                "text_dark",
-                white_bg=True,
-            )
+        bar_fg: ColorKey = "text_light" if color in _DARK_CHART_COLORS else "text_dark"
+        _apply_series_data_labels(
+            ser, XL_LABEL_POSITION.INSIDE_BASE, bar_cond_fmt, bar_fg, bold=False, white_bg=False
+        )
 
     line_ser = line_plot.series[0]
     _style_line_series_appearance(
@@ -1131,7 +1187,9 @@ def _style_combo_series_and_labels(
             line_ser, line_pos, line_dl_fmt, "accent", bold=True, white_bg=True
         )
     elif style.data_label_mode == "line_endpoints":
-        _apply_endpoint_labels_to_series(line_ser, line_pos, line_dl_fmt, "accent", bold=True)
+        _apply_endpoint_labels_to_series(
+            line_ser, line_pos, line_dl_fmt, "accent", bold=True, white_bg=True
+        )
 
 
 def add_combo_chart(
@@ -1169,16 +1227,17 @@ def add_combo_chart(
     bar_vals = [v for _, values in bar_series for v in values]
     line_vals = list(line_vals_seq)
     bar_min, bar_max = min(bar_vals), max(bar_vals)
-    bar_dl_fmt, bar_ax_fmt = _resolve_chart_number_formats(
-        col_profile, bar_vals, style.bar_decimal_places, min_val=bar_min, max_val=bar_max
+    bar_dl_fmt, _ = _resolve_chart_number_formats(
+        col_profile, bar_vals, None, min_val=bar_min, max_val=bar_max
     )
-    line_dl_fmt, line_ax_fmt = _resolve_chart_number_formats(
+    line_dl_fmt, _ = _resolve_chart_number_formats(
         line_profile,
         line_vals,
         style.line_decimal_places,
         min_val=min(line_vals),
         max_val=max(line_vals),
     )
+    axis_scales = _compute_synced_combo_axes(bar_max, max(line_vals))
 
     chart_data = build_chart_data(
         categories,
@@ -1189,6 +1248,6 @@ def add_combo_chart(
     )
     chart = _create_chart(slide, XL_CHART_TYPE.COLUMN_CLUSTERED, chart_box, chart_data)
     val_axes = split_combo_bar_line_chart(chart, len(bar_series))
-    _style_combo_axes(chart, val_axes, (bar_min, bar_max), (bar_ax_fmt, line_ax_fmt))
+    _style_combo_axes(chart, val_axes, (bar_min, bar_max), axis_scales)
     _style_combo_series_and_labels(chart, style, bar_dl_fmt=bar_dl_fmt, line_dl_fmt=line_dl_fmt)
     _notify_chart_labels(chart_box, categories, series_names, cat_w, ser_w)

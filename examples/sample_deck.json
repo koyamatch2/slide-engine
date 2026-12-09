@@ -1332,7 +1332,6 @@
             ]
           }
         ],
-        "highlight_series_index": 0,
         "data_label_mode": "all",
         "decimal_places": 1
       },
@@ -2249,12 +2248,12 @@
     },
     {
       "template_id": "CORE-33",
-      "title": "全社連結売上高と営業利益率の8期推移（FY21〜FY28）",
-      "lead": "クラウド等の成長領域がFY28に475億円へ拡大し、全社売上620億円と営業利益率18.5%の高収益体質を両立する。",
+      "title": "事業別売上高と営業利益率の8期推移（FY21〜FY28）",
+      "lead": "成長事業がFY28に475億円へ拡大して既存事業（145億円）の3倍超へ転換し、営業利益率18.5%を達成する。",
       "footnote": "出典：経営企画部 中期事業損益計画（FY21実績〜FY28計画） [CORE-33]",
-      "takeaway": "成長戦略：高付加価値のクラウド・AI領域へ開発投資を集中し、売上拡大と利益率向上を同時に加速させる。",
+      "takeaway": "ポートフォリオ方針：来期Q1より既存保守人員の3割を成長領域へ段階移管し、移行支援インセンティブを新設して事業転換を加速する。",
       "payload": {
-        "subtitle": "連結売上内訳（左軸）× 営業利益率（右軸）",
+        "subtitle": "連結売上内訳 × 営業利益率",
         "unit": "億円",
         "secondary_unit": "%",
         "categories": [
@@ -2309,15 +2308,14 @@
           ]
         },
         "data_label_mode": "line_endpoints",
-        "bar_decimal_places": 0,
         "line_decimal_places": 1
       }
     },
     {
       "template_id": "CORE-33",
       "title": "国内拠点の売上成長と利益率改善を支える構造施策",
-      "lead": "国内拠点は成長事業の伸長によりFY28に売上550億円・営業利益率19.2%へ到達し、全社収益の中核を担う。",
-      "footnote": "出典：営業統括部 国内事業中期計画 [CORE-33×CORE-90 50:50]",
+      "lead": "国内拠点は成長事業がFY28に402億円へ伸長して既存事業（148億円）を逆転し、営業利益率19.2%を実現する。",
+      "footnote": "出典：営業統括部 国内事業中期計画 [CORE-33×CORE-90 60:40]",
       "payload": {
         "subtitle": "国内拠点：売上 × 利益率",
         "unit": "億円",
@@ -2333,8 +2331,8 @@
           {
             "name": "国内成長",
             "values": [
-              178.0,
-              215.0,
+              148.0,
+              205.0,
               268.0,
               330.0,
               402.0
@@ -2343,8 +2341,8 @@
           {
             "name": "国内既存",
             "values": [
-              182.0,
-              175.0,
+              192.0,
+              178.0,
               168.0,
               160.0,
               148.0
@@ -2362,36 +2360,43 @@
           ]
         },
         "data_label_mode": "line_endpoints",
-        "bar_decimal_places": 0,
         "line_decimal_places": 1
       },
       "right_template_id": "CORE-90",
       "right_payload": {
         "blocks": [
           {
-            "heading": "成長牽引：クラウド主力化と単価向上",
+            "heading": "成長牽引：クラウド主力化",
             "points": [
-              "主力刷新：国内成長事業が5期で2.3倍へ拡大",
-              "単価改善：AI機能標準搭載で契約単価を底上げ"
+              "主力刷新：国内成長事業が5期で2.7倍の402億円へ拡大",
+              "単価改善：AI機能標準搭載により平均契約単価を底上げ"
             ],
-            "is_highlighted": true
+            "is_highlighted": false
           },
           {
-            "heading": "収益転換：既存領域の選択と集中",
+            "heading": "収益転換：既存領域の整理",
             "points": [
-              "不採算整理：低マージン案件を計画的に縮小",
-              "限界利益：直販比率向上により利益率19%台へ"
+              "不採算縮小：低マージン案件を段階整理し148億円へ圧縮",
+              "高付加価値化：保守更新からクラウド移行へ重点転換"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "販売体制：直販比率の向上",
+            "points": [
+              "代理店整理：直接契約の拡大で中間マージンを大幅削減",
+              "利益率改善：直販主力化でFY28に営業利益率19.2%"
             ],
             "is_highlighted": false
           }
         ]
       },
-      "split_ratio": "50:50"
+      "split_ratio": "60:40"
     },
     {
       "template_id": "CORE-33",
       "title": "DX基盤投資額の段階縮小と投資対効果（ROI）の上昇推移",
-      "lead": "初年度FY26は18.5億円の初期投資でROIが2.5%にとどまるが、投資縮小と効果発現によりFY29には28.5%へ伸長する。",
+      "lead": "DX基盤投資をFY26の18.5億円からFY29に9.5億円へ半減させつつ、効果発現によりROIを6.5%から28.5%へ引き上げる。",
       "footnote": "出典：財務統括部 DX投資採算シミュレーション [CORE-33]",
       "payload": {
         "unit": "億円",
@@ -2416,24 +2421,148 @@
         "line_series": {
           "name": "ROI",
           "values": [
-            2.5,
+            6.5,
             12.4,
             21.0,
             28.5
           ]
         },
         "data_label_mode": "line_all",
-        "bar_decimal_places": 1,
         "line_decimal_places": 1
       }
     },
     {
       "template_id": "CORE-33",
-      "title": "クラウド売上拡大に伴う売上対比IT保守費率の構造改善",
-      "lead": "統合基盤の自動運用化により、売上規模が1.7倍に拡大する中で売上対比のIT保守費率は8.6%から4.2%へ半減する。",
-      "footnote": "出典：財務統括部・IT基盤部 ITコスト構造計画 [CORE-33×CORE-90 60:40]",
+      "title": "AI自動化導入業務数と平均処理時間短縮率の3段階推移",
+      "lead": "Phase 1からPhase 3にかけて導入業務数が12件から48件へ4倍拡大し、平均処理時間短縮率は42.8%に達する。",
+      "footnote": "出典：業務改革推進室 AI・RPA導入効果検証 [CORE-33]",
+      "takeaway": "横展開方針：全社共通業務への標準テンプレート適用を加速し、Phase 3の48業務・42.8%短縮を間接部門へ展開する。",
       "payload": {
-        "subtitle": "全社売上（左軸）× IT保守費率（右軸）",
+        "unit": "件",
+        "secondary_unit": "%",
+        "categories": [
+          "Phase 1",
+          "Phase 2",
+          "Phase 3"
+        ],
+        "bar_series": [
+          {
+            "name": "導入業務数",
+            "values": [
+              12.0,
+              28.0,
+              48.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "時間短縮率",
+          "values": [
+            14.2,
+            28.5,
+            42.8
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "基幹システム移行件数と運用コスト削減率の5期推移",
+      "lead": "初年度FY25は設計期のため移行0件（削減率0.0%）だが、FY29には累計34件へ拡大し運用コスト削減率42.0%を達成する。",
+      "footnote": "出典：IT基盤部 基幹システム刷新ロードマップ [CORE-33]",
+      "payload": {
+        "unit": "件",
+        "secondary_unit": "%",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28",
+          "FY29"
+        ],
+        "bar_series": [
+          {
+            "name": "移行完了件数",
+            "values": [
+              0.0,
+              6.0,
+              14.0,
+              24.0,
+              34.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "運用コスト削減率",
+          "values": [
+            0.0,
+            10.4,
+            22.8,
+            33.2,
+            42.0
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "統合データ基盤の処理件数拡大と障害自動復旧率の改善",
+      "lead": "自己修復運用の段階導入により、月間処理件数は5四半期で2.5倍の300万件へ伸長し自動復旧率も86.0%へ向上する。",
+      "footnote": "出典：IT基盤部 統合データ基盤運用KPI [CORE-33×CORE-50 60:40]",
+      "takeaway": "次期計画：残存する手動監視ジョブの自動化をQ2'27（FY27上期）に完了し、自動復旧率90%水準の安定運用を確立する。",
+      "payload": {
+        "unit": "万件",
+        "secondary_unit": "%",
+        "categories": [
+          "Q1'26",
+          "Q2'26",
+          "Q3'26",
+          "Q4'26",
+          "Q1'27"
+        ],
+        "bar_series": [
+          {
+            "name": "処理件数",
+            "values": [
+              120.0,
+              158.0,
+              204.0,
+              256.0,
+              300.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "自動復旧率",
+          "values": [
+            28.0,
+            42.5,
+            58.0,
+            74.5,
+            86.0
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "統合データ基盤の自動運用構成図",
+        "brief": "異常検知センサーと自動復旧ワークフローの連携構成を図示",
+        "caption": "図：統合データ基盤の自動復旧構成"
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "クラウド売上拡大に伴う売上対比IT保守費率の構造改善",
+      "lead": "統合基盤の自動運用化により、全社売上が430億円から620億円（1.4倍）へ拡大する中でIT保守費率を8.6%から4.2%へ半減する。",
+      "footnote": "出典：財務統括部・IT基盤部 ITコスト構造計画 [CORE-33×CORE-90 50:50]",
+      "payload": {
         "unit": "億円",
         "secondary_unit": "%",
         "categories": [
@@ -2462,8 +2591,7 @@
             4.2
           ]
         },
-        "data_label_mode": "bar_all",
-        "bar_decimal_places": 0,
+        "data_label_mode": "line_endpoints",
         "line_decimal_places": 1
       },
       "right_template_id": "CORE-90",
@@ -2472,22 +2600,156 @@
           {
             "heading": "固定費圧縮：旧系停止と自動化",
             "points": [
-              "重複廃止：旧4系統の段階停止で保守費半減",
-              "運用無人化：AIOpsによる夜間定型監視の自動化"
+              "重複廃止：旧4系統の段階停止で定常保守コストを半減",
+              "運用無人化：AIOps導入で夜間定型監視の工数を大幅削減"
             ],
-            "is_highlighted": true
+            "is_highlighted": false
           },
           {
             "heading": "規模効果：限界利益率の向上",
             "points": [
-              "共通基盤：売上伸長に対する追加運用費を抑制",
-              "投資還流：創出原資をAI業務支援へ再配分"
+              "共通基盤化：売上620億円規模への拡大でも追加運用費を抑制",
+              "標準運用：部署別個別カスタマイズを廃し保守負荷を平準化"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "投資還流：創出原資の再配分",
+            "points": [
+              "原資捻出：保守費率4.4pt改善による余剰予算を成長枠へ",
+              "高度化推進：削減工数を生成AI業務支援の新規開発へ振り向け"
             ],
             "is_highlighted": false
           }
         ]
       },
-      "split_ratio": "60:40"
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "生成AI顧客対応導入による応答件数増加とNPS向上",
+      "lead": "回答支援AIの本格稼働で対応件数はFY26の24千件からFY28に43千件へ拡大し、顧客NPSは18.0ptから38.5ptへ向上する。",
+      "footnote": "出典：カスタマーサクセス部 品質レポート [CORE-33×CORE-90 50:50]",
+      "payload": {
+        "unit": "千件",
+        "secondary_unit": "pt",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "応答件数",
+            "values": [
+              24.0,
+              34.0,
+              43.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "顧客NPS",
+          "values": [
+            18.0,
+            28.4,
+            38.5
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "応対品質：一次解決率の向上",
+            "points": [
+              "即時回答：社内ナレッジ自動検索で平均待機時間を半減",
+              "均質化：ベテラン知見の標準提示で回答品質を統一"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "運用体制：高難度案件への集中",
+            "points": [
+              "役割分担：定型照会はAI、個別相談は専任担当が対応",
+              "継続学習：対応履歴を週次でモデルへフィードバック"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "海外拠点の施策推進による地域別売上成長と利益率改善",
+      "lead": "ASEAN網強化と欧米再編（左）でASEAN売上がFY29に3.1倍の56億円、海外利益率は16.4%へ向上（右）。",
+      "footnote": "出典：グローバル事業部 海外損益計画 [CORE-90×CORE-33 40:60]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "重点市場：ASEAN網の強化",
+            "points": [
+              "販売拡大：現地SI連携で導入期間4割短縮",
+              "標準化：多言語型で初期導入原価を圧縮"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "拠点統合：欧米の間接費最適化",
+            "points": [
+              "重複解消：共通窓口集約で固定費圧縮",
+              "選別受注：高付加価値集中で海外利益率改善"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "right_template_id": "CORE-33",
+      "right_payload": {
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28",
+          "FY29"
+        ],
+        "bar_series": [
+          {
+            "name": "ASEAN",
+            "values": [
+              18.0,
+              24.0,
+              38.0,
+              56.0
+            ]
+          },
+          {
+            "name": "北米・欧州",
+            "values": [
+              28.0,
+              26.0,
+              32.0,
+              36.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "海外利益率",
+          "values": [
+            6.5,
+            9.2,
+            12.8,
+            16.4
+          ]
+        },
+        "data_label_mode": "line_endpoints",
+        "line_decimal_places": 1
+      },
+      "split_ratio": "40:60"
     },
     {
       "template_id": "CORE-35",

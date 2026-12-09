@@ -296,7 +296,7 @@ def split_combo_bar_line_chart(chart: Any, bar_series_count: int) -> tuple[Any, 
         f'<c:axId val="{_SECONDARY_CAT_AX_ID}"/>'
         '<c:scaling><c:orientation val="minMax"/></c:scaling>'
         '<c:delete val="1"/>'
-        '<c:axPos val="b"/>'
+        '<c:axPos val="t"/>'
         '<c:majorTickMark val="none"/>'
         '<c:minorTickMark val="none"/>'
         '<c:tickLblPos val="none"/>'
@@ -312,10 +312,11 @@ def split_combo_bar_line_chart(chart: Any, bar_series_count: int) -> tuple[Any, 
         f"<c:valAx {nsdecls('c')}>"
         f'<c:axId val="{_SECONDARY_VAL_AX_ID}"/>'
         '<c:scaling><c:orientation val="minMax"/></c:scaling>'
+        '<c:delete val="0"/>'
         '<c:axPos val="r"/>'
         '<c:tickLblPos val="nextTo"/>'
         f'<c:crossAx val="{_SECONDARY_CAT_AX_ID}"/>'
-        '<c:crosses val="autoZero"/>'
+        '<c:crosses val="max"/>'
         '<c:crossBetween val="between"/>'
         "</c:valAx>"
     )

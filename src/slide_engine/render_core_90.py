@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR
-from pptx.util import Length
+from pptx.util import Inches, Length
 from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
@@ -74,6 +74,7 @@ SPEC = TemplateSpec(
 WIDE_COL_WEIGHTS: Final[tuple[int, int]] = (3, 7)
 WIDE_HEADING_MAX_LINES: Final[int] = 2
 POINT_MAX_LINES: Final[int] = 2
+MAX_BLOCK_HEIGHT: Final[Length] = Inches(1.850)
 ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "bg_white", SlideMaster.BORDER_WIDTH_GAP_PT
 )
@@ -162,7 +163,15 @@ def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> No
     """Render vertically stacked key message blocks as a single unified native table."""
     num_blocks = len(payload.blocks)
     is_full_width = box.width >= SlideMaster.CONTENT_BOX.width
-    accent_box, body_box = box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    max_table_h = Length(MAX_BLOCK_HEIGHT * num_blocks)
+    table_box = (
+        box.center_vertical(max_table_h)
+        if is_full_width
+        else BoundingBox(
+            box.left, box.top, box.width, Length(min(int(max_table_h), int(box.height)))
+        )
+    )
+    accent_box, body_box = table_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
     col_widths: tuple[Length, ...] = (
         (
             accent_box.width,
@@ -171,14 +180,16 @@ def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> No
         if is_full_width
         else (accent_box.width, body_box.width)
     )
-    row_heights = tuple(b.height for b in box.split_vertical_weights((1,) * num_blocks, Length(0)))
+    row_heights = tuple(
+        b.height for b in table_box.split_vertical_weights((1,) * num_blocks, Length(0))
+    )
     table_rows = [
         _build_block_row(block, r_idx, num_blocks, is_full_width=is_full_width)
         for r_idx, block in enumerate(payload.blocks)
     ]
     ShapeBuilder.add_table(
         slide,
-        box,
+        table_box,
         table_rows,
         col_widths=col_widths,
         row_heights=row_heights,
