@@ -82,6 +82,10 @@ def _check_color(key: str) -> None:
     _require(key in SlideMaster.COLORS, f"Invalid ColorKey: {key!r}.")
 
 
+def _check_enum(value: object, enum_type: type[object], label: str) -> None:
+    _require(isinstance(value, enum_type), f"Invalid {label}: {value!r}.")
+
+
 def _pad_pair(pad_x: Length | tuple[Length, Length]) -> tuple[Length, Length]:
     left, right = pad_x if isinstance(pad_x, tuple) else (pad_x, pad_x)
     return Length(_int(left)), Length(_int(right))
@@ -328,6 +332,11 @@ class SlideMaster:
 
 if SlideMaster.COLORS.keys() != set(get_args(ColorKey.__value__)):
     raise RuntimeError("SlideMaster.COLORS must match ColorKey literal members.")
+if (
+    frozenset(v for k, v in vars(SlideMaster).items() if k.startswith("FONT_PT_"))
+    != SlideMaster.ALLOWED_FONT_PTS
+):
+    raise RuntimeError("SlideMaster.ALLOWED_FONT_PTS must match SlideMaster.FONT_PT_* tokens.")
 
 
 # ======================================================================
@@ -362,9 +371,7 @@ class ParagraphSpec:
             "ParagraphSpec cannot set both is_heading and is_bullet.",
         )
         if self.alignment is not None:
-            _require(
-                isinstance(self.alignment, PP_ALIGN), f"Invalid alignment: {self.alignment!r}."
-            )
+            _check_enum(self.alignment, PP_ALIGN, "alignment")
         if self.space_after_pt is not None:
             _finite_float(self.space_after_pt)
         if self.max_lines is not None:
@@ -510,12 +517,14 @@ class TableCellStyle:
     def __post_init__(self) -> None:
         if self.bg_color is not None:
             _check_color(self.bg_color)
-        _require(
-            isinstance(self.vertical_anchor, MSO_ANCHOR),
-            f"Invalid vertical_anchor: {self.vertical_anchor!r}.",
-        )
+        _check_enum(self.vertical_anchor, MSO_ANCHOR, "vertical_anchor")
         object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
         object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
+
+    @property
+    def pad_lr(self) -> tuple[Length, Length]:
+        """Return normalized left and right horizontal padding in EMUs."""
+        return self.pad_x if isinstance(self.pad_x, tuple) else (self.pad_x, self.pad_x)
 
 
 _DEFAULT_TABLE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle()
@@ -540,7 +549,7 @@ def _border_pair(spec: TableBorderSpec | None) -> tuple[float, OoxmlColor] | Non
 
 def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
     """Apply padding, vertical anchor, ECMA-376 borders, and fill to a table cell."""
-    cell.margin_left, cell.margin_right = _pad_pair(style.pad_x)
+    cell.margin_left, cell.margin_right = style.pad_lr
     cell.margin_top = cell.margin_bottom = style.pad_y
     cell.vertical_anchor = style.vertical_anchor
     fill_color = SlideMaster.COLORS[style.bg_color] if style.bg_color is not None else None
@@ -598,6 +607,15 @@ def _normalize_table_styles(
             )
             grid[r][c] = replace(grid[r][c], border_bottom=b)
             grid[r + 1][c] = replace(grid[r + 1][c], border_top=b)
+    for r_idx, row in enumerate(rows):
+        c_cur = 0
+        for cell in row:
+            if cell.col_span > 1:
+                grid[r_idx][c_cur] = replace(
+                    grid[r_idx][c_cur],
+                    border_right=grid[r_idx][c_cur + cell.col_span - 1].border_right,
+                )
+            c_cur += cell.col_span
     return grid
 
 
@@ -630,10 +648,6 @@ def _prepare_table(
         c_cur, x_cur = 0, int(box.left)
         for cell_spec in row_cells:
             span = cell_spec.col_span
-            if span > 1:
-                styles[r_idx][c_cur] = replace(
-                    styles[r_idx][c_cur], border_right=styles[r_idx][c_cur + span - 1].border_right
-                )
             span_w = sum(col_emus[c_cur : c_cur + span])
             inner = BoundingBox(Length(x_cur), Length(y_cur), Length(span_w), Length(row_h)).inset(
                 cell_spec.style.pad_x, cell_spec.style.pad_y
@@ -709,7 +723,7 @@ class ShapeBuilder:
         adjustment: float | None = None,
     ) -> None:
         """Add a solid borderless OpenXML auto-shape with optional geometry adjustment."""
-        _require(isinstance(shape_type, MSO_SHAPE), f"Invalid MSO_SHAPE: {shape_type!r}.")
+        _check_enum(shape_type, MSO_SHAPE, "MSO_SHAPE")
         _check_color(bg_color)
         adj = _finite_float(adjustment) if adjustment is not None else None
         if adj is not None:
@@ -738,10 +752,7 @@ class ShapeBuilder:
         vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE,
     ) -> None:
         """Create a zero-margin textbox and render styled paragraph(s)."""
-        _require(
-            isinstance(vertical_anchor, MSO_ANCHOR),
-            f"Invalid vertical_anchor: {vertical_anchor!r}.",
-        )
+        _check_enum(vertical_anchor, MSO_ANCHOR, "vertical_anchor")
         spec_seq = (specs,) if isinstance(specs, ParagraphSpec) else specs
         if not (active := notify_layout(box, spec_seq)):
             return
