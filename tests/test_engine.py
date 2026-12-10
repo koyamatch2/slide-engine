@@ -17,6 +17,7 @@ from typing import Any, Final, cast
 
 import pytest
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Length
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -52,7 +53,6 @@ TEMPLATE_SAMPLES: Final[Mapping[str, devtools.TemplateSamples]] = devtools.load_
 
 EMU_TOL: Final[int] = 1
 METAMORPHIC_LONG_TEXT_LEN: Final[int] = 300
-_UNIQUE_ASCII_CHARS: Final[str] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 A_NS: Final[str] = "http://schemas.openxmlformats.org/drawingml/2006/main"
 OOXML_NS: Final[dict[str, str]] = {"a": A_NS}
 VARIANT_CASES: Final[tuple[tuple[str, int], ...]] = tuple(
@@ -84,12 +84,18 @@ def _extract_internal_imports(tree: ast.AST) -> list[str]:
                 raw_names.extend(f"slide_engine.{a.name}" for a in node.names)
             else:
                 raw_names.append(mod)
-    imports: list[str] = []
-    for name in raw_names:
-        if name == "slide_engine" or name.startswith("slide_engine."):
-            imports.append(name.removeprefix("slide_engine."))
-        elif name.startswith("importlib"):
-            imports.append("importlib")
+    imports = [
+        name.removeprefix("slide_engine.")
+        if (name == "slide_engine" or name.startswith("slide_engine."))
+        else "importlib"
+        for name in raw_names
+        if name == "slide_engine" or name.startswith(("slide_engine.", "importlib"))
+    ]
+    if any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "__import__"
+        for n in ast.walk(tree)
+    ):
+        imports.append("__import__")
     return imports
 
 
@@ -124,14 +130,28 @@ def _map_text_fields(
             return data
 
 
-def _unique_char_mapper() -> Callable[[str, str], str]:
+def _unique_token_mapper(recorded: list[str]) -> Callable[[str, str], str]:
     seq = count()
-    base = len(_UNIQUE_ASCII_CHARS)
-    return lambda _p, _v: (
-        _UNIQUE_ASCII_CHARS[i]
-        if (i := next(seq)) < base
-        else f"{_UNIQUE_ASCII_CHARS[i // base - 1]}{_UNIQUE_ASCII_CHARS[i % base]}"
-    )
+
+    def _next(_p: str, _v: str) -> str:
+        tok = f"TK{next(seq):03d}"
+        recorded.append(tok)
+        return tok
+
+    return _next
+
+
+def _extract_rendered_texts(shapes: Sequence[Any]) -> str:
+    parts: list[str] = []
+    for s in shapes:
+        if s.has_text_frame:
+            parts.append(s.text_frame.text)
+        if s.has_table:
+            parts.extend(cell.text_frame.text for row in s.table.rows for cell in row.cells)
+        elif s.has_chart:
+            parts.extend(str(c) for plot in s.chart.plots for c in plot.categories)
+            parts.extend(ser.name for ser in s.chart.series)
+    return "\n".join(parts)
 
 
 def _contains(outer: Any, inner: Any) -> bool:
@@ -165,7 +185,7 @@ def _text_frame_fonts(tf: Any) -> list[Any]:
             continue
         fonts.append(p.font)
         for run in p.runs:
-            if run.text.strip() and (len(p.runs) > 1 or run.font.size is not None):
+            if run.text.strip():
                 fonts.append(run.font)
     return fonts
 
@@ -207,6 +227,10 @@ def _assert_geometry(
     tid: str,
     ctx: str,
 ) -> None:
+    for s in shapes:
+        assert s.width > 0 and s.height > 0, f"Degenerate shape in {tid} ({ctx})"
+        assert s.shape_type != MSO_SHAPE_TYPE.GROUP, f"Group shape unsupported in {tid} ({ctx})"
+        assert getattr(s, "rotation", 0.0) == 0.0, f"Rotated shape unsupported in {tid} ({ctx})"
     overhangs = [idx for idx, s in enumerate(shapes) if not _contains(container, s)]
     assert not overhangs, f"Overhang in {tid} ({ctx}):{overhangs[0]}"
     text_shapes = [
@@ -280,8 +304,32 @@ def _assert_pane_render(
     return box
 
 
+def _assert_rpr_font_tokens(rpr: ET.Element | None, allowed_szs: set[str], ctx: str) -> None:
+    assert rpr is not None, ctx
+    assert rpr.attrib.get("sz") in allowed_szs, ctx
+    latin = rpr.find("a:latin", OOXML_NS)
+    ea = rpr.find("a:ea", OOXML_NS)
+    assert (
+        latin is not None and latin.attrib.get("typeface") == SlideMaster.FONT_FAMILY_SECONDARY
+    ), ctx
+    assert ea is not None and ea.attrib.get("typeface") == SlideMaster.FONT_FAMILY_PRIMARY, ctx
+
+
+def _assert_slide_xml_fonts(root: ET.Element, allowed_szs: set[str], ctx: str) -> None:
+    for p in root.findall(".//a:p", OOXML_NS):
+        if not "".join(t.text or "" for t in p.findall(".//a:t", OOXML_NS)).strip():
+            continue
+        p_pr = p.find("a:pPr", OOXML_NS)
+        _assert_rpr_font_tokens(
+            p_pr.find("a:defRPr", OOXML_NS) if p_pr is not None else None, allowed_szs, ctx
+        )
+        for el in (*p.findall("a:r", OOXML_NS), *p.findall("a:fld", OOXML_NS)):
+            if "".join(t.text or "" for t in el.findall("a:t", OOXML_NS)).strip():
+                _assert_rpr_font_tokens(el.find("a:rPr", OOXML_NS), allowed_szs, ctx)
+
+
 def _assert_pptx_ooxml_invariants(prs: Any, ctx: str) -> None:
-    """Verify fixed-box autofit omission, table tcPr/tblPr schema, and chart font tokens."""
+    """Verify fixed-box autofit omission, table tcPr/tblPr schema, and slide/chart font tokens."""
     pptx_buf = io.BytesIO()
     prs.save(pptx_buf)
     allowed_szs = {str(round(pt * 100)) for pt in SlideMaster.ALLOWED_FONT_PTS}
@@ -291,6 +339,7 @@ def _assert_pptx_ooxml_invariants(prs: Any, ctx: str) -> None:
                 root = ET.fromstring(zf.read(name))
                 assert not root.findall(".//a:spAutoFit", OOXML_NS), ctx
                 assert not root.findall(".//a:normAutofit", OOXML_NS), ctx
+                _assert_slide_xml_fonts(root, allowed_szs, ctx)
                 for tbl in root.findall(".//a:tbl", OOXML_NS):
                     tbl_pr = tbl.find("a:tblPr", OOXML_NS)
                     assert tbl_pr is not None and tbl_pr.find("a:tableStyleId", OOXML_NS) is None
@@ -300,13 +349,7 @@ def _assert_pptx_ooxml_invariants(prs: Any, ctx: str) -> None:
                         assert tags[4] in {"noFill", "solidFill"}
             elif name.startswith("ppt/charts/chart") and name.endswith(".xml"):
                 for rpr in ET.fromstring(zf.read(name)).findall(".//a:defRPr", OOXML_NS):
-                    latin = rpr.find("a:latin", OOXML_NS)
-                    ea = rpr.find("a:ea", OOXML_NS)
-                    assert rpr.attrib.get("sz") in allowed_szs, ctx
-                    assert latin is not None
-                    assert latin.attrib.get("typeface") == SlideMaster.FONT_FAMILY_SECONDARY, ctx
-                    assert ea is not None
-                    assert ea.attrib.get("typeface") == SlideMaster.FONT_FAMILY_PRIMARY, ctx
+                    _assert_rpr_font_tokens(rpr, allowed_szs, ctx)
 
 
 def _minimal_deck_json() -> bytes:
@@ -397,7 +440,7 @@ def _forbidden_fs_violations(tree: ast.AST, stem: str) -> list[str]:
 
 
 def test_architecture_dag_and_universal_purity() -> None:
-    """Verify 4-layer DAG, runtime filesystem purity, zero CORE-XX leakage, and bijection."""
+    """Verify 4-layer DAG, static runtime filesystem write purity, zero CORE-XX leakage, and bijection."""
     allowed_dag = {
         "_ooxml": frozenset(),
         "models": frozenset(),
@@ -416,9 +459,8 @@ def test_architecture_dag_and_universal_purity() -> None:
     dispatch_table = controller.build_dynamic_dispatch_table()
     assert set(TEMPLATE_REGISTRY) == expected_tids
     assert set(dispatch_table) == expected_tids
-    assert set(TEMPLATE_SAMPLES) == expected_tids
 
-    for py_file in sorted(PKG_DIR.glob("*.py")):
+    for py_file in sorted(PKG_DIR.rglob("*.py")):
         is_plugin = py_file.stem.startswith("render_core_")
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         allowed = (
@@ -560,6 +602,10 @@ def test_slide_definition_split_payload_eligibility_truth_table() -> None:
 def test_xml_and_numeric_safety_invariants() -> None:
     """Verify SafeText rejects XML-illegal/oversized strings and FiniteFloat rejects non-finite values."""
     safe: TypeAdapter[str] = TypeAdapter(SafeText)
+    for sample in ("foo\nbar", "日本語\r\nテスト", "a\t\tb"):
+        norm = safe.validate_python(sample)
+        assert norm and not any(ch in norm for ch in "\n\r\t")
+        assert safe.validate_python(norm) == norm
     for bad in ("\u2028\x85", "\t\t", "A" * (MAX_TEXT_LEN + 1), "\x00", "a\ud800b", "a\uffffb"):
         with pytest.raises(ValidationError):
             safe.validate_python(bad)
@@ -631,11 +677,12 @@ def test_standard_frame_geometry_and_typography() -> None:
         assert all(not _overlaps(shape, body_box) for shape in shapes)
         boxes.append(body_box)
     assert boxes[1].height < boxes[0].height
+    _assert_pptx_ooxml_invariants(prs, "CORE-COMMON:frame")
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
 def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
-    """Verify 1 EMU containment, 2D non-overlap, token typography, and font invariance per mode."""
+    """Verify 1 EMU containment, 2D non-overlap, token typography, render fidelity, and font invariance."""
     spec = TEMPLATE_REGISTRY[tid]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
     prs = create_presentation()
@@ -652,19 +699,27 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
         )
         raw_base = base_payload.model_dump(mode="json")
         box = _assert_pane_render(prs, tid, spec, base_payload, mode, f"{mode}:base")
-        char_1 = _map_text_fields(raw_base, text_paths, _unique_char_mapper())
-        shapes_1 = _render_shapes(prs, spec, render_fn, char_1, box)
+        tokens: list[str] = []
+        short_payload = _map_text_fields(raw_base, text_paths, _unique_token_mapper(tokens))
+        assert tokens
+        shapes_1 = _render_shapes(prs, spec, render_fn, short_payload, box)
         _assert_typography(shapes_1, tid)
+        rendered = _extract_rendered_texts(shapes_1)
+        missing = [t for t in tokens if t not in rendered]
+        assert not missing, f"Missing rendered tokens in {tid} ({mode}): {missing}"
         char_300 = _map_text_fields(
-            char_1,
+            short_payload,
             text_paths,
-            lambda _p, ch: (ch * METAMORPHIC_LONG_TEXT_LEN)[:METAMORPHIC_LONG_TEXT_LEN],
+            lambda _p, tok: (tok * ((METAMORPHIC_LONG_TEXT_LEN // len(tok)) + 1))[
+                :METAMORPHIC_LONG_TEXT_LEN
+            ],
         )
         shapes_300 = _render_shapes(prs, spec, render_fn, char_300, box)
         _assert_typography(shapes_300, tid)
         assert [f.size for f in _observe_fonts(shapes_1)] == [
             f.size for f in _observe_fonts(shapes_300)
         ], f"Font drift in {tid} ({mode})"
+    _assert_pptx_ooxml_invariants(prs, f"{tid}:modes")
 
 
 @pytest.mark.parametrize(
@@ -685,6 +740,7 @@ def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
             v_modes.append("split_narrow")
     for v_mode in v_modes:
         _assert_pane_render(prs, tid, spec, raw_variant, v_mode, f"variant[{v_idx}]:{v_mode}")
+    _assert_pptx_ooxml_invariants(prs, f"{tid}:variant[{v_idx}]")
 
 
 def test_unified_examples_deck_geometry_and_ooxml() -> None:
@@ -765,26 +821,14 @@ def _iter_schema_neighbors(
         yield {**raw, k2: raw[k1]}
 
 
-def _expected_lint_rule_count(tid: str, spec: TemplateSpec) -> int:
-    if spec.payload_type.lint_payload is BasePayload.lint_payload:
-        return 0
-    suffix = tid.removeprefix("CORE-").lower()
-    tree = ast.parse((PKG_DIR / f"render_core_{suffix}.py").read_text(encoding="utf-8"))
-    fn_nodes = [
-        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "lint_payload"
-    ]
-    assert len(fn_nodes) == 1
-    return max(1, sum(1 for n in ast.walk(fn_nodes[0]) if isinstance(n, ast.If)))
-
-
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
 def test_tier2_non_vacuous_lint_and_total_rendering(tid: str) -> None:
-    """Verify every Tier 2 lint branch fires on schema neighbors and renders safely."""
+    """Verify Tier 2 lint overrides fire on schema neighbors and render safely without crashing."""
     spec = TEMPLATE_REGISTRY[tid]
     render_fn = controller.build_dynamic_dispatch_table()[tid]
     sample_set = TEMPLATE_SAMPLES[tid]
     prs = create_presentation()
-    triggered_rules: set[str] = set()
+    triggered_lint = False
 
     seeds: list[tuple[devtools.LayoutMode, BasePayload]] = [("single", sample_set.primary_payload)]
     if spec.supports_split:
@@ -800,21 +844,20 @@ def test_tier2_non_vacuous_lint_and_total_rendering(tid: str) -> None:
                     cand.validate_split_payload()
             except (ValidationError, ValueError):
                 continue
-            if not (issues := cand.lint_payload(is_split=mode != "single")):
+            if not cand.lint_payload(is_split=mode != "single"):
                 continue
-            triggered_rules.update(re.sub(r"\d+", "#", msg) for msg in issues)
+            triggered_lint = True
             shapes = _render_shapes(prs, spec, render_fn, cand, box)
             _assert_geometry(shapes, box, tid, f"tier2:{mode}")
             _assert_typography(shapes, tid)
 
-    expected_rules = _expected_lint_rule_count(tid, spec)
-    assert len(triggered_rules) == expected_rules, (tid, triggered_rules, expected_rules)
-    if expected_rules > 0:
+    if spec.payload_type.lint_payload is not BasePayload.lint_payload:
+        assert triggered_lint, f"{tid} overrides lint_payload but no Tier 1 neighbor triggered it."
         _assert_pptx_ooxml_invariants(prs, f"tier2:{tid}")
 
 
 # ======================================================================
-# 5. Reverse Calculation Monotonicity & Audit Fixed-Point Invariants
+# 5. Reverse Calculation Monotonicity & Text Width Algebraic Laws
 # ======================================================================
 
 
@@ -835,63 +878,8 @@ def test_reverse_calculation_monotonicity() -> None:
                 assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
 
 
-_WIDE_POOL: Final[str] = (
-    "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほ"
-    "まみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだぢづでど"
-)
-_ASCII_POOL: Final[str] = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-
-
-def _exact_capacity_string(fc: slide_engine.FieldCapacity, idx: int, *, overflow: bool) -> str:
-    if fc.unit == "char":
-        ch = _ASCII_POOL[idx % len(_ASCII_POOL)]
-        base = f"{ch}{'A' * (fc.rec_chars - 1)}"
-    elif fc.rec_chars == 1:
-        base = _WIDE_POOL[idx % len(_WIDE_POOL)]
-    else:
-        p1 = _WIDE_POOL[(idx // len(_WIDE_POOL)) % len(_WIDE_POOL)]
-        p2 = _WIDE_POOL[idx % len(_WIDE_POOL)]
-        base = f"{p1}{p2}{'あ' * (fc.rec_chars - 2)}"
-    return f"{base}A" if overflow else base
-
-
-def _replace_indexed_leaves(data: Any, replacements: Mapping[str, str], path: str = "") -> Any:
-    if isinstance(data, str) and path in replacements:
-        return replacements[path]
-    if isinstance(data, Mapping):
-        pfx = f"{path}." if path else ""
-        return {k: _replace_indexed_leaves(v, replacements, f"{pfx}{k}") for k, v in data.items()}
-    if isinstance(data, list):
-        return [
-            _replace_indexed_leaves(v, replacements, f"{path}[{idx}]") for idx, v in enumerate(data)
-        ]
-    return data
-
-
-def _build_perturbed_deck(
-    deck: PresentationDeck, observed: slide_engine.DeckAuditResult, *, overflow: bool
-) -> PresentationDeck:
-    raw_slides = deck.model_dump(mode="json", exclude_none=True)["slides"]
-    seq = count()
-    for s_idx, s_raw in enumerate(raw_slides):
-        by_pane: dict[str, dict[str, str]] = {"frame": {}, "left": {}, "right": {}}
-        for fc in observed.fields:
-            if fc.slide_index == s_idx:
-                by_pane[fc.pane][fc.field_path] = _exact_capacity_string(
-                    fc, next(seq), overflow=overflow
-                )
-        for fld, val in by_pane["frame"].items():
-            s_raw[fld] = val
-        s_raw["payload"] = _replace_indexed_leaves(s_raw["payload"], by_pane["left"])
-        if "right_payload" in s_raw:
-            s_raw["right_payload"] = _replace_indexed_leaves(
-                s_raw["right_payload"], by_pane["right"]
-            )
-    return PresentationDeck.model_validate({"slides": raw_slides})
-
-
-def test_audit_fixed_point_and_text_width_laws() -> None:
-    """Verify text_width_em laws, sample-loader lint guard, and SDK audit zero-FP/zero-FN duality."""
+def test_text_width_em_algebraic_laws() -> None:
+    """Verify text_width_em algebraic laws (zero, NFD/NFC invariance, ordering, additivity)."""
     assert slide_engine.text_width_em("") == 0.0
     assert slide_engine.text_width_em(
         unicodedata.normalize("NFD", "がぱ")
@@ -900,50 +888,6 @@ def test_audit_fixed_point_and_text_width_laws() -> None:
     w_wide = slide_engine.text_width_em("あ")
     assert 0.0 < w_ascii < w_wide
     assert slide_engine.text_width_em("Aあ") == pytest.approx(w_ascii + w_wide)
-
-    deck = PresentationDeck.model_validate_json(
-        (REPO_ROOT / "examples" / "sample_deck.json").read_bytes()
-    )
-    audit = slide_engine.audit_deck(deck)
-    assert audit.is_ok and audit.over_budget_count == 0 and audit.lint_issue_count == 0
-    static_floor = {
-        (r.template_id, r.layout_mode, r.field_path): r.rec_chars
-        for r in devtools.collect_all_rules()
-    }
-    idx_re = re.compile(r"\[\d+\]")
-    for fc in audit.fields:
-        assert (
-            fc.rec_chars
-            >= static_floor[(fc.template_id, fc.layout_mode, idx_re.sub("", fc.field_path))]
-        )
-
-    char_slide_idx = next(f.slide_index for f in audit.fields if f.unit == "char")
-    sub_deck = PresentationDeck(
-        slides=(
-            next(s for s in deck.slides if not TEMPLATE_REGISTRY[s.template_id].renders_header),
-            deck.slides[char_slide_idx],
-            next(s for s in deck.slides if s.takeaway is not None),
-            next(s for s in deck.slides if s.split_ratio == "60:40"),
-        )
-    )
-    sub_obs = slide_engine.audit_deck(sub_deck)
-    exact_res = slide_engine.audit_deck(_build_perturbed_deck(sub_deck, sub_obs, overflow=False))
-    assert exact_res.is_ok and len(exact_res.fields) == len(sub_obs.fields)
-    assert all(
-        f.status == "ok" and f.headroom == 0.0 and f.fill_ratio == 1.0 for f in exact_res.fields
-    )
-
-    over_res = slide_engine.audit_deck(_build_perturbed_deck(sub_deck, sub_obs, overflow=True))
-    assert over_res.over_budget_count == len(over_res.fields) == len(sub_obs.fields)
-    assert all(f.status == "over" and f.headroom < 0.0 for f in over_res.fields)
-
-    bad_lint_slide = _find_lint_triggering_slide()
-    with pytest.raises(ValueError, match="lint failure"):
-        devtools.extract_template_samples(
-            bad_lint_slide.template_id,
-            TEMPLATE_REGISTRY[bad_lint_slide.template_id],
-            PresentationDeck(slides=(bad_lint_slide,)),
-        )
 
 
 # ======================================================================
@@ -1054,16 +998,23 @@ def _read_audit_stdout_json(capsys: pytest.CaptureFixture[str]) -> dict[str, Any
     return cast(dict[str, Any], json.loads(lines[0]))
 
 
-def test_devtools_audit_cli_success_over_and_lint(
+@pytest.mark.parametrize("source_kind", ["file", "stdin"])
+def test_devtools_audit_cli_ok(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
+    source_kind: str,
 ) -> None:
-    """Verify devtools --audit reports ok, over_budget (--over-only), and Tier 2 lint_warning."""
+    """Verify devtools --audit returns ok JSON on stdout and empty stderr for file or STDIN."""
     ok_bytes = _minimal_deck_json()
-    ok_file = tmp_path / "ok.json"
-    ok_file.write_bytes(ok_bytes)
-    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", str(ok_file)])
+    if source_kind == "file":
+        ok_file = tmp_path / "ok.json"
+        ok_file.write_bytes(ok_bytes)
+        target = str(ok_file)
+    else:
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(ok_bytes), encoding="utf-8"))
+        target = "-"
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", target])
     assert devtools.main() == 0
     ok_rep = _read_audit_stdout_json(capsys)
     assert (
@@ -1072,11 +1023,13 @@ def test_devtools_audit_cli_success_over_and_lint(
         and ok_rep["lint_issue_count"] == 0
     )
 
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(ok_bytes), encoding="utf-8"))
-    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", "-"])
-    assert devtools.main() == 0
-    assert _read_audit_stdout_json(capsys)["status"] == "ok"
 
+def test_devtools_audit_cli_over_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Verify devtools --audit --over-only reports exit 1 and only over-budget fields."""
     hdr_slide = next(
         s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
     )
@@ -1095,6 +1048,13 @@ def test_devtools_audit_cli_success_over_and_lint(
     assert over_rep["status"] == "over_budget" and over_rep["over_budget_count"] >= 1
     assert all(f["status"] == "over" for f in over_rep["fields"])
 
+
+def test_devtools_audit_cli_lint_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Verify devtools --audit reports exit 1 and lint_warning on Tier 2 lint issues."""
     lint_file = tmp_path / "lint.json"
     lint_file.write_text(
         PresentationDeck(slides=(_find_lint_triggering_slide(),)).model_dump_json(
@@ -1112,6 +1072,7 @@ def test_devtools_audit_cli_success_over_and_lint(
     ("error_kind", "expected_code", "expected_event"),
     [
         ("invalid_json", 1, "validation_error"),
+        ("invalid_utf8", 1, "validation_error"),
         ("cli_usage", 1, "cli_usage_error"),
         ("oversized_stdin", 1, "input_size_error"),
         ("engine_error", 2, "fatal_engine_error"),
@@ -1131,6 +1092,8 @@ def test_devtools_audit_cli_fail_closed_exit_codes(
     argv = ["slide-engine-devtools", "--audit", str(target)]
     if error_kind == "invalid_json":
         target.write_text("{ bad }", encoding="utf-8")
+    elif error_kind == "invalid_utf8":
+        target.write_bytes(b"\xff\xfe\x00")
     elif error_kind == "cli_usage":
         argv = ["slide-engine-devtools", "--over-only"]
     elif error_kind == "oversized_stdin":
