@@ -94,22 +94,27 @@ class Core31Payload(BasePayload):
         )
 
     def validate_split_payload(self) -> None:
-        """Restrict category count and multi-series label density in split panes."""
+        """Restrict category count in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
             raise ValueError(
                 f"Split-pane horizontal bar chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
                 f"got {len(self.categories)}."
             )
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when split-pane multi-series all-point labels exceed readable density."""
         total_points = len(self.categories) * len(self.series)
         if (
-            self.data_label_mode == "all"
+            is_split
+            and self.data_label_mode == "all"
             and len(self.series) > 1
             and total_points > MAX_SPLIT_ALL_LABELS_POINTS
         ):
-            raise ValueError(
-                f"data_label_mode='all' on split-pane multi-series charts allows at most "
-                f"{MAX_SPLIT_ALL_LABELS_POINTS} total points, got {total_points}."
+            return (
+                f"data_label_mode='all' on split-pane multi-series charts recommends at most "
+                f"{MAX_SPLIT_ALL_LABELS_POINTS} total points, got {total_points}.",
             )
+        return ()
 
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:

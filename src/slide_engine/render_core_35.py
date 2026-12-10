@@ -90,35 +90,40 @@ class Core35Payload(BasePayload):
         )
 
     def validate_split_payload(self) -> None:
-        """Restrict category count and 1-decimal dense labels in split panes."""
+        """Restrict category count in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
             raise ValueError(
                 f"Split-pane 100% stacked composition chart allows at most {MAX_SPLIT_CATEGORIES} "
                 f"categories, got {len(self.categories)}."
             )
-        if self.data_label_mode == "all" and self.decimal_places == 1:
-            raise ValueError(
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn on middle-series highlight or dense 1-decimal split-pane all-labels."""
+        issues: list[str] = []
+        if is_split and self.data_label_mode == "all" and self.decimal_places == 1:
+            issues.append(
                 "Split-pane 100% stacked composition chart with data_label_mode='all' "
-                "requires decimal_places=0 to prevent label collisions."
+                "recommends decimal_places=0 to prevent label collisions."
             )
+        if self.highlight_series_index is not None and self.highlight_series_index not in (
+            0,
+            len(self.series) - 1,
+        ):
+            issues.append(
+                f"highlight_series_index ({self.highlight_series_index}) should be 0 or "
+                f"{len(self.series) - 1} (baseline-aligned edge series only)."
+            )
+        return tuple(issues)
 
     @model_validator(mode="after")
     def validate_composition_integrity(self) -> Self:
-        """Validate shared chart contracts, positive category totals, and edge-only highlight."""
+        """Validate shared chart contracts and positive category totals."""
         validate_chart_inputs(
             XL_CHART_TYPE.COLUMN_STACKED_100,
             self.categories,
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
         )
-        if self.highlight_series_index is not None and self.highlight_series_index not in (
-            0,
-            len(self.series) - 1,
-        ):
-            raise ValueError(
-                f"highlight_series_index ({self.highlight_series_index}) must be 0 or "
-                f"{len(self.series) - 1} (baseline-aligned edge series only)."
-            )
         return self
 
 

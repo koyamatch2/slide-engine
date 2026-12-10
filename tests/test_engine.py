@@ -7,22 +7,26 @@ import io
 import json
 import re
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
-from itertools import combinations, count, pairwise
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from itertools import combinations, count, pairwise, product
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from pptx import Presentation
 from pptx.util import Length
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
+import slide_engine
 from slide_engine import controller, devtools
 from slide_engine.__main__ import main
 from slide_engine.controller import (
     PresentationDeck,
+    SlideDefinition,
+    SplitRatio,
     get_template_registry,
     render_standard_frame,
 )
@@ -317,17 +321,93 @@ def _minimal_deck_json() -> bytes:
 # ======================================================================
 
 
+_FORBIDDEN_FS_MODULES: Final[frozenset[str]] = frozenset({"os", "shutil", "tempfile"})
+_PATH_ALLOWED_MODULES: Final[frozenset[str]] = frozenset({"models", "controller", "__main__"})
+_FORBIDDEN_WRITE_ATTRS: Final[frozenset[str]] = frozenset(
+    {
+        "write_text",
+        "write_bytes",
+        "mkdir",
+        "unlink",
+        "rmdir",
+        "rename",
+        "replace",
+        "touch",
+        "chmod",
+    }
+)
+_FORBIDDEN_REPO_FILES: Final[frozenset[str]] = frozenset(
+    {
+        "pyproject.toml",
+        "README.md",
+        "AGENTS.md",
+        "AI_SLIDE_RULES.md",
+        "ai_slide_rules.json",
+        "visual_check_deck.pptx",
+        "sample_deck.json",
+    }
+)
+
+
+def _forbidden_import_violations(tree: ast.AST, stem: str) -> list[str]:
+    roots: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.split(".")[0])
+    bad = sorted(roots & _FORBIDDEN_FS_MODULES)
+    if "pathlib" in roots and stem not in _PATH_ALLOWED_MODULES:
+        bad.append("pathlib")
+    return [f"import:{name}" for name in bad]
+
+
+def _is_forbidden_open_call(node: ast.Call, stem: str) -> bool:
+    if isinstance(node.func, ast.Name) and node.func.id == "open":
+        return True
+    if not (isinstance(node.func, ast.Attribute) and node.func.attr == "open"):
+        return False
+    if stem not in _PATH_ALLOWED_MODULES:
+        return True
+    if stem == "__main__":
+        return False
+    return not (node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "rb")
+
+
+def _forbidden_fs_violations(tree: ast.AST, stem: str) -> list[str]:
+    if stem == "devtools":
+        return []
+    violations = _forbidden_import_violations(tree, stem)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _is_forbidden_open_call(node, stem):
+            violations.append("call:open")
+        if (
+            stem != "__main__"
+            and isinstance(node, ast.Attribute)
+            and node.attr in _FORBIDDEN_WRITE_ATTRS
+        ):
+            violations.append(f"write_attr:{node.attr}")
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value in _FORBIDDEN_REPO_FILES
+        ):
+            violations.append(f"repo_file:{node.value}")
+    return violations
+
+
 def test_architecture_dag_and_universal_purity() -> None:
-    """Verify 4-layer DAG, zero CORE-XX leakage, and template registry bijection."""
+    """Verify 4-layer DAG, runtime filesystem purity, zero CORE-XX leakage, and bijection."""
     allowed_dag = {
         "_ooxml": frozenset(),
         "models": frozenset(),
         "core_base": frozenset({"_ooxml"}),
         "core_charts": frozenset({"_ooxml", "core_base"}),
         "controller": frozenset({"core_base", "models", "importlib"}),
-        "devtools": frozenset({"core_base", "core_charts", "models", "controller"}),
+        "audit": frozenset({"core_base", "models", "controller"}),
+        "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
         "__main__": frozenset({"core_base", "models", "controller"}),
-        "__init__": frozenset({"core_base", "models", "controller"}),
+        "__init__": frozenset({"core_base", "models", "controller", "audit"}),
     }
     expected_tids = {
         f"CORE-{p.stem.removeprefix('render_core_').upper()}"
@@ -351,6 +431,125 @@ def test_architecture_dag_and_universal_purity() -> None:
         own_tid = f"CORE-{py_file.stem.removeprefix('render_core_').upper()}" if is_plugin else None
         bad_tids = _forbidden_tids(tree, own_tid)
         assert not bad_tids, f"Forbidden CORE-XX in {py_file.name}: {bad_tids}"
+        fs_bad = _forbidden_fs_violations(tree, py_file.stem)
+        assert not fs_bad, f"Filesystem purity violation in {py_file.name}: {fs_bad}"
+
+
+def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
+    seen: set[tuple[bool, bool, bool, bool]] = set()
+    reps: list[tuple[str, TemplateSpec]] = []
+    for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
+        spec = TEMPLATE_REGISTRY[tid]
+        sig = (
+            spec.renders_header,
+            spec.supports_split,
+            spec.supports_narrow_pane,
+            spec.supports_takeaway,
+        )
+        if sig not in seen:
+            seen.add(sig)
+            reps.append((tid, spec))
+    return reps
+
+
+def _slide_validates(raw: Mapping[str, Any]) -> bool:
+    try:
+        SlideDefinition.model_validate(raw)
+    except ValidationError:
+        return False
+    return True
+
+
+def test_slide_definition_single_capability_truth_table() -> None:
+    """Verify single-pane SlideDefinition validation matches TemplateSpec flags bi-directionally."""
+    for tid, spec in _capability_representatives():
+        pri = TEMPLATE_SAMPLES[tid].primary_payload.model_dump(mode="json")
+        for has_t, has_l, has_f, has_tk, has_ratio in product((False, True), repeat=5):
+            raw: dict[str, Any] = {
+                "template_id": tid,
+                "payload": pri,
+                **({"title": "主題"} if has_t else {}),
+                **({"lead": "結論"} if has_l else {}),
+                **({"footnote": "出典"} if has_f else {}),
+                **({"takeaway": "示唆：行動"} if has_tk else {}),
+                **({"split_ratio": "50:50"} if has_ratio else {}),
+            }
+            expected = (not has_ratio) and (
+                (not (has_t or has_l or has_f or has_tk))
+                if not spec.renders_header
+                else (has_t and has_l and (not has_tk or spec.supports_takeaway))
+            )
+            assert _slide_validates(raw) is expected, (tid, raw)
+
+
+def test_slide_definition_split_capability_truth_table() -> None:
+    """Verify split-pane SlideDefinition validation matches TemplateSpec flags bi-directionally."""
+    reps = _capability_representatives()
+    ratios: tuple[SplitRatio | None, ...] = (None, "50:50", "60:40", "40:60")
+    for (ltid, lspec), (rtid, rspec) in product(reps, repeat=2):
+        lpay = TEMPLATE_SAMPLES[ltid].effective_secondary_payload.model_dump(mode="json")
+        rpay = TEMPLATE_SAMPLES[rtid].effective_secondary_payload.model_dump(mode="json")
+        for ratio, has_tk in product(ratios, (False, True)):
+            raw_split: dict[str, Any] = {
+                "template_id": ltid,
+                "title": "主題",
+                "lead": "結論",
+                "payload": lpay,
+                "right_template_id": rtid,
+                "right_payload": rpay,
+                **({"split_ratio": ratio} if ratio is not None else {}),
+                **({"takeaway": "示唆：行動"} if has_tk else {}),
+            }
+            expected = (
+                lspec.supports_split
+                and rspec.supports_split
+                and (ratio != "60:40" or rspec.supports_narrow_pane)
+                and (ratio != "40:60" or lspec.supports_narrow_pane)
+                and (not has_tk or (lspec.supports_takeaway and rspec.supports_takeaway))
+            )
+            assert _slide_validates(raw_split) is expected, (ltid, rtid, ratio, has_tk)
+    split_rep = next(t for t, s in reps if s.supports_split)
+    sp_pay = TEMPLATE_SAMPLES[split_rep].effective_secondary_payload.model_dump(mode="json")
+    for bad_pair in ({"right_template_id": split_rep}, {"right_payload": sp_pay}):
+        assert not _slide_validates(
+            {
+                "template_id": split_rep,
+                "title": "主題",
+                "lead": "結論",
+                "payload": sp_pay,
+                **bad_pair,
+            }
+        )
+
+
+def test_slide_definition_split_payload_eligibility_truth_table() -> None:
+    """Verify SlideDefinition enforces validate_split_payload() on both left and right panes."""
+    saw_ineligible = False
+    for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
+        spec = TEMPLATE_REGISTRY[tid]
+        if not spec.supports_split:
+            continue
+        sample_set = TEMPLATE_SAMPLES[tid]
+        partner = sample_set.effective_secondary_payload.model_dump(mode="json")
+        for cand in (sample_set.primary_payload, *sample_set.variants):
+            expected = _split_eligible(spec, cand)
+            saw_ineligible |= not expected
+            cand_raw = cand.model_dump(mode="json")
+            for l_pay, r_pay in ((cand_raw, partner), (partner, cand_raw)):
+                assert (
+                    _slide_validates(
+                        {
+                            "template_id": tid,
+                            "title": "主題",
+                            "lead": "結論",
+                            "payload": l_pay,
+                            "right_template_id": tid,
+                            "right_payload": r_pay,
+                        }
+                    )
+                    is expected
+                ), tid
+    assert saw_ineligible
 
 
 # ======================================================================
@@ -502,8 +701,120 @@ def test_unified_examples_deck_geometry_and_ooxml() -> None:
     _assert_pptx_ooxml_invariants(prs, "sample_deck.json")
 
 
+def _deref_schema(node: Mapping[str, Any], defs: Mapping[str, Any]) -> Mapping[str, Any]:
+    cur = node
+    while "$ref" in cur:
+        cur = cast(Mapping[str, Any], defs[str(cur["$ref"]).removeprefix("#/$defs/")])
+    return cur
+
+
+def _set_all_bools(data: Any, target: bool) -> Any:
+    if isinstance(data, bool):
+        return target
+    if isinstance(data, dict):
+        return {k: _set_all_bools(v, target) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_set_all_bools(v, target) for v in data]
+    return data
+
+
+def _iter_literal_and_int_neighbors(
+    model_cls: type[BaseModel], raw: dict[str, Any]
+) -> Iterator[dict[str, Any]]:
+    schema = model_cls.model_json_schema()
+    defs = cast(Mapping[str, Any], schema.get("$defs", {}))
+    enum_fields: list[tuple[str, tuple[Any, ...]]] = []
+    for name, prop in cast(Mapping[str, Any], schema.get("properties", {})).items():
+        resolved = _deref_schema(prop, defs)
+        sub_nodes = (_deref_schema(sub, defs) for sub in resolved.get("anyOf", ()))
+        for cand in (resolved, *sub_nodes):
+            if "enum" in cand:
+                vals = tuple(cand["enum"])
+                enum_fields.append((name, vals))
+                for val in vals:
+                    yield {**raw, name: val}
+            elif cand.get("type") == "integer":
+                for idx in range(4):
+                    yield {**raw, name: idx}
+    for (k1, vals1), (k2, vals2) in combinations(enum_fields, 2):
+        for v1, v2 in product(vals1, vals2):
+            yield {**raw, k1: v1, k2: v2}
+
+
+def _iter_submodel_none_neighbors(raw: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    for key, val in raw.items():
+        if isinstance(val, dict):
+            for sub_k, sub_v in val.items():
+                if sub_v is not None:
+                    yield {**raw, key: {**val, sub_k: None}}
+        elif isinstance(val, list) and val and isinstance(val[0], dict):
+            for sub_k, sub_v in val[0].items():
+                if sub_v is not None:
+                    yield {**raw, key: [{**val[0], sub_k: None}, *val[1:]]}
+
+
+def _iter_schema_neighbors(
+    model_cls: type[BaseModel], raw: dict[str, Any]
+) -> Iterator[dict[str, Any]]:
+    yield _set_all_bools(raw, True)
+    yield _set_all_bools(raw, False)
+    yield from _iter_literal_and_int_neighbors(model_cls, raw)
+    yield from _iter_submodel_none_neighbors(raw)
+    str_keys = [k for k, v in raw.items() if isinstance(v, str)]
+    for k1, k2 in combinations(str_keys, 2):
+        yield {**raw, k2: raw[k1]}
+
+
+def _expected_lint_rule_count(tid: str, spec: TemplateSpec) -> int:
+    if spec.payload_type.lint_payload is BasePayload.lint_payload:
+        return 0
+    suffix = tid.removeprefix("CORE-").lower()
+    tree = ast.parse((PKG_DIR / f"render_core_{suffix}.py").read_text(encoding="utf-8"))
+    fn_nodes = [
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "lint_payload"
+    ]
+    assert len(fn_nodes) == 1
+    return max(1, sum(1 for n in ast.walk(fn_nodes[0]) if isinstance(n, ast.If)))
+
+
+@pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
+def test_tier2_non_vacuous_lint_and_total_rendering(tid: str) -> None:
+    """Verify every Tier 2 lint branch fires on schema neighbors and renders safely."""
+    spec = TEMPLATE_REGISTRY[tid]
+    render_fn = controller.build_dynamic_dispatch_table()[tid]
+    sample_set = TEMPLATE_SAMPLES[tid]
+    prs = create_presentation()
+    triggered_rules: set[str] = set()
+
+    seeds: list[tuple[devtools.LayoutMode, BasePayload]] = [("single", sample_set.primary_payload)]
+    if spec.supports_split:
+        seeds.append(("split_half", sample_set.effective_secondary_payload))
+
+    for mode, base_payload in seeds:
+        box = devtools.pane_box(spec, mode)
+        raw = base_payload.model_dump(mode="json")
+        for cand_raw in _iter_schema_neighbors(spec.payload_type, raw):
+            try:
+                cand = spec.payload_type.model_validate(cand_raw)
+                if mode != "single":
+                    cand.validate_split_payload()
+            except (ValidationError, ValueError):
+                continue
+            if not (issues := cand.lint_payload(is_split=mode != "single")):
+                continue
+            triggered_rules.update(re.sub(r"\d+", "#", msg) for msg in issues)
+            shapes = _render_shapes(prs, spec, render_fn, cand, box)
+            _assert_geometry(shapes, box, tid, f"tier2:{mode}")
+            _assert_typography(shapes, tid)
+
+    expected_rules = _expected_lint_rule_count(tid, spec)
+    assert len(triggered_rules) == expected_rules, (tid, triggered_rules, expected_rules)
+    if expected_rules > 0:
+        _assert_pptx_ooxml_invariants(prs, f"tier2:{tid}")
+
+
 # ======================================================================
-# 5. Reverse Calculation Monotonicity Invariant
+# 5. Reverse Calculation Monotonicity & Audit Fixed-Point Invariants
 # ======================================================================
 
 
@@ -524,8 +835,119 @@ def test_reverse_calculation_monotonicity() -> None:
                 assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
 
 
+_WIDE_POOL: Final[str] = (
+    "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほ"
+    "まみむめもやゆよらりるれろわをんがぎぐげござじずぜぞだぢづでど"
+)
+_ASCII_POOL: Final[str] = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _exact_capacity_string(fc: slide_engine.FieldCapacity, idx: int, *, overflow: bool) -> str:
+    if fc.unit == "char":
+        ch = _ASCII_POOL[idx % len(_ASCII_POOL)]
+        base = f"{ch}{'A' * (fc.rec_chars - 1)}"
+    elif fc.rec_chars == 1:
+        base = _WIDE_POOL[idx % len(_WIDE_POOL)]
+    else:
+        p1 = _WIDE_POOL[(idx // len(_WIDE_POOL)) % len(_WIDE_POOL)]
+        p2 = _WIDE_POOL[idx % len(_WIDE_POOL)]
+        base = f"{p1}{p2}{'あ' * (fc.rec_chars - 2)}"
+    return f"{base}A" if overflow else base
+
+
+def _replace_indexed_leaves(data: Any, replacements: Mapping[str, str], path: str = "") -> Any:
+    if isinstance(data, str) and path in replacements:
+        return replacements[path]
+    if isinstance(data, Mapping):
+        pfx = f"{path}." if path else ""
+        return {k: _replace_indexed_leaves(v, replacements, f"{pfx}{k}") for k, v in data.items()}
+    if isinstance(data, list):
+        return [
+            _replace_indexed_leaves(v, replacements, f"{path}[{idx}]") for idx, v in enumerate(data)
+        ]
+    return data
+
+
+def _build_perturbed_deck(
+    deck: PresentationDeck, observed: slide_engine.DeckAuditResult, *, overflow: bool
+) -> PresentationDeck:
+    raw_slides = deck.model_dump(mode="json", exclude_none=True)["slides"]
+    seq = count()
+    for s_idx, s_raw in enumerate(raw_slides):
+        by_pane: dict[str, dict[str, str]] = {"frame": {}, "left": {}, "right": {}}
+        for fc in observed.fields:
+            if fc.slide_index == s_idx:
+                by_pane[fc.pane][fc.field_path] = _exact_capacity_string(
+                    fc, next(seq), overflow=overflow
+                )
+        for fld, val in by_pane["frame"].items():
+            s_raw[fld] = val
+        s_raw["payload"] = _replace_indexed_leaves(s_raw["payload"], by_pane["left"])
+        if "right_payload" in s_raw:
+            s_raw["right_payload"] = _replace_indexed_leaves(
+                s_raw["right_payload"], by_pane["right"]
+            )
+    return PresentationDeck.model_validate({"slides": raw_slides})
+
+
+def test_audit_fixed_point_and_text_width_laws() -> None:
+    """Verify text_width_em laws, sample-loader lint guard, and SDK audit zero-FP/zero-FN duality."""
+    assert slide_engine.text_width_em("") == 0.0
+    assert slide_engine.text_width_em(
+        unicodedata.normalize("NFD", "がぱ")
+    ) == slide_engine.text_width_em("がぱ")
+    w_ascii = slide_engine.text_width_em("A")
+    w_wide = slide_engine.text_width_em("あ")
+    assert 0.0 < w_ascii < w_wide
+    assert slide_engine.text_width_em("Aあ") == pytest.approx(w_ascii + w_wide)
+
+    deck = PresentationDeck.model_validate_json(
+        (REPO_ROOT / "examples" / "sample_deck.json").read_bytes()
+    )
+    audit = slide_engine.audit_deck(deck)
+    assert audit.is_ok and audit.over_budget_count == 0 and audit.lint_issue_count == 0
+    static_floor = {
+        (r.template_id, r.layout_mode, r.field_path): r.rec_chars
+        for r in devtools.collect_all_rules()
+    }
+    idx_re = re.compile(r"\[\d+\]")
+    for fc in audit.fields:
+        assert (
+            fc.rec_chars
+            >= static_floor[(fc.template_id, fc.layout_mode, idx_re.sub("", fc.field_path))]
+        )
+
+    char_slide_idx = next(f.slide_index for f in audit.fields if f.unit == "char")
+    sub_deck = PresentationDeck(
+        slides=(
+            next(s for s in deck.slides if not TEMPLATE_REGISTRY[s.template_id].renders_header),
+            deck.slides[char_slide_idx],
+            next(s for s in deck.slides if s.takeaway is not None),
+            next(s for s in deck.slides if s.split_ratio == "60:40"),
+        )
+    )
+    sub_obs = slide_engine.audit_deck(sub_deck)
+    exact_res = slide_engine.audit_deck(_build_perturbed_deck(sub_deck, sub_obs, overflow=False))
+    assert exact_res.is_ok and len(exact_res.fields) == len(sub_obs.fields)
+    assert all(
+        f.status == "ok" and f.headroom == 0.0 and f.fill_ratio == 1.0 for f in exact_res.fields
+    )
+
+    over_res = slide_engine.audit_deck(_build_perturbed_deck(sub_deck, sub_obs, overflow=True))
+    assert over_res.over_budget_count == len(over_res.fields) == len(sub_obs.fields)
+    assert all(f.status == "over" and f.headroom < 0.0 for f in over_res.fields)
+
+    bad_lint_slide = _find_lint_triggering_slide()
+    with pytest.raises(ValueError, match="lint failure"):
+        devtools.extract_template_samples(
+            bad_lint_slide.template_id,
+            TEMPLATE_REGISTRY[bad_lint_slide.template_id],
+            PresentationDeck(slides=(bad_lint_slide,)),
+        )
+
+
 # ======================================================================
-# 6. CLI Binary Pipe & Fail-Closed Exit Codes
+# 6. CLI Binary Pipe & Symmetric Audit Fail-Closed Exit Codes
 # ======================================================================
 
 
@@ -605,3 +1027,123 @@ def test_cli_fail_closed_exit_codes(
     lines = captured.err.strip().splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["event"] == expected_event
+
+
+def _find_lint_triggering_slide() -> SlideDefinition:
+    for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
+        spec = TEMPLATE_REGISTRY[tid]
+        if spec.payload_type.lint_payload is BasePayload.lint_payload:
+            continue
+        base_slide = TEMPLATE_SAMPLES[tid].primary_slide
+        raw = base_slide.payload.model_dump(mode="json")
+        for cand_raw in _iter_schema_neighbors(spec.payload_type, raw):
+            try:
+                cand = spec.payload_type.model_validate(cand_raw)
+            except ValidationError:
+                continue
+            if cand.lint_payload(is_split=False):
+                return base_slide.model_copy(update={"payload": cand})
+    raise AssertionError("No Tier 2 lint-triggering slide found.")
+
+
+def _read_audit_stdout_json(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 1
+    return cast(dict[str, Any], json.loads(lines[0]))
+
+
+def test_devtools_audit_cli_success_over_and_lint(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Verify devtools --audit reports ok, over_budget (--over-only), and Tier 2 lint_warning."""
+    ok_bytes = _minimal_deck_json()
+    ok_file = tmp_path / "ok.json"
+    ok_file.write_bytes(ok_bytes)
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", str(ok_file)])
+    assert devtools.main() == 0
+    ok_rep = _read_audit_stdout_json(capsys)
+    assert (
+        ok_rep["status"] == "ok"
+        and ok_rep["over_budget_count"] == 0
+        and ok_rep["lint_issue_count"] == 0
+    )
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(ok_bytes), encoding="utf-8"))
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", "-"])
+    assert devtools.main() == 0
+    assert _read_audit_stdout_json(capsys)["status"] == "ok"
+
+    hdr_slide = next(
+        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
+    )
+    over_file = tmp_path / "over.json"
+    over_file.write_text(
+        PresentationDeck(
+            slides=(hdr_slide.model_copy(update={"title": "あ" * 200}),)
+        ).model_dump_json(exclude_none=True),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["slide-engine-devtools", "--audit", str(over_file), "--over-only"]
+    )
+    assert devtools.main() == 1
+    over_rep = _read_audit_stdout_json(capsys)
+    assert over_rep["status"] == "over_budget" and over_rep["over_budget_count"] >= 1
+    assert all(f["status"] == "over" for f in over_rep["fields"])
+
+    lint_file = tmp_path / "lint.json"
+    lint_file.write_text(
+        PresentationDeck(slides=(_find_lint_triggering_slide(),)).model_dump_json(
+            exclude_none=True
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", str(lint_file)])
+    assert devtools.main() == 1
+    lint_rep = _read_audit_stdout_json(capsys)
+    assert lint_rep["status"] == "lint_warning" and lint_rep["lint_issue_count"] >= 1
+
+
+@pytest.mark.parametrize(
+    ("error_kind", "expected_code", "expected_event"),
+    [
+        ("invalid_json", 1, "validation_error"),
+        ("cli_usage", 1, "cli_usage_error"),
+        ("oversized_stdin", 1, "input_size_error"),
+        ("engine_error", 2, "fatal_engine_error"),
+        ("missing_file", 3, "io_error"),
+    ],
+)
+def test_devtools_audit_cli_fail_closed_exit_codes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    error_kind: str,
+    expected_code: int,
+    expected_event: str,
+) -> None:
+    """Verify devtools --audit returns deterministic exit codes and single-line JSON on errors."""
+    target = tmp_path / "target.json"
+    argv = ["slide-engine-devtools", "--audit", str(target)]
+    if error_kind == "invalid_json":
+        target.write_text("{ bad }", encoding="utf-8")
+    elif error_kind == "cli_usage":
+        argv = ["slide-engine-devtools", "--over-only"]
+    elif error_kind == "oversized_stdin":
+        oversized = b" " * (controller.MAX_INPUT_BYTES + 1)
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(oversized), encoding="utf-8"))
+        argv = ["slide-engine-devtools", "--audit", "-"]
+    elif error_kind == "engine_error":
+        target.write_bytes(_minimal_deck_json())
+        monkeypatch.setattr(
+            "slide_engine.devtools.audit_deck",
+            lambda _deck: (_ for _ in ()).throw(RuntimeError("audit boom")),
+        )
+
+    monkeypatch.setattr(sys, "argv", argv)
+    assert devtools.main() == expected_code
+    assert _read_audit_stdout_json(capsys)["event"] == expected_event

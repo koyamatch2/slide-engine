@@ -362,10 +362,6 @@ class ComboChartStyle:
     def __post_init__(self) -> None:
         _validate_unit_text("ComboChartStyle", "unit", self.unit)
         _validate_unit_text("ComboChartStyle", "secondary_unit", self.secondary_unit)
-        _require(
-            _norm_key(self.unit) != _norm_key(self.secondary_unit),
-            f"ComboChartStyle unit and secondary_unit must differ, got {self.unit!r} and {self.secondary_unit!r}.",
-        )
         _validate_optional_text("ComboChartStyle", "subtitle", self.subtitle)
         _require(
             self.data_label_mode in _COMBO_DATA_LABEL_MODES,
@@ -940,10 +936,6 @@ def validate_combo_chart_inputs(
     _require(
         all(v >= 0.0 for _, values in (*bar_series, line_series) for v in values),
         "Combo bar_series and line_series values must be >= 0.",
-    )
-    _require(
-        not (len(bar_series) > 1 and style.data_label_mode == "line_all"),
-        "Combo chart forbids data_label_mode='line_all' with multiple bar series.",
     )
     if style.data_label_mode == "line_endpoints":
         _require(

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -66,16 +66,16 @@ class Core20Payload(BasePayload):
         description="プロセスステップリスト (2〜5ステップ)",
     )
 
-    @model_validator(mode="after")
-    def validate_step_highlights(self) -> Self:
-        """Ensure at most one step is highlighted per slide."""
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when more than one process step is highlighted simultaneously."""
+        _ = is_split
         highlight_count = sum(1 for step in self.steps if step.is_highlighted)
         if highlight_count > MAX_HIGHLIGHTED_STEPS:
-            raise ValueError(
-                f"Only up to {MAX_HIGHLIGHTED_STEPS} step can be highlighted, "
-                f"found {highlight_count}."
+            return (
+                f"Only up to {MAX_HIGHLIGHTED_STEPS} step should be highlighted, "
+                f"found {highlight_count}.",
             )
-        return self
+        return ()
 
 
 SPEC = TemplateSpec(

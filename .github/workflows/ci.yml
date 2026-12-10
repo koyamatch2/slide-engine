@@ -19,6 +19,24 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce Harness Immutability & Zero-Touch Boundary
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'allow-core-change')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          CHANGED="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          if [ -n "$CHANGED" ]; then
+            FORBIDDEN="$(printf '%s\n' "$CHANGED" | grep -Ev '^(src/slide_engine/render_core_[0-9]+\.py|examples/core_[0-9]+\.json|examples/sample_deck\.json|artifacts/(AI_SLIDE_RULES\.md|ai_slide_rules\.json|visual_check_deck\.pptx)|README\.md)$' || true)"
+            if [ -n "$FORBIDDEN" ]; then
+              echo "Protected foundation/harness files modified without 'allow-core-change' PR label:" >&2
+              printf '%s\n' "$FORBIDDEN" >&2
+              exit 1
+            fi
+          fi
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5

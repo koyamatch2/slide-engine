@@ -165,6 +165,11 @@ class BasePayload(StrictModel):
     def validate_split_payload(self) -> None:
         """Enforce optional split-pane constraints when rendered in a horizontal split."""
 
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Return non-fatal aesthetic/density lint messages for pre-flight auditing."""
+        _ = is_split
+        return ()
+
 
 class TemplateSpec(StrictModel):
     """Declarative specification for a template plugin."""

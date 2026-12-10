@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -77,22 +77,23 @@ class Core40Payload(BasePayload):
     bottom_left: MatrixQuadrant = Field(description="左下象限データ")
     bottom_right: MatrixQuadrant = Field(description="右下象限データ")
 
-    @model_validator(mode="after")
-    def validate_matrix_integrity(self) -> Self:
-        """Enforce single-quadrant highlight cap and all-or-nothing badge consistency."""
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn on multi-quadrant highlighting or inconsistent quadrant badge usage."""
+        _ = is_split
+        issues: list[str] = []
         quadrants = (self.top_left, self.top_right, self.bottom_left, self.bottom_right)
         highlight_count = sum(1 for q in quadrants if q.is_highlighted)
         if highlight_count > MAX_HIGHLIGHTED_QUADRANTS:
-            raise ValueError(
-                f"Only up to {MAX_HIGHLIGHTED_QUADRANTS} quadrant can be highlighted, "
+            issues.append(
+                f"Only up to {MAX_HIGHLIGHTED_QUADRANTS} quadrant should be highlighted, "
                 f"found {highlight_count}."
             )
         badge_flags = {q.badge is not None for q in quadrants}
         if len(badge_flags) > 1:
-            raise ValueError(
-                "Quadrant 'badge' must be either present on all 4 quadrants or omitted on all 4."
+            issues.append(
+                "Quadrant 'badge' should be either present on all 4 quadrants or omitted on all 4."
             )
-        return self
+        return tuple(issues)
 
 
 SPEC = TemplateSpec(

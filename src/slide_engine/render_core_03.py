@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -53,16 +53,16 @@ class Core03Payload(BasePayload):
         description="共通テーマを並列分解するMECEな柱 (2〜4本)",
     )
 
-    @model_validator(mode="after")
-    def validate_pillar_integrity(self) -> Self:
-        """Ensure at most one pillar is highlighted per slide."""
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when more than one pillar is highlighted simultaneously."""
+        _ = is_split
         highlight_count = sum(1 for p in self.pillars if p.is_highlighted)
         if highlight_count > 1:
-            raise ValueError(
-                f"Only up to 1 pillar can be highlighted, found {highlight_count}. "
-                "Simultaneous multi-highlighting is forbidden to preserve visual hierarchy."
+            return (
+                f"Only up to 1 pillar should be highlighted, found {highlight_count}. "
+                "Simultaneous multi-highlighting weakens visual hierarchy.",
             )
-        return self
+        return ()
 
 
 SPEC = TemplateSpec(

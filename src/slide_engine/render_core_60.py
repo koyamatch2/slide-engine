@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -60,13 +60,6 @@ class KpiMetric(StrictModel):
         description="要因・補足コメント (必須・3行以内・左揃え・要点：根拠形式で冒頭太字可)",
     )
 
-    @model_validator(mode="after")
-    def validate_trend_polarity(self) -> Self:
-        """Reject non-null polarity when trend label is omitted."""
-        if self.trend is None and self.is_positive is not None:
-            raise ValueError("is_positive cannot be set when trend is None.")
-        return self
-
 
 class Core60Payload(BasePayload):
     """Payload for KPI Summary Cards slide (CORE-60)."""
@@ -76,6 +69,15 @@ class Core60Payload(BasePayload):
         max_length=3,
         description="KPIカードリスト (2〜3枚・縦積み横長カード)",
     )
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when trend polarity is specified while trend label is omitted."""
+        _ = is_split
+        return tuple(
+            f"metrics[{idx}] sets is_positive while trend is None."
+            for idx, metric in enumerate(self.metrics)
+            if metric.trend is None and metric.is_positive is not None
+        )
 
 
 SPEC = TemplateSpec(

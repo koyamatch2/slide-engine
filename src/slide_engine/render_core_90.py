@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Inches, Length
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -52,16 +52,16 @@ class Core90Payload(BasePayload):
         min_length=2, max_length=3, description="構造化キーメッセージブロック (2〜3項目)"
     )
 
-    @model_validator(mode="after")
-    def validate_block_highlights(self) -> Self:
-        """Ensure at most one takeaway block is highlighted per slide."""
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when more than one takeaway block is highlighted simultaneously."""
+        _ = is_split
         highlight_count = sum(1 for b in self.blocks if b.is_highlighted)
         if highlight_count > MAX_HIGHLIGHTED_BLOCKS:
-            raise ValueError(
-                f"Only up to {MAX_HIGHLIGHTED_BLOCKS} block can be highlighted, "
-                f"found {highlight_count}."
+            return (
+                f"Only up to {MAX_HIGHLIGHTED_BLOCKS} block should be highlighted, "
+                f"found {highlight_count}.",
             )
-        return self
+        return ()
 
 
 SPEC = TemplateSpec(

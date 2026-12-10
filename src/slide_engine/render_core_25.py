@@ -137,11 +137,16 @@ class Core25Payload(BasePayload):
                 if ms.period in seen_periods:
                     raise ValueError(f"Duplicate milestone period ({ms.period}): '{ms.label}'.")
                 seen_periods.add(ms.period)
+        return self
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when highlight_legend is set without any highlighted roadmap item."""
+        _ = is_split
         if self.highlight_legend is not None and not any(
             item.is_highlighted for track in self.tracks for item in track.items
         ):
-            raise ValueError("highlight_legend requires at least one highlighted item.")
-        return self
+            return ("highlight_legend requires at least one highlighted item.",)
+        return ()
 
 
 SPEC = TemplateSpec(

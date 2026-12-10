@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import TYPE_CHECKING, Annotated, Final, Self
 
 from pydantic import Field, model_validator
@@ -109,6 +110,22 @@ class Core33Payload(BasePayload):
                 f"Split-pane combo chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
                 f"got {len(self.categories)}."
             )
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn on duplicate dual-axis units or multi-bar line_all label density."""
+        _ = is_split
+        issues: list[str] = []
+        norm_left = unicodedata.normalize("NFKC", self.unit).strip().casefold()
+        norm_right = unicodedata.normalize("NFKC", self.secondary_unit).strip().casefold()
+        if norm_left == norm_right:
+            issues.append(
+                f"Combo chart unit and secondary_unit should differ, got {self.unit!r} and {self.secondary_unit!r}."
+            )
+        if len(self.bar_series) > 1 and self.data_label_mode == "line_all":
+            issues.append(
+                "Combo chart recommends data_label_mode='line_endpoints' when using multiple bar series."
+            )
+        return tuple(issues)
 
     @model_validator(mode="after")
     def validate_combo_integrity(self) -> Self:

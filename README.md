@@ -43,14 +43,15 @@ slide-engine/
 │   └── sample_deck.json          # [自動同期] examples/core_*.json 全ケースを順序統合した全体通しデックJSON
 ├── output/                       # 生成された .pptx の出力先ディレクトリ
 ├── src/slide_engine/             # 【本番レンダラー & 共有資産 (SSOT)】
-│   ├── __init__.py               # パッケージ公開API
+│   ├── __init__.py               # パッケージ公開SDK (PresentationDeck / generate_presentation / audit_deck / text_width_em 等)
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
 │   ├── _ooxml.py                 # [ACL] python-pptx/OOXML 低レベル操作の腐敗防止層（Lint/Mypy免除をここに局所化）
 │   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder (図形/テキスト/表)
 │   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・共通執筆規律・5種ネイティブチャート描画サブシステム
 │   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、discover_core_files、natural_sort_key)
 │   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・共通フレーム描画 (render_standard_frame)・描画オーケストレーター
-│   ├── devtools.py               # [Build-time] 上限文字数の逆算・AIルール/サンプルJSON/READMEカタログ一括同期ツール
+│   ├── audit.py                  # [SDK] 純粋インメモリ実枠容量計算・加重幅計測 (text_width_em)・Pre-flight 監査 (audit_deck / FieldCapacity / LintIssue)
+│   ├── devtools.py               # [Build-time] サンプル包絡検証・AIルール/サンプルJSON/READMEカタログ一括同期・監査不動点検証・`--audit` CLI
 │   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/
 │   └── test_engine.py            # 6大システム不変条件・境界契約・ゼロドリフト検証テスト
@@ -110,7 +111,7 @@ pytest tests/ -v
 - **単発プロンプト運用:** `artifacts/AI_SLIDE_RULES.md` をシステムプロンプトまたは知識ベースへ登録する。
 - **エージェント／2段階配信（Progressive Disclosure）運用:** 機械可読な `artifacts/ai_slide_rules.json` から、第1段階で軽量な `catalog`・`writing_principles`・`deck_schema` を渡してテンプレート構成を確定し、第2段階で採用されたテンプレートの `templates[tid]`（`prompt_rules`・`limits`・`payload_schema`）のみをコンテキスト注入する。
 
-生成されたJSONは、本番レンダリング前に `devtools --audit` で実寸フレームに対する非破壊レイアウト監査を行えます（Run-time は無変更のまま、全テキストフィールドの実枠容量 `rec_chars`・使用量 `used`・残余 `headroom`・充填率 `fill_ratio`・判定 `status` および計測単位 `unit` [`em`/`char`] を単一行 JSON の `fields` で返却。超過のみ出力したい場合は `--over-only` を併用可能。全項目枠内なら Exit `0`、超過・引数不正・入力サイズ超過・スキーマ不正なら Exit `1`、エンジン障害なら Exit `2`、I/O エラーなら Exit `3`）。
+生成されたJSONは、本番レンダリング前に `devtools --audit`（または Python SDK の `slide_engine.audit_deck`）で実寸フレームに対する非破壊レイアウト監査を行えます（Run-time は文字数超過や審美・密度規律を素通し描画する一方、監査では全テキストフィールドの実枠容量 `rec_chars`・使用量 `used`・残余 `headroom`・充填率 `fill_ratio`・判定 `status`・計測単位 `unit` [`em`/`char`] を `fields`、審美・密度警告を `lint_issues` として単一行 JSON で返却。超過のみ出力したい場合は `--over-only` を併用可能。全項目枠内かつ警告ゼロなら Exit `0`、超過・警告・引数不正・入力サイズ超過・スキーマ不正なら Exit `1`、エンジン障害なら Exit `2`、I/O エラーなら Exit `3`）。
 
 ```bash
 # ファイル指定での Pre-flight 監査（全フィールドの容量・充填率を出力）

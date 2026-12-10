@@ -99,6 +99,16 @@ class Core32Payload(BasePayload):
                 f"got {len(self.categories)}."
             )
 
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when multi-series line charts enable data_label_mode='all'."""
+        _ = is_split
+        if self.data_label_mode == "all" and len(self.series) > 1:
+            return (
+                "Multi-series line charts should avoid data_label_mode='all'; "
+                "use 'endpoints', 'highlight_only', or 'none'.",
+            )
+        return ()
+
     @model_validator(mode="after")
     def validate_chart_integrity(self) -> Self:
         """Validate template-specific bounds and shared chart contracts."""
@@ -108,10 +118,6 @@ class Core32Payload(BasePayload):
             [(s.name, s.values) for s in self.series],
             self.build_chart_style(),
         )
-        if self.data_label_mode == "all" and len(self.series) > 1:
-            raise ValueError(
-                "Multi-series line charts forbid data_label_mode='all'; use 'highlight_only' or 'none'."
-            )
         return self
 
 

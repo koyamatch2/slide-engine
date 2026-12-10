@@ -1,0 +1,19 @@
+# Protected governance, foundation, linter, CI, and test-harness files require owner review.
+/AGENTS.md @koyamatch2
+/pyproject.toml @koyamatch2
+/Dockerfile @koyamatch2
+/docker-compose.yml @koyamatch2
+/requirements.lock @koyamatch2
+/requirements-dev.lock @koyamatch2
+/.github/ @koyamatch2
+/.githooks/ @koyamatch2
+/tests/ @koyamatch2
+/src/slide_engine/__init__.py @koyamatch2
+/src/slide_engine/__main__.py @koyamatch2
+/src/slide_engine/_ooxml.py @koyamatch2
+/src/slide_engine/audit.py @koyamatch2
+/src/slide_engine/controller.py @koyamatch2
+/src/slide_engine/core_base.py @koyamatch2
+/src/slide_engine/core_charts.py @koyamatch2
+/src/slide_engine/devtools.py @koyamatch2
+/src/slide_engine/models.py @koyamatch2
