@@ -207,6 +207,15 @@ class DeckAuditResult:
         """Return True when all fields are within budget and no lint issues exist."""
         return self.over_budget_count == 0 and self.lint_issue_count == 0
 
+    @property
+    def status(self) -> Literal["ok", "over_budget", "lint_warning", "issues_found"]:
+        """Return canonical status label summarizing capacity and lint findings."""
+        if self.is_ok:
+            return "ok"
+        if self.over_budget_count > 0 and self.lint_issue_count > 0:
+            return "issues_found"
+        return "over_budget" if self.over_budget_count > 0 else "lint_warning"
+
 
 def text_width_em(text: str) -> float:
     """Measure effective text width in full-width em units (NFC; W/F/A=1.0, Mn/Me/Cf=0.0, others=0.6)."""

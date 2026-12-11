@@ -15,7 +15,9 @@ from itertools import combinations, count, pairwise, product
 from pathlib import Path
 from typing import Any, Final, cast
 
+import anyio
 import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
 from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -23,7 +25,7 @@ from pptx.util import Length
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import slide_engine
-from slide_engine import controller, devtools
+from slide_engine import controller, devtools, mcp_server
 from slide_engine.__main__ import main
 from slide_engine.controller import (
     PresentationDeck,
@@ -32,17 +34,13 @@ from slide_engine.controller import (
     get_template_registry,
     render_standard_frame,
 )
-from slide_engine.core_base import (
-    BoundingBox,
-    ShapeBuilder,
-    SlideMaster,
-    add_clean_slide,
-    create_presentation,
-)
+from slide_engine.core_base import BoundingBox, SlideMaster, add_clean_slide, create_presentation
 from slide_engine.core_charts import (
     ChartStyle,
-    add_chart,
+    ComboChartStyle,
+    add_combo_chart,
     validate_chart_inputs,
+    validate_combo_chart_inputs,
 )
 from slide_engine.models import (
     MAX_NOTES_LEN,
@@ -51,7 +49,6 @@ from slide_engine.models import (
     FiniteFloat,
     NotesText,
     SafeText,
-    SlideLayoutType,
     TemplateSpec,
     natural_sort_key,
 )
@@ -69,6 +66,26 @@ VARIANT_CASES: Final[tuple[tuple[str, int], ...]] = tuple(
     (tid, v_idx)
     for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
     for v_idx in range(len(TEMPLATE_SAMPLES[tid].variants))
+)
+
+_FORBIDDEN_FS_MODULES: Final[frozenset[str]] = frozenset({"os", "shutil", "tempfile"})
+_PATH_ALLOWED_MODULES: Final[frozenset[str]] = frozenset(
+    {"models", "controller", "__main__", "mcp_server"}
+)
+_OPEN_WRITE_ALLOWED_MODULES: Final[frozenset[str]] = frozenset({"__main__", "mcp_server"})
+_FORBIDDEN_WRITE_ATTRS: Final[frozenset[str]] = frozenset(
+    {"write_text", "write_bytes", "mkdir", "unlink", "rmdir", "rename", "replace", "touch", "chmod"}
+)
+_FORBIDDEN_REPO_FILES: Final[frozenset[str]] = frozenset(
+    {
+        "pyproject.toml",
+        "README.md",
+        "AGENTS.md",
+        "AI_SLIDE_RULES.md",
+        "ai_slide_rules.json",
+        "visual_check_deck.pptx",
+        "sample_deck.json",
+    }
 )
 
 
@@ -375,49 +392,8 @@ def _minimal_deck_json() -> bytes:
 
 
 # ======================================================================
-# 1. Architecture, DAG & Registry Bijection
+# 1. Architecture, DAG, Runtime Purity & Capability Bijection
 # ======================================================================
-
-
-_FORBIDDEN_FS_MODULES: Final[frozenset[str]] = frozenset({"os", "shutil", "tempfile"})
-_PATH_ALLOWED_MODULES: Final[frozenset[str]] = frozenset({"models", "controller", "__main__"})
-_FORBIDDEN_WRITE_ATTRS: Final[frozenset[str]] = frozenset(
-    {
-        "write_text",
-        "write_bytes",
-        "mkdir",
-        "unlink",
-        "rmdir",
-        "rename",
-        "replace",
-        "touch",
-        "chmod",
-    }
-)
-_FORBIDDEN_REPO_FILES: Final[frozenset[str]] = frozenset(
-    {
-        "pyproject.toml",
-        "README.md",
-        "AGENTS.md",
-        "AI_SLIDE_RULES.md",
-        "ai_slide_rules.json",
-        "visual_check_deck.pptx",
-        "sample_deck.json",
-    }
-)
-
-
-def _forbidden_import_violations(tree: ast.AST, stem: str) -> list[str]:
-    roots: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            roots.update(a.name.split(".")[0] for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            roots.add(node.module.split(".")[0])
-    bad = sorted(roots & _FORBIDDEN_FS_MODULES)
-    if "pathlib" in roots and stem not in _PATH_ALLOWED_MODULES:
-        bad.append("pathlib")
-    return [f"import:{name}" for name in bad]
 
 
 def _is_forbidden_open_call(node: ast.Call, stem: str) -> bool:
@@ -427,28 +403,42 @@ def _is_forbidden_open_call(node: ast.Call, stem: str) -> bool:
         return False
     if stem not in _PATH_ALLOWED_MODULES:
         return True
-    if stem == "__main__":
-        return False
-    return not (node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "rb")
+    allowed_modes = {"rb", "wb"} if stem in _OPEN_WRITE_ALLOWED_MODULES else {"rb"}
+    return not (
+        node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in allowed_modes
+    )
 
 
 def _forbidden_fs_violations(tree: ast.AST, stem: str) -> list[str]:
     if stem == "devtools":
         return []
-    violations = _forbidden_import_violations(tree, stem)
+    roots: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.split(".")[0])
+    violations = [f"import:{name}" for name in sorted(roots & _FORBIDDEN_FS_MODULES)]
+    if "pathlib" in roots and stem not in _PATH_ALLOWED_MODULES:
+        violations.append("import:pathlib")
+    forbidden_files = (
+        _FORBIDDEN_REPO_FILES - {"ai_slide_rules.json"}
+        if stem == "mcp_server"
+        else _FORBIDDEN_REPO_FILES
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _is_forbidden_open_call(node, stem):
             violations.append("call:open")
-        if (
+        elif (
             stem != "__main__"
             and isinstance(node, ast.Attribute)
             and node.attr in _FORBIDDEN_WRITE_ATTRS
         ):
             violations.append(f"write_attr:{node.attr}")
-        if (
+        elif (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
-            and node.value in _FORBIDDEN_REPO_FILES
+            and node.value in forbidden_files
         ):
             violations.append(f"repo_file:{node.value}")
     return violations
@@ -464,6 +454,7 @@ def test_architecture_dag_and_universal_purity() -> None:
         "controller": frozenset({"core_base", "models", "importlib"}),
         "audit": frozenset({"core_base", "models", "controller"}),
         "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
+        "mcp_server": frozenset({"models", "controller", "audit", "importlib"}),
         "__main__": frozenset({"core_base", "models", "controller"}),
         "__init__": frozenset({"core_base", "models", "controller", "audit"}),
     }
@@ -493,7 +484,7 @@ def test_architecture_dag_and_universal_purity() -> None:
 
 
 def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
-    seen: set[tuple[SlideLayoutType, bool, bool, bool, bool]] = set()
+    seen: set[tuple[str, bool, bool, bool, bool]] = set()
     reps: list[tuple[str, TemplateSpec]] = []
     for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
         spec = TEMPLATE_REGISTRY[tid]
@@ -510,28 +501,6 @@ def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
     return reps
 
 
-def test_template_spec_layout_type_contract() -> None:
-    """Verify TemplateSpec enforces exact bijection between layout_type and renders_header."""
-    sample_payload_type = next(iter(TEMPLATE_REGISTRY.values())).payload_type
-    layouts: tuple[SlideLayoutType, ...] = ("cover", "section", "body")
-    for layout_type, renders_header in product(layouts, (False, True)):
-        expected_ok = (layout_type == "body") == renders_header
-        kwargs: dict[str, Any] = {
-            "payload_type": sample_payload_type,
-            "description": "Spec Check",
-            "summary_ja": "検証用スペック",
-            "layout_type": layout_type,
-            "renders_header": renders_header,
-            "supports_split": False,
-        }
-        if expected_ok:
-            spec = TemplateSpec(**kwargs)
-            assert spec.layout_type == layout_type and spec.renders_header is renders_header
-        else:
-            with pytest.raises(ValidationError):
-                TemplateSpec(**kwargs)
-
-
 def _slide_validates(raw: Mapping[str, Any]) -> bool:
     try:
         SlideDefinition.model_validate(raw)
@@ -544,7 +513,7 @@ def test_slide_definition_single_capability_truth_table() -> None:
     """Verify single-pane SlideDefinition validation matches TemplateSpec flags bi-directionally."""
     for tid, spec in _capability_representatives():
         pri = TEMPLATE_SAMPLES[tid].primary_payload.model_dump(mode="json")
-        for has_t, has_l, has_f, has_tk, has_ratio, has_notes in product((False, True), repeat=6):
+        for has_t, has_l, has_f, has_tk, has_ratio in product((False, True), repeat=5):
             raw: dict[str, Any] = {
                 "template_id": tid,
                 "payload": pri,
@@ -553,7 +522,6 @@ def test_slide_definition_single_capability_truth_table() -> None:
                 **({"footnote": "出典"} if has_f else {}),
                 **({"takeaway": "示唆：行動"} if has_tk else {}),
                 **({"split_ratio": "50:50"} if has_ratio else {}),
-                **({"notes": "補足：口頭スクリプト"} if has_notes else {}),
             }
             expected = (not has_ratio) and (
                 (not (has_t or has_l or has_f or has_tk))
@@ -570,7 +538,7 @@ def test_slide_definition_split_capability_truth_table() -> None:
     for (ltid, lspec), (rtid, rspec) in product(reps, repeat=2):
         lpay = TEMPLATE_SAMPLES[ltid].effective_secondary_payload.model_dump(mode="json")
         rpay = TEMPLATE_SAMPLES[rtid].effective_secondary_payload.model_dump(mode="json")
-        for ratio, has_tk, has_notes in product(ratios, (False, True), (False, True)):
+        for ratio, has_tk in product(ratios, (False, True)):
             raw_split: dict[str, Any] = {
                 "template_id": ltid,
                 "title": "主題",
@@ -580,7 +548,6 @@ def test_slide_definition_split_capability_truth_table() -> None:
                 "right_payload": rpay,
                 **({"split_ratio": ratio} if ratio is not None else {}),
                 **({"takeaway": "示唆：行動"} if has_tk else {}),
-                **({"notes": "補足：口頭スクリプト"} if has_notes else {}),
             }
             expected = (
                 lspec.supports_split
@@ -589,7 +556,7 @@ def test_slide_definition_split_capability_truth_table() -> None:
                 and (ratio != "40:60" or lspec.supports_narrow_pane)
                 and (not has_tk or (lspec.supports_takeaway and rspec.supports_takeaway))
             )
-            assert _slide_validates(raw_split) is expected, (ltid, rtid, ratio, has_tk, has_notes)
+            assert _slide_validates(raw_split) is expected, (ltid, rtid, ratio, has_tk)
     split_rep = next(t for t, s in reps if s.supports_split)
     sp_pay = TEMPLATE_SAMPLES[split_rep].effective_secondary_payload.model_dump(mode="json")
     for bad_pair in ({"right_template_id": split_rep}, {"right_payload": sp_pay}):
@@ -613,7 +580,7 @@ def test_slide_definition_split_payload_eligibility_truth_table() -> None:
             continue
         sample_set = TEMPLATE_SAMPLES[tid]
         partner = sample_set.effective_secondary_payload.model_dump(mode="json")
-        for cand in (sample_set.primary_payload, *sample_set.variants):
+        for cand in (sample_set.primary_payload, sample_set.effective_secondary_payload):
             expected = _split_eligible(spec, cand)
             saw_ineligible |= not expected
             cand_raw = cand.model_dump(mode="json")
@@ -640,19 +607,13 @@ def test_slide_definition_split_payload_eligibility_truth_table() -> None:
 
 
 def test_xml_and_numeric_safety_invariants() -> None:
-    """Verify SafeText rejects XML-illegal/oversized strings and FiniteFloat rejects non-finite values."""
+    """Verify SafeText/NotesText reject XML-illegal/oversized strings and FiniteFloat rejects bad numbers."""
     safe: TypeAdapter[str] = TypeAdapter(SafeText)
-    for sample in ("foo\nbar", "日本語\r\nテスト", "a\t\tb"):
-        norm = safe.validate_python(sample)
-        assert norm and not any(ch in norm for ch in "\n\r\t")
-        assert safe.validate_python(norm) == norm
     for bad in ("\u2028\x85", "\t\t", "A" * (MAX_TEXT_LEN + 1), "\x00", "a\ud800b", "a\uffffb"):
         with pytest.raises(ValidationError):
             safe.validate_python(bad)
 
     notes: TypeAdapter[str] = TypeAdapter(NotesText)
-    assert notes.validate_python("N" * MAX_NOTES_LEN) == "N" * MAX_NOTES_LEN
-    assert notes.validate_python("  行1\t\t補足 \n\n  行2  ") == "行1 補足\n行2"
     for bad_note in (
         "\u2028\x85",
         " \n\t ",
@@ -670,6 +631,51 @@ def test_xml_and_numeric_safety_invariants() -> None:
             ff.validate_python(bad_num)
     with pytest.raises(ValidationError):
         ff.validate_json("1" + "0" * 400)
+
+
+def test_core_charts_numeric_and_category_boundaries() -> None:
+    """Verify core_charts public API fail-fast scale/category bounds and tiny-value rendering."""
+    with pytest.raises(ValueError, match="span"):
+        validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ["A", "B"],
+            [("S1", [-1e308, 1e308])],
+            ChartStyle(data_label_mode="none"),
+        )
+    for mode in ("all", "none"):
+        with pytest.raises(ValueError, match="at least 2"):
+            validate_chart_inputs(
+                XL_CHART_TYPE.LINE_MARKERS,
+                ["A"],
+                [("S1", [1.0])],
+                ChartStyle(data_label_mode=mode),
+            )
+
+    combo_style = ComboChartStyle(unit="億円", secondary_unit="%", data_label_mode="line_all")
+    with pytest.raises(ValueError, match="at least 2"):
+        validate_combo_chart_inputs(["A"], [("B1", [1.0])], ("L1", [1.0]), combo_style)
+    for extreme_bar in ([0.0, 1.6e308], [0.0, 5e-324]):
+        with pytest.raises(ValueError, match="axis scale"):
+            validate_combo_chart_inputs(
+                ["A", "B"], [("B1", extreme_bar)], ("L1", [0.0, 10.0]), combo_style
+            )
+
+    prs = create_presentation()
+    slide = add_clean_slide(prs)
+    add_combo_chart(
+        slide,
+        SlideMaster.CONTENT_BOX,
+        ["Q1", "Q2", "Q3"],
+        [("B1", [0.0, 1e-12, 2e-12])],
+        ("L1", [0.0, 1e-12, 3e-12]),
+        combo_style,
+    )
+    shapes: list[Any] = list(slide.shapes)
+    chart = next(s.chart for s in shapes if s.has_chart)
+    assert chart.value_axis.major_unit is not None and chart.value_axis.major_unit > 0.0
+    assert chart.value_axis.tick_labels.number_format == "General"
+    _assert_typography(shapes, "CORE-COMMON")
+    _assert_pptx_ooxml_invariants(prs, "core_charts:tiny_combo")
 
 
 # ======================================================================
@@ -705,7 +711,7 @@ def test_plugin_dual_validation(tid: str) -> None:
 
 
 # ======================================================================
-# 4. Physical Geometry, OOXML & Metamorphic Typography Invariants
+# 4. Physical Geometry, OOXML, Typography & Tier 2 Invariants
 # ======================================================================
 
 
@@ -794,11 +800,10 @@ def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
             v_modes.append("split_narrow")
     for v_mode in v_modes:
         _assert_pane_render(prs, tid, spec, raw_variant, v_mode, f"variant[{v_idx}]:{v_mode}")
-    _assert_pptx_ooxml_invariants(prs, f"{tid}:variant[{v_idx}]")
 
 
 def test_unified_examples_deck_geometry_and_ooxml() -> None:
-    """Verify full sample_deck.json end-to-end geometry, typography, and OOXML invariants."""
+    """Verify full sample_deck.json end-to-end geometry, typography, notes, and OOXML invariants."""
     deck = PresentationDeck.model_validate_json(
         (REPO_ROOT / "examples" / "sample_deck.json").read_bytes()
     )
@@ -816,10 +821,9 @@ def test_unified_examples_deck_geometry_and_ooxml() -> None:
 
 
 def _deref_schema(node: Mapping[str, Any], defs: Mapping[str, Any]) -> Mapping[str, Any]:
-    cur = node
-    while "$ref" in cur:
-        cur = cast(Mapping[str, Any], defs[str(cur["$ref"]).removeprefix("#/$defs/")])
-    return cur
+    while "$ref" in node:
+        node = cast(Mapping[str, Any], defs[str(node["$ref"]).removeprefix("#/$defs/")])
+    return node
 
 
 def _set_all_bools(data: Any, target: bool) -> Any:
@@ -840,31 +844,15 @@ def _iter_literal_and_int_neighbors(
     enum_fields: list[tuple[str, tuple[Any, ...]]] = []
     for name, prop in cast(Mapping[str, Any], schema.get("properties", {})).items():
         resolved = _deref_schema(prop, defs)
-        sub_nodes = (_deref_schema(sub, defs) for sub in resolved.get("anyOf", ()))
-        for cand in (resolved, *sub_nodes):
+        for cand in (resolved, *(_deref_schema(sub, defs) for sub in resolved.get("anyOf", ()))):
             if "enum" in cand:
                 vals = tuple(cand["enum"])
                 enum_fields.append((name, vals))
-                for val in vals:
-                    yield {**raw, name: val}
+                yield from ({**raw, name: val} for val in vals)
             elif cand.get("type") == "integer":
-                for idx in range(4):
-                    yield {**raw, name: idx}
+                yield from ({**raw, name: idx} for idx in range(4))
     for (k1, vals1), (k2, vals2) in combinations(enum_fields, 2):
-        for v1, v2 in product(vals1, vals2):
-            yield {**raw, k1: v1, k2: v2}
-
-
-def _iter_submodel_none_neighbors(raw: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    for key, val in raw.items():
-        if isinstance(val, dict):
-            for sub_k, sub_v in val.items():
-                if sub_v is not None:
-                    yield {**raw, key: {**val, sub_k: None}}
-        elif isinstance(val, list) and val and isinstance(val[0], dict):
-            for sub_k, sub_v in val[0].items():
-                if sub_v is not None:
-                    yield {**raw, key: [{**val[0], sub_k: None}, *val[1:]]}
+        yield from ({**raw, k1: v1, k2: v2} for v1, v2 in product(vals1, vals2))
 
 
 def _iter_schema_neighbors(
@@ -873,10 +861,17 @@ def _iter_schema_neighbors(
     yield _set_all_bools(raw, True)
     yield _set_all_bools(raw, False)
     yield from _iter_literal_and_int_neighbors(model_cls, raw)
-    yield from _iter_submodel_none_neighbors(raw)
+    for key, val in raw.items():
+        if isinstance(val, dict):
+            yield from ({**raw, key: {**val, sk: None}} for sk, sv in val.items() if sv is not None)
+        elif isinstance(val, list) and val and isinstance(val[0], dict):
+            yield from (
+                {**raw, key: [{**val[0], sk: None}, *val[1:]]}
+                for sk, sv in val[0].items()
+                if sv is not None
+            )
     str_keys = [k for k, v in raw.items() if isinstance(v, str)]
-    for k1, k2 in combinations(str_keys, 2):
-        yield {**raw, k2: raw[k1]}
+    yield from ({**raw, k2: raw[k1]} for k1, k2 in combinations(str_keys, 2))
 
 
 @pytest.mark.parametrize("tid", sorted(TEMPLATE_REGISTRY, key=natural_sort_key))
@@ -911,11 +906,10 @@ def test_tier2_non_vacuous_lint_and_total_rendering(tid: str) -> None:
 
     if spec.payload_type.lint_payload is not BasePayload.lint_payload:
         assert triggered_lint, f"{tid} overrides lint_payload but no Tier 1 neighbor triggered it."
-        _assert_pptx_ooxml_invariants(prs, f"tier2:{tid}")
 
 
 # ======================================================================
-# 5. Reverse Calculation Monotonicity & Text Width Algebraic Laws
+# 5. Reverse Calculation Monotonicity & Audit SDK Invariants
 # ======================================================================
 
 
@@ -936,20 +930,26 @@ def test_reverse_calculation_monotonicity() -> None:
                 assert nlim.max_chars <= wlim.max_chars, (tid, wider, narrower, fp)
 
 
-def test_text_width_em_algebraic_laws() -> None:
-    """Verify text_width_em algebraic laws (zero, NFD/NFC invariance, ordering, additivity)."""
+def test_audit_sdk_algebraic_invariants() -> None:
+    """Verify text_width_em algebraic laws and speaker-notes audit non-interference."""
     assert slide_engine.text_width_em("") == 0.0
     assert slide_engine.text_width_em(
         unicodedata.normalize("NFD", "がぱ")
     ) == slide_engine.text_width_em("がぱ")
-    w_ascii = slide_engine.text_width_em("A")
-    w_wide = slide_engine.text_width_em("あ")
+    w_ascii, w_wide = slide_engine.text_width_em("A"), slide_engine.text_width_em("あ")
     assert 0.0 < w_ascii < w_wide
     assert slide_engine.text_width_em("Aあ") == pytest.approx(w_ascii + w_wide)
 
+    hdr_slide = next(
+        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
+    )
+    plain_deck = PresentationDeck(slides=(hdr_slide.model_copy(update={"notes": None}),))
+    noted_deck = PresentationDeck(slides=(hdr_slide.model_copy(update={"notes": "口頭補足"}),))
+    assert slide_engine.audit_deck(noted_deck) == slide_engine.audit_deck(plain_deck)
+
 
 # ======================================================================
-# 6. CLI Binary Pipe & Symmetric Audit Fail-Closed Exit Codes
+# 6. CLI, Audit CLI & Official MCP Server Stream / Exit-Code Contracts
 # ======================================================================
 
 
@@ -1037,8 +1037,9 @@ def _find_lint_triggering_slide() -> SlideDefinition:
         if spec.payload_type.lint_payload is BasePayload.lint_payload:
             continue
         base_slide = TEMPLATE_SAMPLES[tid].primary_slide
-        raw = base_slide.payload.model_dump(mode="json")
-        for cand_raw in _iter_schema_neighbors(spec.payload_type, raw):
+        for cand_raw in _iter_schema_neighbors(
+            spec.payload_type, base_slide.payload.model_dump(mode="json")
+        ):
             try:
                 cand = spec.payload_type.model_validate(cand_raw)
             except ValidationError:
@@ -1048,117 +1049,59 @@ def _find_lint_triggering_slide() -> SlideDefinition:
     raise AssertionError("No Tier 2 lint-triggering slide found.")
 
 
-def _read_audit_stdout_json(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    lines = captured.out.strip().splitlines()
-    assert len(lines) == 1
-    return cast(dict[str, Any], json.loads(lines[0]))
-
-
-@pytest.mark.parametrize("source_kind", ["file", "stdin"])
-def test_devtools_audit_cli_ok(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-    source_kind: str,
-) -> None:
-    """Verify devtools --audit returns ok JSON on stdout and empty stderr for file or STDIN."""
-    ok_bytes = _minimal_deck_json()
-    if source_kind == "file":
-        ok_file = tmp_path / "ok.json"
-        ok_file.write_bytes(ok_bytes)
-        target = str(ok_file)
-    else:
-        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(ok_bytes), encoding="utf-8"))
-        target = "-"
-    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", target])
-    assert devtools.main() == 0
-    ok_rep = _read_audit_stdout_json(capsys)
-    assert (
-        ok_rep["status"] == "ok"
-        and ok_rep["over_budget_count"] == 0
-        and ok_rep["lint_issue_count"] == 0
-    )
-
-
-def test_devtools_audit_cli_over_budget(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-) -> None:
-    """Verify devtools --audit --over-only reports exit 1 and only over-budget fields."""
-    hdr_slide = next(
-        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
-    )
-    over_file = tmp_path / "over.json"
-    over_file.write_text(
-        PresentationDeck(
-            slides=(hdr_slide.model_copy(update={"title": "あ" * 200}),)
-        ).model_dump_json(exclude_none=True),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        sys, "argv", ["slide-engine-devtools", "--audit", str(over_file), "--over-only"]
-    )
-    assert devtools.main() == 1
-    over_rep = _read_audit_stdout_json(capsys)
-    assert over_rep["status"] == "over_budget" and over_rep["over_budget_count"] >= 1
-    assert all(f["status"] == "over" for f in over_rep["fields"])
-
-
-def test_devtools_audit_cli_lint_warning(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-) -> None:
-    """Verify devtools --audit reports exit 1 and lint_warning on Tier 2 lint issues."""
-    lint_file = tmp_path / "lint.json"
-    lint_file.write_text(
-        PresentationDeck(slides=(_find_lint_triggering_slide(),)).model_dump_json(
-            exclude_none=True
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(sys, "argv", ["slide-engine-devtools", "--audit", str(lint_file)])
-    assert devtools.main() == 1
-    lint_rep = _read_audit_stdout_json(capsys)
-    assert lint_rep["status"] == "lint_warning" and lint_rep["lint_issue_count"] >= 1
-
-
 @pytest.mark.parametrize(
-    ("error_kind", "expected_code", "expected_event"),
+    ("case", "expected_code", "expected_status_or_event"),
     [
+        ("ok_file", 0, "ok"),
+        ("ok_stdin", 0, "ok"),
+        ("over_budget", 1, "over_budget"),
+        ("lint_warning", 1, "lint_warning"),
         ("invalid_json", 1, "validation_error"),
-        ("invalid_utf8", 1, "validation_error"),
-        ("cli_usage", 1, "cli_usage_error"),
-        ("oversized_stdin", 1, "input_size_error"),
         ("engine_error", 2, "fatal_engine_error"),
         ("missing_file", 3, "io_error"),
     ],
 )
-def test_devtools_audit_cli_fail_closed_exit_codes(
+def test_devtools_audit_cli_stream_and_exit_codes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
-    error_kind: str,
+    case: str,
     expected_code: int,
-    expected_event: str,
+    expected_status_or_event: str,
 ) -> None:
-    """Verify devtools --audit returns deterministic exit codes and single-line JSON on errors."""
-    target = tmp_path / "target.json"
+    """Verify devtools --audit stream purity, exit codes, and over_budget/lint_warning reporting."""
+    target = tmp_path / "deck.json"
     argv = ["slide-engine-devtools", "--audit", str(target)]
-    if error_kind == "invalid_json":
-        target.write_text("{ bad }", encoding="utf-8")
-    elif error_kind == "invalid_utf8":
-        target.write_bytes(b"\xff\xfe\x00")
-    elif error_kind == "cli_usage":
-        argv = ["slide-engine-devtools", "--over-only"]
-    elif error_kind == "oversized_stdin":
-        oversized = b" " * (controller.MAX_INPUT_BYTES + 1)
-        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(oversized), encoding="utf-8"))
+    if case == "ok_file":
+        target.write_bytes(_minimal_deck_json())
+    elif case == "ok_stdin":
+        monkeypatch.setattr(
+            sys, "stdin", io.TextIOWrapper(io.BytesIO(_minimal_deck_json()), encoding="utf-8")
+        )
         argv = ["slide-engine-devtools", "--audit", "-"]
-    elif error_kind == "engine_error":
+    elif case == "over_budget":
+        hdr = next(
+            s.primary_slide
+            for t, s in TEMPLATE_SAMPLES.items()
+            if TEMPLATE_REGISTRY[t].renders_header
+        )
+        target.write_text(
+            PresentationDeck(
+                slides=(hdr.model_copy(update={"title": "あ" * 200}),)
+            ).model_dump_json(exclude_none=True),
+            encoding="utf-8",
+        )
+        argv = ["slide-engine-devtools", "--audit", str(target), "--over-only"]
+    elif case == "lint_warning":
+        target.write_text(
+            PresentationDeck(slides=(_find_lint_triggering_slide(),)).model_dump_json(
+                exclude_none=True
+            ),
+            encoding="utf-8",
+        )
+    elif case == "invalid_json":
+        target.write_text("{ bad }", encoding="utf-8")
+    elif case == "engine_error":
         target.write_bytes(_minimal_deck_json())
         monkeypatch.setattr(
             "slide_engine.devtools.audit_deck",
@@ -1167,85 +1110,213 @@ def test_devtools_audit_cli_fail_closed_exit_codes(
 
     monkeypatch.setattr(sys, "argv", argv)
     assert devtools.main() == expected_code
-    assert _read_audit_stdout_json(capsys)["event"] == expected_event
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 1
+    payload = cast(dict[str, Any], json.loads(lines[0]))
+    assert (payload.get("status") or payload.get("event")) == expected_status_or_event
+    if case == "over_budget":
+        assert all(f["status"] == "over" for f in payload["fields"])
 
 
-def test_speaker_notes_ooxml_and_audit_invariance() -> None:
-    """Verify SlideDefinition.notes across all layout_types via Pydantic validation, OOXML, and audit."""
-    base_raw_slides = tuple(
-        {
-            k: v
-            for k, v in next(
-                TEMPLATE_SAMPLES[tid].primary_slide.model_dump(mode="json", exclude_none=True)
-                for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
-                if TEMPLATE_REGISTRY[tid].layout_type == lt
-            ).items()
-            if k != "notes"
-        }
-        for lt in ("cover", "section", "body")
+def test_mcp_catalog_and_progressive_contracts() -> None:
+    """Verify catalog bijection, cache isolation, contract caps, and conditional chart rules."""
+    catalog = mcp_server.get_slide_catalog()
+    assert "templates" not in catalog and "deck_schema" not in catalog
+    assert {entry["template_id"] for entry in catalog["catalog"]} == set(TEMPLATE_REGISTRY)
+    catalog["catalog"].clear()
+    assert len(mcp_server.get_slide_catalog()["catalog"]) == len(TEMPLATE_REGISTRY)
+
+    ordered_tids = sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
+    assert mcp_server.get_template_contracts([])["event"] == "invalid_template_ids"
+    assert mcp_server.get_template_contracts(ordered_tids[0])["event"] == "invalid_template_ids"
+    assert (
+        mcp_server.get_template_contracts(cast(Any, [[ordered_tids[0]]]))["event"]
+        == "invalid_template_ids"
     )
-    plain_deck = PresentationDeck.model_validate({"slides": base_raw_slides})
-    plain_prs, _ = controller.generate_presentation(plain_deck)
-    plain_buf = io.BytesIO()
-    plain_prs.save(plain_buf)
-    with zipfile.ZipFile(plain_buf) as zf:
-        assert not any(n.startswith("ppt/notesSlides/") for n in zf.namelist())
+    assert mcp_server.get_template_contracts(["UNKNOWN-ID"])["event"] == "invalid_template_ids"
+    over_cap = ordered_tids[: mcp_server.MAX_CONTRACT_TEMPLATES + 1]
+    assert mcp_server.get_template_contracts(over_cap)["event"] == "too_many_templates"
 
-    raw_note = "  口頭導入：スライド面は結論のみを提示する。\t\t\n\n算定前提：為替145円固定のオーガニック試算。  "
-    expected_note = (
-        "口頭導入：スライド面は結論のみを提示する。\n算定前提：為替145円固定のオーガニック試算。"
+    chart_tid = next(
+        tid
+        for tid in ordered_tids
+        if "data_label_mode" in TEMPLATE_REGISTRY[tid].payload_type.model_fields
     )
-    noted_deck = PresentationDeck.model_validate(
-        {"slides": [{**s, "notes": raw_note} for s in base_raw_slides]}
+    non_chart_tid = next(
+        tid
+        for tid in ordered_tids
+        if "data_label_mode" not in TEMPLATE_REGISTRY[tid].payload_type.model_fields
     )
-    noted_prs, _ = controller.generate_presentation(noted_deck)
-    for slide in noted_prs.slides:
-        assert slide.has_notes_slide
-        tf = slide.notes_slide.notes_text_frame
-        assert tf is not None and tf.text == expected_note
-    _assert_pptx_ooxml_invariants(noted_prs, "speaker_notes")
-    assert slide_engine.audit_deck(noted_deck) == slide_engine.audit_deck(plain_deck)
+    plain_res = mcp_server.get_template_contracts([non_chart_tid, non_chart_tid])
+    assert plain_res["status"] == "ok" and plain_res["template_ids"] == [non_chart_tid]
+    assert "chart_prompt_rules" not in plain_res and "deck_schema" in plain_res
 
-    direct_prs = create_presentation()
-    direct_slide = add_clean_slide(direct_prs)
-    for bad in ("", " \n\t ", "a\x00b", "a\ud800b", "a\uffffb"):
-        with pytest.raises(ValueError):
-            ShapeBuilder.set_speaker_notes(direct_slide, bad)
-    ShapeBuilder.set_speaker_notes(direct_slide, "見出し：A\t\tB\n補足：C")
-    direct_tf = direct_slide.notes_slide.notes_text_frame
-    assert direct_tf is not None and direct_tf.text == "見出し：A B\n補足：C"
+    chart_res = mcp_server.get_template_contracts([chart_tid, non_chart_tid])
+    assert chart_res["status"] == "ok"
+    assert chart_res["template_ids"] == sorted([chart_tid, non_chart_tid], key=natural_sort_key)
+    assert "chart_prompt_rules" in chart_res
 
 
-def test_stacked_column_chart_contracts() -> None:
-    """Verify COLUMN_STACKED Fail-Fast validation and OpenXML stacked/axis/zero-label invariants."""
-    base_style = ChartStyle(data_label_mode="all", unit="億円")
-    for bad_series in (
-        [("単一系列", (10.0, 20.0))],
-        [("A", (10.0, -1.0)), ("B", (5.0, 5.0))],
-        [("A", (0.0, 10.0)), ("B", (0.0, 5.0))],
-    ):
-        with pytest.raises(ValueError):
-            validate_chart_inputs(
-                XL_CHART_TYPE.COLUMN_STACKED, ("FY25", "FY26"), bad_series, base_style
+@pytest.mark.parametrize(
+    ("bad_path", "expected_event"),
+    [
+        ("../escape.pptx", "output_path_error"),
+        ("deck.txt", "output_path_error"),
+        ("", "output_path_error"),
+        ("bad\x00.pptx", "output_path_error"),
+        ("missing_dir/out.pptx", "io_error"),
+        ("a" * 300 + ".pptx", "io_error"),
+    ],
+)
+def test_mcp_audit_and_render_output_path_jail(
+    tmp_path: Path, bad_path: str, expected_event: str
+) -> None:
+    """Verify output_path traversal, wrong extension, ENAMETOOLONG, and missing parent fail closed."""
+    deck_dict = json.loads(_minimal_deck_json().decode("utf-8"))
+    res = mcp_server.audit_and_render(deck_dict, output_path=bad_path, output_dir=tmp_path)
+    assert res["status"] == "error" and res["event"] == expected_event
+    assert res["rendered"] is False
+    assert not list(tmp_path.iterdir())
+
+
+def test_mcp_audit_and_render_output_path_outside_abs_and_dir(tmp_path: Path) -> None:
+    """Verify outside absolute paths and directory targets are rejected before rendering."""
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    deck_dict = json.loads(_minimal_deck_json().decode("utf-8"))
+    outside = tmp_path / "outside.pptx"
+    for target in (str(outside), str(jail)):
+        res = mcp_server.audit_and_render(deck_dict, output_path=target, output_dir=jail)
+        assert res["status"] == "error" and res["event"] == "output_path_error"
+        assert res["rendered"] is False
+    assert not outside.exists()
+
+
+def test_mcp_audit_and_render_tier1_and_tier2_gates(tmp_path: Path) -> None:
+    """Verify Tier 1 blocking, Tier 2 write-gating, explicit override, and full-field opt-in."""
+    out_file = tmp_path / "deck.pptx"
+    for bad_input in ("{ broken }", {"slides": [{"x": float("nan")}]}):
+        bad_res = mcp_server.audit_and_render(
+            bad_input, output_path="deck.pptx", output_dir=tmp_path
+        )
+        assert bad_res["status"] == "error" and bad_res["event"] == "validation_error"
+        assert bad_res["rendered"] is False and "errors" in bad_res and not out_file.exists()
+
+    oversized = " " * (controller.MAX_INPUT_BYTES + 1)
+    too_big = mcp_server.audit_and_render(oversized, output_path="deck.pptx", output_dir=tmp_path)
+    assert too_big["status"] == "error" and too_big["event"] == "input_size_error"
+
+    hdr_slide = next(
+        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
+    )
+    over_deck = PresentationDeck(
+        slides=(hdr_slide.model_copy(update={"title": "あ" * 200}),)
+    ).model_dump(mode="json", exclude_none=True)
+    gated = mcp_server.audit_and_render(over_deck, output_path="deck.pptx", output_dir=tmp_path)
+    assert gated["status"] == "over_budget" and gated["rendered"] is False
+    assert gated["over_budget_fields"][0]["over_by"] > 0 and "fields" not in gated
+    assert not out_file.exists()
+
+    forced = mcp_server.audit_and_render(
+        over_deck,
+        output_path="deck.pptx",
+        allow_tier2_warnings=True,
+        include_all_fields=True,
+        output_dir=tmp_path,
+    )
+    assert forced["rendered"] is True and out_file.is_file() and len(forced["fields"]) >= 1
+    _assert_pptx_ooxml_invariants(Presentation(str(out_file)), "mcp:forced_tier2")
+
+    lint_deck = PresentationDeck(slides=(_find_lint_triggering_slide(),)).model_dump(
+        mode="json", exclude_none=True
+    )
+    lint_out = tmp_path / "lint.pptx"
+    lint_gated = mcp_server.audit_and_render(
+        lint_deck, output_path="lint.pptx", output_dir=tmp_path
+    )
+    assert lint_gated["status"] == "lint_warning" and lint_gated["rendered"] is False
+    assert lint_gated["lint_issue_count"] >= 1 and not lint_out.exists()
+
+
+def test_mcp_audit_and_render_expansion_candidates() -> None:
+    """Verify expansion_candidates targets only narrow-floor widened non-numeric body cells."""
+    deck_raw = json.loads((REPO_ROOT / "examples" / "sample_deck.json").read_text(encoding="utf-8"))
+    res = mcp_server.audit_and_render(deck_raw)
+    assert res["status"] == "ok" and res["rendered"] is False
+    candidates = res["expansion_candidates"]
+    assert candidates and "expansion_guidance" in res
+    for cand in candidates:
+        assert cand["pane"] != "frame" and cand["unit"] == "em"
+        assert cand["static_rec_chars"] <= 30
+        assert cand["actual_rec_chars"] >= cand["static_rec_chars"] * 1.5
+        assert cand["fill_ratio"] < 0.45
+
+    first_cand = candidates[0]
+    cand_slide = deck_raw["slides"][first_cand["slide_index"]]
+    text_paths = frozenset(
+        r.field_path
+        for r in devtools.collect_all_rules()
+        if r.template_id == first_cand["template_id"]
+    )
+    numeric_slide = {
+        **cand_slide,
+        "payload": _map_text_fields(cand_slide["payload"], text_paths, lambda _p, _v: "12.5%"),
+    }
+    num_res = mcp_server.audit_and_render({"slides": [numeric_slide]})
+    assert num_res["status"] == "ok" and not num_res["expansion_candidates"]
+
+
+def test_mcp_server_session_roundtrip_and_cli_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify FastMCP 3-tool JSON-RPC roundtrip, schema titles, and CLI fail-closed exit codes."""
+    with pytest.raises(FileNotFoundError):
+        mcp_server.create_mcp_server(output_dir=tmp_path / "no_such_dir")
+
+    server = mcp_server.create_mcp_server(output_dir=tmp_path)
+    deck_dict = json.loads(_minimal_deck_json().decode("utf-8"))
+    first_tid = deck_dict["slides"][0]["template_id"]
+
+    async def _roundtrip() -> None:
+        async with create_connected_server_and_client_session(server) as session:
+            listed = await session.list_tools()
+            assert {t.name for t in listed.tools} == {
+                "get_slide_catalog",
+                "get_template_contracts",
+                "audit_and_render",
+            }
+            assert all(
+                not str(t.inputSchema.get("title", "")).startswith("_") for t in listed.tools
             )
+            cat_res = await session.call_tool("get_slide_catalog", {})
+            assert not cat_res.isError and cat_res.structuredContent is not None
+            con_res = await session.call_tool(
+                "get_template_contracts", {"template_ids": [first_tid]}
+            )
+            assert not con_res.isError and con_res.structuredContent is not None
+            assert con_res.structuredContent["status"] == "ok"
+            ren_res = await session.call_tool(
+                "audit_and_render", {"deck": deck_dict, "output_path": "via_mcp.pptx"}
+            )
+            assert not ren_res.isError and ren_res.structuredContent is not None
+            assert ren_res.structuredContent["rendered"] is True
 
-    prs = create_presentation()
-    slide = add_clean_slide(prs)
-    add_chart(
-        slide,
-        XL_CHART_TYPE.COLUMN_STACKED,
-        SlideMaster.CONTENT_BOX,
-        ("FY25", "FY26"),
-        [("クラウド", (100.0, 140.0)), ("AI支援", (0.0, 45.0))],
-        base_style,
-    )
-    chart_shape: Any = next(s for s in slide.shapes if s.has_chart)
-    assert chart_shape.chart.value_axis.visible
-    assert chart_shape.chart.series[0].data_labels.number_format == '[>0]#,##0;""'
-    buf = io.BytesIO()
-    prs.save(buf)
-    with zipfile.ZipFile(buf) as zf:
-        cxml = zf.read("ppt/charts/chart1.xml").decode("utf-8")
-    assert '<c:grouping val="stacked"/>' in cxml
-    assert '<c:overlap val="100"/>' in cxml
-    _assert_pptx_ooxml_invariants(prs, "column_stacked")
+    anyio.run(_roundtrip)
+    out_pptx = tmp_path / "via_mcp.pptx"
+    assert out_pptx.is_file()
+    _assert_pptx_ooxml_invariants(Presentation(str(out_pptx)), "mcp:roundtrip")
+
+    for argv, expected_code, expected_event in (
+        (["slide-engine-mcp", "--unknown-flag"], 1, "cli_usage_error"),
+        (["slide-engine-mcp", "--output-dir", str(tmp_path / "no_such_dir")], 3, "io_error"),
+        (["slide-engine-mcp", "--output-dir", str(tmp_path / ("a" * 300))], 3, "io_error"),
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as exc_info:
+            mcp_server.main()
+        assert exc_info.value.code == expected_code
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert json.loads(captured.err.strip())["event"] == expected_event

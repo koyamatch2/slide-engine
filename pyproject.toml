@@ -14,7 +14,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp>=1.6.0,<2.0.0",
+]
 dev = [
+    "mcp>=1.6.0,<2.0.0",
     "pytest>=8.3.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
@@ -23,6 +27,10 @@ dev = [
 [project.scripts]
 slide-engine = "slide_engine.__main__:main"
 slide-engine-devtools = "slide_engine.devtools:main"
+slide-engine-mcp = "slide_engine.mcp_server:main"
+
+[tool.hatch.build.targets.wheel.force-include]
+"artifacts/ai_slide_rules.json" = "slide_engine/_rules_bundle.json"
 
 [tool.ruff]
 target-version = "py312"

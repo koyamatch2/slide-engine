@@ -12,6 +12,7 @@ COPY requirements.lock /build/
 RUN pip install --no-cache-dir --prefix=/install -r requirements.lock
 
 COPY README.md pyproject.toml /build/
+COPY artifacts/ai_slide_rules.json /build/artifacts/
 COPY src/ /build/src/
 RUN pip install --no-cache-dir --prefix=/install --no-deps .
 

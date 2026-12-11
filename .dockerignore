@@ -18,5 +18,6 @@ build
 .DS_Store
 AGENTS.md
 tests/
-artifacts/
+artifacts/*
+!artifacts/ai_slide_rules.json
 requirements-dev.lock

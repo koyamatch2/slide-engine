@@ -52,6 +52,7 @@ slide-engine/
 │   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・共通フレーム描画 (render_standard_frame)・描画オーケストレーター
 │   ├── audit.py                  # [SDK] 純粋インメモリ実枠容量計算・加重幅計測 (text_width_em)・Pre-flight 監査 (audit_deck / FieldCapacity / LintIssue)
 │   ├── devtools.py               # [Build-time] サンプル包絡検証・AIルール/サンプルJSON/READMEカタログ一括同期・監査不動点検証・`--audit` CLI
+│   ├── mcp_server.py             # [Agent/MCP] 公式 MCP Server (`slide-engine-mcp`, オプション `[mcp]` 依存): 段階的スキーマ配信＆実枠監査・確定出力
 │   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/
 │   └── test_engine.py            # 6大システム不変条件・境界契約・ゼロドリフト検証テスト
@@ -77,8 +78,12 @@ slide-engine/
 python3.12 -m venv .venv
 source .venv/bin/activate
 
-# パッケージと開発用依存ライブラリのインストール
+# パッケージと開発用依存ライブラリのインストール（公式 MCP サーバー含む）
 pip install -e ".[dev]"
+
+# 本番 CLI のみ（軽量2依存）、または MCP サーバー付きで導入する場合
+# pip install .
+# pip install ".[mcp]"
 
 # 初回のみ推奨: コミット時の自動同期フック (.githooks/pre-commit) を有効化
 git config core.hooksPath .githooks
@@ -109,7 +114,23 @@ pytest tests/ -v
 上流の生成AI（Microsoft 365 Copilot エージェント等）には、用途に応じて以下のいずれかの形式でルールを供給します。
 
 - **単発プロンプト運用:** `artifacts/AI_SLIDE_RULES.md` をシステムプロンプトまたは知識ベースへ登録する。
-- **エージェント／2段階配信（Progressive Disclosure）運用:** 機械可読な `artifacts/ai_slide_rules.json` から、第1段階で軽量な `catalog`・`writing_principles`・`deck_schema` を渡してテンプレート構成を確定し、第2段階で採用されたテンプレートの `templates[tid]`（`prompt_rules`・`limits`・`payload_schema`）のみをコンテキスト注入する。
+- **公式 MCP Server 運用（`slide-engine-mcp`・推奨）:** オプション依存 `pip install ".[mcp]"`（または `.[dev]`）を導入し、ローカル AI エージェント（VS Code Copilot / Claude Desktop 等）から `stdio` MCP サーバーとして直接接続する。
+  - `get_slide_catalog()`: 軽量なテンプレート一覧・共通フレーム制約・執筆基本原則のみを返却（約 9.6 KB）。
+  - `get_template_contracts(template_ids)`: 採用した 1〜10 種のスキーマ・下限 `rec_chars`・テンプレート規律のみを Progressive Disclosure で返却（チャート系を含む場合のみ `chart_prompt_rules` を自動同梱）。
+  - `audit_and_render(deck, output_path, allow_tier2_warnings=false, include_all_fields=false)`: Tier 1 構造検証＋実枠 `FieldCapacity` トリアージ（超過 `over_budget_fields`・Tier 2 警告 `lint_issues`・最小枠から1.5倍以上拡張された低充填本文セル `expansion_candidates`）を一括返却し、収束後（または明示 `allow_tier2_warnings=true` 時）に `--output-dir` 配下の `.pptx` を確定出力する。
+- **独自オーケストレーター／2段階配信運用:** 機械可読な `artifacts/ai_slide_rules.json` を直接読み込み、段階的プロンプト配信を実装する。
+
+```json
+// 例: VS Code (.vscode/mcp.json) または MCP クライアント設定
+{
+  "servers": {
+    "slide-engine": {
+      "command": "slide-engine-mcp",
+      "args": ["--output-dir", "./output"]
+    }
+  }
+}
+```
 
 生成されたJSONは、本番レンダリング前に `devtools --audit`（または Python SDK の `slide_engine.audit_deck`）で実寸フレームに対する非破壊レイアウト監査を行えます（Run-time は文字数超過や審美・密度規律を素通し描画する一方、監査では全テキストフィールドの実枠容量 `rec_chars`・使用量 `used`・残余 `headroom`・充填率 `fill_ratio`・判定 `status`・計測単位 `unit` [`em`/`char`] を `fields`、審美・密度警告を `lint_issues` として単一行 JSON で返却。超過のみ出力したい場合は `--over-only` を併用可能。全項目枠内かつ警告ゼロなら Exit `0`、超過・警告・引数不正・入力サイズ超過・スキーマ不正なら Exit `1`、エンジン障害なら Exit `2`、I/O エラーなら Exit `3`）。
 

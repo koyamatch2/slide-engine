@@ -914,14 +914,6 @@ def _emit_audit_json(payload: dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
-def _audit_status_label(result: DeckAuditResult) -> str:
-    if result.is_ok:
-        return "ok"
-    if result.over_budget_count > 0 and result.lint_issue_count > 0:
-        return "issues_found"
-    return "over_budget" if result.over_budget_count > 0 else "lint_warning"
-
-
 def _run_audit_cli(audit_target: str, *, over_only: bool = False) -> int:
     """Run non-destructive pre-flight layout audit on a deck JSON file or '-' (STDIN)."""
     source = sys.stdin.buffer if audit_target == "-" else Path(audit_target)
@@ -945,7 +937,7 @@ def _run_audit_cli(audit_target: str, *, over_only: bool = False) -> int:
     _emit_audit_json(
         {
             "event": "deck_audit_report",
-            "status": _audit_status_label(result),
+            "status": result.status,
             "total_slides": len(deck.slides),
             "over_budget_count": result.over_budget_count,
             "lint_issue_count": result.lint_issue_count,

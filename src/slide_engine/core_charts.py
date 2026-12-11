@@ -90,7 +90,7 @@ CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
         "なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。"
         f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は各テンプレート規律を参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
     ),
-    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、各テンプレートの追加執筆規律に従うこと。",
+    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする（なお `endpoints` は `highlight_series_index` 指定時は強調系列のみ、未指定時は全系列の起点・終点を表示する）。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、各テンプレートの追加執筆規律に従うこと。",
     "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
     "**並列チャート配置時の凡例整合:** `50:50` 等の左右分割で 2 つのチャートを並列配置する際は、プロットエリアの上端高さを揃えるため、可能な限り凡例の有無（両方複数系列、または両方単一系列）を一致させよ。",
     "**横軸ラベルの短縮表記:** 縦棒・折れ線・構成比など横軸カテゴリを持つチャートでは、`FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
@@ -188,7 +188,7 @@ _STACKED_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType(
 _CHART_CLUSTER_OVERLAP: Final[int] = -15
 _CHART_STACKED_OVERLAP: Final[int] = 100
 _MIN_STACKED_SERIES: Final[int] = 2
-_MIN_ENDPOINT_CATEGORIES: Final[int] = 2
+_MIN_LINE_CATEGORIES: Final[int] = 2
 
 # ======================================================================
 # Number Formats & Axis Thresholds
@@ -206,10 +206,11 @@ _CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
 _CHART_AXIS_MIN_DEC1_SPAN: Final[float] = 0.5
 _CHART_AXIS_MIN_DEC2_SPAN: Final[float] = 1.0
 _MAX_AUTO_DECIMALS: Final[int] = max(_CHART_GENERAL_FORMATS)
+_MAX_MAJOR_UNIT_DECIMALS: Final[int] = 4
 _STACKED_LABEL_MIN_RATIO: Final[float] = 0.05
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
-_NICE_STEP_REL_TOLERANCE: Final[float] = 1e-12
-_AXIS_ROUND_DIGITS: Final[int] = 10
+_POSITIVE_LABEL_CONDITION: Final[str] = ">0"
+_NICE_STEP_REL_TOLERANCE: Final[Decimal] = Decimal("1e-12")
 
 
 def _hide_unless(condition: str, fmt: str) -> str:
@@ -230,12 +231,17 @@ _CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
 _COMBO_BAR_COLORS: Final[tuple[OoxmlColor, ...]] = _CHART_TWO_SERIES_COLORS
 MAX_COMBO_BAR_SERIES: Final[int] = len(_COMBO_BAR_COLORS)
 _COMBO_LINE_COLOR: Final[OoxmlColor] = SlideMaster.COLORS["accent"]
-_COMBO_NICE_STEPS: Final[tuple[float, ...]] = (1.0, 2.0, 2.5, 5.0, 10.0)
+_COMBO_NICE_STEPS: Final[tuple[Decimal, ...]] = (
+    Decimal("1"),
+    Decimal("2"),
+    Decimal("2.5"),
+    Decimal("5"),
+    Decimal("10"),
+)
 _COMBO_TICK_DIVISIONS: Final[tuple[int, ...]] = (4, 5)
-_COMBO_LINE_HEADROOM: Final[float] = 1.08
-_COMBO_BAR_HEADROOM: Final[float] = 1.20
+_COMBO_LINE_HEADROOM: Final[Decimal] = Decimal("1.08")
+_COMBO_BAR_HEADROOM: Final[Decimal] = Decimal("1.20")
 _COMBO_SINGLE_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType({3: 160, 4: 150})
-_COMBO_BAR_LABEL_CONDITION: Final[str] = ">0"
 
 # ======================================================================
 # Layout Observation Ratios
@@ -399,47 +405,34 @@ def _count_decimals(value: float) -> int:
     return max(0, -exp) if isinstance(exp, int) else 0
 
 
-def _resolve_axis_number_format(base_fmt: str, eff_min: float, eff_max: float) -> str:
+def _resolve_axis_number_format(label_decimals: int, eff_min: float, eff_max: float) -> str:
     """Resolve axis tick number format avoiding duplicate integer ticks and comma loss."""
     span = eff_max - eff_min
     if span >= _CHART_AXIS_MIN_INT_SPAN:
         return _CHART_INT_NUMBER_FORMAT
-    max_abs = max(abs(eff_min), abs(eff_max))
-    if base_fmt == _CHART_GENERAL_FORMATS[2]:
-        return (
-            _CHART_GENERAL_FORMATS[2]
-            if span < _CHART_AXIS_MIN_DEC2_SPAN or max_abs >= _CHART_AXIS_COMMA_THRESHOLD
-            else _CHART_GENERAL_FORMATS[1]
-        )
-    if base_fmt == _CHART_GENERAL_FORMATS[1]:
-        return (
-            _CHART_GENERAL_FORMATS[2]
-            if span < _CHART_AXIS_MIN_DEC1_SPAN
-            else _CHART_GENERAL_FORMATS[1]
-        )
-    if max_abs >= _CHART_AXIS_COMMA_THRESHOLD:
+    if label_decimals == _MAX_AUTO_DECIMALS:
+        return _CHART_GENERAL_FORMATS[_MAX_AUTO_DECIMALS if span < _CHART_AXIS_MIN_DEC2_SPAN else 1]
+    if label_decimals == 1:
+        return _CHART_GENERAL_FORMATS[_MAX_AUTO_DECIMALS if span < _CHART_AXIS_MIN_DEC1_SPAN else 1]
+    if max(abs(eff_min), abs(eff_max)) >= _CHART_AXIS_COMMA_THRESHOLD:
         return _CHART_INT_NUMBER_FORMAT if span == 0.0 else _CHART_GENERAL_FORMATS[1]
     return _CHART_AUTO_NUMBER_FORMAT
 
 
-def _resolve_data_label_format(
+def _resolve_label_decimals(
     all_vals: Sequence[float],
     decimal_places: DecimalPlaces | None,
-    *,
-    is_stacked_100: bool = False,
-) -> str:
-    """Resolve deterministic data-label number format string."""
-    if is_stacked_100:
-        return _CHART_PERCENT_FORMATS[0 if decimal_places is None else decimal_places]
+) -> int:
+    """Resolve deterministic decimal places for data labels."""
     if decimal_places is not None:
-        return _CHART_GENERAL_FORMATS[decimal_places]
+        return decimal_places
     max_dec = max((_count_decimals(v) for v in all_vals), default=0)
-    return _CHART_GENERAL_FORMATS[min(max_dec, _MAX_AUTO_DECIMALS)]
+    return min(max_dec, _MAX_AUTO_DECIMALS)
 
 
 def _resolve_value_axis_format(
     profile: _ChartProfile,
-    base_fmt: str,
+    label_decimals: int,
     *,
     min_val: float,
     max_val: float,
@@ -449,7 +442,7 @@ def _resolve_value_axis_format(
         return _CHART_PERCENT_AXIS_FORMAT
     eff_min = min(min_val, 0.0) if profile.zero_baseline else min_val
     eff_max = max(max_val, 0.0) if profile.zero_baseline else max_val
-    return _resolve_axis_number_format(base_fmt, eff_min, eff_max)
+    return _resolve_axis_number_format(label_decimals, eff_min, eff_max)
 
 
 def _style_category_axis(
@@ -700,7 +693,7 @@ def _apply_endpoint_labels(
 def _style_endpoint_labels(
     chart: Chart, style: ChartStyle, label_pos: XL_LABEL_POSITION, number_format: str
 ) -> None:
-    """Show white-backed data labels on start and end points of targeted line series."""
+    """Show white-backed endpoint labels on the highlighted series, or all series if unhighlighted."""
     hl_ser = style.highlight_series_index
     targets = (hl_ser,) if hl_ser is not None else range(len(chart.series))
     for idx in targets:
@@ -808,7 +801,8 @@ def _notify_chart_labels(
         lbl_box = BoundingBox(chart_box.left, chart_box.top, lbl_w, chart_box.height)
         for text in items:
             notify_layout(
-                lbl_box, (ParagraphSpec(text, SlideMaster.FONT_PT_CAPTION, is_heading=True),)
+                lbl_box,
+                (ParagraphSpec(text, SlideMaster.FONT_PT_CAPTION, max_lines=1, is_heading=True),),
             )
 
 
@@ -899,7 +893,14 @@ def validate_chart_inputs(
         f"Chart series count must be between 1 and {MAX_CHART_SERIES}, got {len(series)}.",
     )
     _validate_categories_and_series(categories, series)
+    all_vals = [v for _, values in series for v in values]
+    _require(math.isfinite(max(all_vals) - min(all_vals)), "Chart value span must be finite.")
     profile = _CHART_PROFILES[chart_type]
+    if profile.is_line:
+        _require(
+            len(categories) >= _MIN_LINE_CATEGORIES,
+            f"{chart_type.name} requires at least {_MIN_LINE_CATEGORIES} categories, got {len(categories)}.",
+        )
     if profile.is_stacked:
         _validate_stacked_values(chart_type, series)
     if profile.is_stacked_100:
@@ -932,10 +933,6 @@ def validate_chart_inputs(
             profile.supports_endpoints,
             f"data_label_mode='endpoints' is only supported for line charts, got {chart_type}.",
         )
-        _require(
-            len(categories) >= _MIN_ENDPOINT_CATEGORIES,
-            f"data_label_mode='endpoints' requires at least {_MIN_ENDPOINT_CATEGORIES} categories.",
-        )
 
 
 def validate_combo_chart_inputs(
@@ -945,20 +942,23 @@ def validate_combo_chart_inputs(
     style: ComboChartStyle,
 ) -> None:
     """Validate dual-axis combo chart dimensions, series counts, and label constraints fail-fast."""
+    _ = style
     _require(
         1 <= len(bar_series) <= MAX_COMBO_BAR_SERIES,
         f"Combo bar_series count must be between 1 and {MAX_COMBO_BAR_SERIES}, got {len(bar_series)}.",
     )
     _validate_categories_and_series(categories, (*bar_series, line_series))
     _require(
+        len(categories) >= _MIN_LINE_CATEGORIES,
+        f"Combo chart requires at least {_MIN_LINE_CATEGORIES} categories, got {len(categories)}.",
+    )
+    _require(
         all(v >= 0.0 for _, values in (*bar_series, line_series) for v in values),
         "Combo bar_series and line_series values must be >= 0.",
     )
-    if style.data_label_mode == "line_endpoints":
-        _require(
-            len(categories) >= _MIN_ENDPOINT_CATEGORIES,
-            f"data_label_mode='line_endpoints' requires at least {_MIN_ENDPOINT_CATEGORIES} categories.",
-        )
+    bar_max = max(v for _, values in bar_series for v in values)
+    line_max = max(line_series[1])
+    _compute_synced_combo_axes(bar_max, line_max)
 
 
 def _render_chart_headers(
@@ -1054,16 +1054,19 @@ def add_chart(
         unit_specs=unit_specs,
         has_legend=len(series) > 1,
     )
-    number_format = _resolve_data_label_format(
-        all_vals, style.decimal_places, is_stacked_100=profile.is_stacked_100
+    label_decimals = _resolve_label_decimals(all_vals, style.decimal_places)
+    number_format = (
+        _CHART_PERCENT_FORMATS[0 if style.decimal_places is None else style.decimal_places]
+        if profile.is_stacked_100
+        else _CHART_GENERAL_FORMATS[label_decimals]
     )
     label_number_format = (
-        _hide_unless(_COMBO_BAR_LABEL_CONDITION, number_format)
+        _hide_unless(_POSITIVE_LABEL_CONDITION, number_format)
         if profile.is_stacked and not profile.is_stacked_100
         else number_format
     )
     axis_number_format = _resolve_value_axis_format(
-        profile, number_format, min_val=min_val, max_val=axis_max_val
+        profile, label_decimals, min_val=min_val, max_val=axis_max_val
     )
     plot_series = _normalize_stacked_100_series(series) if profile.is_stacked_100 else series
     chart_data = build_chart_data(
@@ -1092,16 +1095,26 @@ def add_chart(
     _notify_chart_labels(chart_box, categories, [name for name, _ in series], cat_w, ser_w)
 
 
-def _nice_axis_step(target_max: float, divisions: int) -> tuple[float, float]:
+def _nice_axis_step(max_val: float, headroom: Decimal, divisions: int) -> tuple[float, float]:
     """Compute a deterministic nice (maximum_scale, major_unit) pair for non-negative values."""
-    if target_max <= 0.0:
+    if max_val <= 0.0:
         return float(divisions), 1.0
+    target_max = Decimal(str(max_val)) * headroom
     raw_step = target_max / divisions
-    mag = 10.0 ** math.floor(math.log10(raw_step))
-    threshold = raw_step * (1.0 - _NICE_STEP_REL_TOLERANCE)
+    mag = Decimal(10) ** raw_step.adjusted()
+    threshold = raw_step * (Decimal(1) - _NICE_STEP_REL_TOLERANCE)
     mult = next((m for m in _COMBO_NICE_STEPS if m * mag >= threshold), _COMBO_NICE_STEPS[-1])
-    clean_step = round(mult * mag, _AXIS_ROUND_DIGITS)
-    return round(clean_step * divisions, _AXIS_ROUND_DIGITS), clean_step
+    step_dec = mult * mag
+    top_dec = step_dec * divisions
+    clean_step, clean_top = float(step_dec), float(top_dec)
+    _require(
+        clean_step > 0.0
+        and clean_top > 0.0
+        and math.isfinite(clean_top)
+        and clean_top / divisions > 0.0,
+        f"Combo chart value ({max_val!r}) exceeds representable axis scale.",
+    )
+    return clean_top, clean_step
 
 
 def _compute_synced_combo_axes(
@@ -1110,8 +1123,8 @@ def _compute_synced_combo_axes(
     """Select synchronized 4- or 5-division axis bounds balancing fill ratio and label headroom."""
     candidates: list[tuple[float, int, float, float, float, float]] = []
     for divisions in _COMBO_TICK_DIVISIONS:
-        bar_top, bar_unit = _nice_axis_step(bar_max * _COMBO_BAR_HEADROOM, divisions)
-        line_top, line_unit = _nice_axis_step(line_max * _COMBO_LINE_HEADROOM, divisions)
+        bar_top, bar_unit = _nice_axis_step(bar_max, _COMBO_BAR_HEADROOM, divisions)
+        line_top, line_unit = _nice_axis_step(line_max, _COMBO_LINE_HEADROOM, divisions)
         fill = (bar_max / bar_top if bar_max > 0.0 else 1.0) + (
             line_max / line_top if line_max > 0.0 else 1.0
         )
@@ -1125,7 +1138,9 @@ def _format_for_major_unit(major_unit: float) -> str:
     decimals = _count_decimals(major_unit)
     if decimals <= _MAX_AUTO_DECIMALS:
         return _CHART_GENERAL_FORMATS[decimals]
-    return f"#,##0.{'0' * decimals}"
+    if decimals <= _MAX_MAJOR_UNIT_DECIMALS:
+        return f"#,##0.{'0' * decimals}"
+    return _CHART_AUTO_NUMBER_FORMAT
 
 
 def _style_combo_axes(
@@ -1175,7 +1190,7 @@ def _style_combo_series_and_labels(
         )
     _configure_top_legend(chart)
 
-    bar_cond_fmt = _hide_unless(_COMBO_BAR_LABEL_CONDITION, bar_dl_fmt)
+    bar_cond_fmt = _hide_unless(_POSITIVE_LABEL_CONDITION, bar_dl_fmt)
     for ser, color in zip(bar_plot.series, _COMBO_BAR_COLORS[: len(bar_plot.series)], strict=True):
         _style_bar_series_fill(ser, color)
         _apply_series_data_labels(
@@ -1232,8 +1247,10 @@ def add_combo_chart(
     bar_vals = [v for _, values in bar_series for v in values]
     line_vals = list(line_vals_seq)
     bar_min, bar_max = min(bar_vals), max(bar_vals)
-    bar_dl_fmt = _resolve_data_label_format(bar_vals, None)
-    line_dl_fmt = _resolve_data_label_format(line_vals, style.line_decimal_places)
+    bar_dl_fmt = _CHART_GENERAL_FORMATS[_resolve_label_decimals(bar_vals, None)]
+    line_dl_fmt = _CHART_GENERAL_FORMATS[
+        _resolve_label_decimals(line_vals, style.line_decimal_places)
+    ]
     axis_scales = _compute_synced_combo_axes(bar_max, max(line_vals))
 
     chart_data = build_chart_data(

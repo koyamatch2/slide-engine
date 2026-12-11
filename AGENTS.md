@@ -9,9 +9,9 @@
 ### 4層分離と単方向 DAG・OCP
 1. **第1層 SSOT (`_ooxml.py`, `core_base.py`, `core_charts.py`, `models.py`, `render_core_*.py`)**: `_ooxml.py`（OOXML 低レベル操作の腐敗防止層）、`SlideMaster`（寸法・余白・色・固定フォント）と汎用図形・表プリミティブ（`core_base.py`）、ネイティブチャート描画・検証サブシステム（`core_charts.py`）、プラグイン基底契約（`models.py`）、および各テンプレートの自己完結定義を保持する。
 2. **第2層 Build-time 逆算・Pre-flight 監査 (`audit.py`, `devtools.py`, `examples/core_*.json`)**: 純粋インメモリ監査モジュール `audit.py`（公開 SDK 層、ディスク I/O 禁止）が `observe_layout()` で実効枠と `ParagraphSpec` を傍受して上限文字数逆算および非破壊 Pre-flight 監査（実枠容量 `FieldCapacity` ＋ Tier 2 審美・密度 `LintIssue`）を実行する。`devtools.py` は単一フォルダ `examples/` 配下のテンプレート別サンプルデック JSON（`examples/core_*.json`）を本番同一の `PresentationDeck.model_validate_json` で読み込み、派生成果物（`artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` カタログ・`artifacts/visual_check_deck.pptx`）を同期するとともに、`--check` でゼロドリフトと監査不動点（偽陽性 0・偽陰性 0）を自己検証し、`--audit` CLI を提供する。
-3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md` または `ai_slide_rules.json` を参照し、上限文字数内に要約した構造化 JSON を出力する（エージェント運用時は `audit_deck` / `devtools --audit` で自己修正ループを回す）。
-4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。
-- **DAG 原則**: 依存方向は `_ooxml ← core_base ← core_charts`、`(core_base, core_charts, models) ← render_core_*`、`(core_base, models) ← controller ← audit ← (__init__ / devtools)`、`controller ← __main__` に厳格固定する（`_ooxml` への直接参照は `core_base` と `core_charts` に限定し、`controller` / `audit` から `core_charts` への依存およびテンプレート間の横参照を禁ずる）。
+3. **第3層 上流 LLM**: `AI_SLIDE_RULES.md`・`ai_slide_rules.json` または公式 MCP Server（`slide-engine-mcp`）の Progressive Disclosure ツールを参照し、上限文字数内に要約した構造化 JSON を出力する（エージェント運用時は `audit_and_render` / `audit_deck` / `devtools --audit` で自己修正ループを回す）。
+4. **第4層 Run-time Dumb Renderer・エージェント境界 (`controller.py`, `__main__.py`, `mcp_server.py`)**: 統合プラグインレジストリとデッキ構造契約で入力 JSON を検証し、固定座標・固定フォントで OpenXML へ変換する。`mcp_server.py`（オプション `mcp` 依存）は Build-time 逆算済みルールバンドルを用いた段階的スキーマ配信と、実枠監査＋条件付き `.pptx` 確定出力の `stdio` サーバーを提供する。
+- **DAG 原則**: 依存方向は `_ooxml ← core_base ← core_charts`、`(core_base, core_charts, models) ← render_core_*`、`(core_base, models) ← controller ← audit ← (__init__ / devtools / mcp_server)`、`controller ← __main__` に厳格固定する（`_ooxml` への直接参照は `core_base` と `core_charts` に限定し、`controller` / `audit` / `mcp_server` から `core_charts` への依存、`mcp_server` から `devtools` への依存、およびテンプレート間の横参照を禁ずる）。
 
 ### Dumb Renderer と二元バリデーション（Tier 1 / Tier 2 分離）
 - **Dumb Renderer 原則**: 実行時の文字幅推測・禁則シミュレーション・入力文字数に応じた動的フォント縮小やスタイル分岐は全面禁止。`SlideMaster` 定数に従って決定論的に描画する。
@@ -19,9 +19,10 @@
   - **Tier 1（構造・物理枠エラーのみ即遮断）**: OpenXML 破壊・実行時クラッシュ・1,000文字超・物理枠寸法を決める要素数上限違反などの構造的違反のみ Pydantic で遮断する（Exit Code 1）。Build-time（`devtools.py`）では `quota` 等の容量破綻も即座に `ValueError` で遮断する。
   - **Tier 2（文字数超過・審美密度規律は Run-time 無条件素通し／Audit 検出）**: 1,000文字以内の文字数超過および描画自体は安全に行える審美・密度規律（`BasePayload.lint_payload`：複数同時ハイライト、ラベル過密、中段ハイライト推奨等）は Run-time で遮断・警告・切り詰めせずそのまま描画し、微調整は PowerPoint 操作に委ねる一方、`audit_deck` / `devtools --audit` では `over_budget` / `lint_issues` として Exit Code 1 で検出し上流エージェントへフィードバックする。
 
-### セキュリティ・CLI 境界
+### セキュリティ・CLI・MCP 境界
 - **外部画像 I/O 禁止**: パストラバーサル・画像爆弾対策のため外部画像は読み込まない。
-- **ストリーム分離と終了コード**: `STDOUT` は `.pptx` バイナリ専用、`STDERR` は単一行 JSON テレメトリ専用とする。OS 終了コードは `0: 成功 / 1: 検証エラー / 2: エンジン障害 / 3: I/O エラー` で Fail-Closed に停止させる。
+- **ストリーム分離と終了コード**: 本番 CLI では `STDOUT` を `.pptx` バイナリ専用、`STDERR` を単一行 JSON テレメトリ専用とする。公式 MCP サーバー（`slide-engine-mcp`）では `STDOUT` を JSON-RPC フレーム専用、`STDERR` を起動エラー JSON 専用とする。OS 終了コードは `0: 成功 / 1: 検証エラー / 2: エンジン障害 / 3: I/O エラー` で Fail-Closed に停止させる。
+- **MCP 出力パス境界と Tier 2 書き込みゲート**: `audit_and_render` の `output_path` は起動時 `--output-dir` 配下の `.pptx` ファイルに厳格限定し、パストラバーサル・許可外ルート・非 `.pptx`・未存在親ディレクトリを書き込み前に Fail-Closed 遮断する。Tier 2 超過または Lint 警告が存在する間は既定でディスク書き込みを行わず（`rendered: false`）、自律収束後または明示 `allow_tier2_warnings=true` 時のみ `.pptx` を確定出力する。
 
 ---
 
@@ -42,7 +43,7 @@
 
 ## 3. テンプレート開発契約（`src/slide_engine/render_core_XX.py` / `examples/core_XX.json`）
 
-- **自己完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` と `examples/core_<正の整数>.json` の対＋`python -m slide_engine.devtools` 実行で完結させる。本番コード（`src/slide_engine/`）へのサンプルデータのハードコードは禁ずる。基盤層（`_ooxml.py` / `core_base.py` / `core_charts.py` / `models.py` / `controller.py` / `audit.py` / `devtools.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `core_charts.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
+- **自己完結（Zero-Touch）**: テンプレートの追加・改修・削除は `src/slide_engine/render_core_<正の整数>.py` と `examples/core_<正の整数>.json` の対＋`python -m slide_engine.devtools` 実行で完結させる。本番コード（`src/slide_engine/`）へのサンプルデータのハードコードは禁ずる。基盤層（`_ooxml.py` / `core_base.py` / `core_charts.py` / `models.py` / `controller.py` / `audit.py` / `devtools.py` / `mcp_server.py`）および `tests/` は変更しない。なお、§2 の重複統合（SSOT）と本節の境界として、描画アルゴリズム・境界検証などの実行ロジックは基盤層（`core_base.py` / `core_charts.py` / `models.py`）へ SSOT 化する一方、宣言的な Pydantic スキーマ（`CoreXXPayload`）と数行の描画アダプタは局所性と Zero-Touch を優先して各テンプレートに独立保持する（意図的 WET）。
 - **正本参照**: 描画プリミティブ・組版指定・定数トークンは `src/slide_engine/core_base.py`、`src/slide_engine/core_charts.py` および `src/slide_engine/models.py` の実装を直接参照すること。
 - **最小契約**:
   - `render_core_<正の整数>.py` および `examples/core_<正の整数>.json` の数値 ID は 1 対 1 で対応させ、既存テンプレートと重複させない（ゼロ埋めの有無が異なる `01` と `1` の併存も禁止）。
@@ -69,7 +70,7 @@
   3. プラグイン二元検証（Tier 1 構造エラー遮断・1,000文字素通し・Tier 2 非空 Lint ＆ 全域描画保証）
   4. 1 EMU 幾何包含・非重複・ECMA-376 OOXML 準拠とフォント不変性（ネイティブチャート内部は PowerPoint 自動レイアウト領域のため射程外とし、近似幅による上限文字数逆算で衝突リスクを緩和する）
   5. 逆算単調性と監査 SDK の代数法則・実枠単調性（全量ゼロドリフトおよび 100% 充填／+1 単位摂動の監査不動点は `devtools --check` へ内蔵）
-  6. 本番 CLI（`STDOUT` バイナリ／`STDERR` 単一行 JSON）・監査 CLI（`STDOUT` 単一行 JSON／`STDERR` 空）のストリーム純粋性と共通終了コード（`0/1/2/3`）
+  6. 本番 CLI（`STDOUT` バイナリ／`STDERR` 単一行 JSON）・監査 CLI（`STDOUT` 単一行 JSON／`STDERR` 空）・公式 MCP サーバー（Progressive Disclosure・出力サンドボックス・Tier 2 書き込みゲート・JSON-RPC 往復）のストリーム純粋性と共通終了コード（`0/1/2/3`）
 
 ---
 
