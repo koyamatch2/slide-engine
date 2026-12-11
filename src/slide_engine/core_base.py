@@ -24,7 +24,9 @@ from slide_engine._ooxml import (
     insert_slidenum_field_xml,
     pt_length,
     purge_slide_shapes,
+    reset_notes_text_frame,
     rgb_color,
+    sanitize_xml_lines,
     set_first_slide_number_xml,
     set_solid_fill,
     shape_supports_adjustment,
@@ -791,3 +793,23 @@ class ShapeBuilder:
                 cell.merge(table.cell(r_idx, c_cur + col_span - 1))
             if active:
                 _write_paragraphs(cell.text_frame, active)
+
+    @staticmethod
+    def set_speaker_notes(slide: Slide, notes: str) -> None:
+        """Write styled speaker notes paragraphs to slide's native notesSlide without layout observation."""
+        _require(isinstance(notes, str), "Speaker notes must be a string.")
+        lines = sanitize_xml_lines(notes)
+        _require(bool(lines), "Speaker notes must be a non-empty string.")
+        tf = reset_notes_text_frame(slide)
+        last_idx = len(lines) - 1
+        specs = tuple(
+            ParagraphSpec(
+                line,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                bold_lead_in=True,
+                space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT if idx < last_idx else None,
+            )
+            for idx, line in enumerate(lines)
+        )
+        _write_paragraphs(tf, specs)

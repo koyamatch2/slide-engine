@@ -21,6 +21,7 @@
     "body": 0.8
   },
   "max_text_len": 1000,
+  "max_notes_len": 4000,
   "split_ratios": [
     "50:50",
     "60:40",
@@ -30,8 +31,8 @@
     "各フィールドの rec_chars 以内に収め、可読性と余白確保のため原則 7〜8 割程度を目安に要約する（rec_chars は全角換算: 半角英数記号は約 0.6 字、`→※①` 等は全角扱い、ASCII 専用項目は半角文字数）。",
     "日本語スライドでは冗長な助詞・語尾を省き、端的な体言止めまたは短い名詞句で執筆する。",
     "箇条書き・比較本文・takeaway は原則「要点見出し：具体的事実・根拠」（全角コロン `：` 区切り）で冒頭太字強調を活用する（比率・時刻は半角 `:` を使用）。",
-    "すべての文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため、段落分割や箇条書きには配列要素を使用する。",
-    "ヘッダー非対応テンプレート（renders_header=false）では title/lead/footnote/takeaway の指定禁止。単体スライドでは split_ratio の指定禁止。左右分割時は right_template_id と right_payload を必ずペア指定し、40% 狭幅ペインは supports_narrow_pane=true のテンプレートのみ配置する。"
+    "スライド面の文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため段落分割や箇条書きには配列要素を使用する。一方、`SlideDefinition.notes`（発表者ノート、任意・最大 4,000 字）は複数段落（`\\n`）を保持するため、スライド面を短文化しつつ口頭スクリプト・前提条件・詳細数値を全量格納する。",
+    "デッキは `layout_type` の章構造（`cover` 表紙 → `section` 全体目次・中扉 → `body` 本編）で組み立てる。ヘッダー非対応テンプレート（renders_header=false）では title/lead/footnote/takeaway の指定禁止（`notes` は全テンプレートで指定可）。単体スライドでは split_ratio の指定禁止。左右分割時は right_template_id と right_payload を必ずペア指定し、40% 狭幅ペインは supports_narrow_pane=true のテンプレートのみ配置する。"
   ],
   "chart_prompt_rules": [
     "**異単位混載の禁止（単一軸チャート）:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列を単一軸チャートへ混載することは軸スケールが破綻するため厳禁とする（2軸複合グラフで左右軸を分離するか、左右分割等で別チャートに分離せよ）。",
@@ -83,6 +84,11 @@
           "$ref": "#/$defs/SlideDefinition"
         },
         "type": "array"
+      },
+      "NotesText": {
+        "maxLength": 4000,
+        "minLength": 1,
+        "type": "string"
       },
       "SafeText": {
         "maxLength": 1000,
@@ -144,6 +150,18 @@
             ],
             "default": null,
             "description": "下段示唆・次アクション帯 (2行以内・leadの言い換え禁止)"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NotesText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "発表者ノート・口頭スクリプト・前提条件補足 (複数段落可・最大4,000字・スライド面非描画)"
           },
           "payload": {
             "$ref": "#/$defs/BasePayload",
@@ -207,6 +225,7 @@
           "CORE-01",
           "CORE-02",
           "CORE-03",
+          "CORE-04",
           "CORE-10",
           "CORE-20",
           "CORE-25",
@@ -214,6 +233,7 @@
           "CORE-31",
           "CORE-32",
           "CORE-33",
+          "CORE-34",
           "CORE-35",
           "CORE-40",
           "CORE-50",
@@ -271,6 +291,19 @@
       "summary_ja": "時系列・評価軸なしで共通テーマを2〜4本の対等なMECE柱へ横並列分解 (単体全幅専用・各1〜3ポイント・番号/バッジ禁止)",
       "layout_type": "body",
       "renders_header": true,
+      "supports_split": false,
+      "supports_narrow_pane": false,
+      "supports_takeaway": false,
+      "layout_modes": [
+        "single"
+      ]
+    },
+    {
+      "template_id": "CORE-04",
+      "description": "Section Divider / Agenda",
+      "summary_ja": "章扉・アジェンダ区切り (シンプル中扉／2〜6章アジェンダ一覧＋現在地ハイライト対応)",
+      "layout_type": "section",
+      "renders_header": false,
       "supports_split": false,
       "supports_narrow_pane": false,
       "supports_takeaway": false,
@@ -366,6 +399,21 @@
       "template_id": "CORE-33",
       "description": "Native Dual-Axis Combo Chart",
       "summary_ja": "OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体3〜8 / 分割時3〜5カテゴリ・左右異単位並列)",
+      "layout_type": "body",
+      "renders_header": true,
+      "supports_split": true,
+      "supports_narrow_pane": false,
+      "supports_takeaway": true,
+      "layout_modes": [
+        "single",
+        "split_wide",
+        "split_half"
+      ]
+    },
+    {
+      "template_id": "CORE-34",
+      "description": "Native Stacked Column Chart",
+      "summary_ja": "OpenXML 実数積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・総額推移＋内訳実数寄与・先頭系列強調)",
       "layout_type": "body",
       "renders_header": true,
       "supports_split": true,
@@ -788,6 +836,142 @@
           "pillars"
         ],
         "title": "Core03Payload",
+        "type": "object"
+      }
+    },
+    "CORE-04": {
+      "prompt_rules": [
+        "**全体目次と章扉の使い分け:** 冒頭の全体アジェンダでは `section_number='AGENDA'` とし全章を `is_current=false` にせよ。各章の開始スライド（中扉）では `agenda_items` を維持したまま該当章のみ `is_current=true` に切り替えるか、短尺デッキでは `agenda_items` を省略したシンプル中扉を用いよ。",
+        "**章構成の一貫性:** デッキ内で複数の章扉を配置する場合、`agenda_items` の章番号・章タイトル一覧は全章で同一表記に統一せよ。"
+      ],
+      "limits": {
+        "single": {
+          "agenda_items.number": {
+            "rec_chars": 4,
+            "unit": "char",
+            "font_pt": 16.0,
+            "is_heading": true,
+            "notes": "章番号 (例: '01'〜'06'、半角英数記号のみ)"
+          },
+          "agenda_items.title": {
+            "rec_chars": 20,
+            "unit": "em",
+            "font_pt": 14.0,
+            "is_heading": true,
+            "notes": "章タイトル (1行厳守)"
+          },
+          "section_number": {
+            "rec_chars": 36,
+            "unit": "char",
+            "font_pt": 16.0,
+            "is_heading": true,
+            "notes": "章番号・セクションラベル (例: '01', 'SECTION 02', 'AGENDA'、半角英数記号のみ)"
+          },
+          "subtitle": {
+            "rec_chars": 42,
+            "unit": "em",
+            "font_pt": 14.0,
+            "is_heading": false,
+            "notes": "章の核心論点・対象スコープ補足 (2行以内)"
+          },
+          "title": {
+            "rec_chars": 25,
+            "unit": "em",
+            "font_pt": 26.0,
+            "is_heading": true,
+            "notes": "章・セクション主題タイトル (2行以内)"
+          }
+        }
+      },
+      "payload_schema": {
+        "$defs": {
+          "AgendaItem": {
+            "additionalProperties": false,
+            "description": "Single chapter row displayed in the right-hand agenda list.",
+            "properties": {
+              "number": {
+                "$ref": "#/$defs/AsciiText",
+                "description": "章番号 (例: '01'〜'06'、半角英数記号のみ)"
+              },
+              "title": {
+                "$ref": "#/$defs/SafeText",
+                "description": "章タイトル (1行厳守)"
+              },
+              "is_current": {
+                "default": false,
+                "description": "現在進行中の章ハイライトフラグ (最大1件・全体目次時は全件False)",
+                "title": "Is Current",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "number",
+              "title"
+            ],
+            "title": "AgendaItem",
+            "type": "object"
+          },
+          "AsciiText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[\\x20-\\x7e]+$",
+            "type": "string"
+          },
+          "ImmutableSeq_AgendaItem__MinLen_min_length_2_": {
+            "items": {
+              "$ref": "#/$defs/AgendaItem"
+            },
+            "type": "array"
+          },
+          "SafeText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Payload for Section Divider / Agenda slide (CORE-04).",
+        "properties": {
+          "section_number": {
+            "$ref": "#/$defs/AsciiText",
+            "description": "章番号・セクションラベル (例: '01', 'SECTION 02', 'AGENDA'、半角英数記号のみ)"
+          },
+          "title": {
+            "$ref": "#/$defs/SafeText",
+            "description": "章・セクション主題タイトル (2行以内)"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SafeText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "章の核心論点・対象スコープ補足 (2行以内)"
+          },
+          "agenda_items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ImmutableSeq_AgendaItem__MinLen_min_length_2_",
+                "maxItems": 6,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "アジェンダ一覧 (省略時はシンプル中扉、指定時は2〜6章の目次を右ペインに描画)"
+          }
+        },
+        "required": [
+          "section_number",
+          "title"
+        ],
+        "title": "Core04Payload",
         "type": "object"
       }
     },
@@ -1337,7 +1521,7 @@
     },
     "CORE-30": {
       "prompt_rules": [
-        "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、7期間以上の連続推移やトレンド強調は折れ線グラフを選択せよ（7項目以上の離散比較は上位項目＋「その他」へ6項目以内に集約せよ）。",
+        "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、総額の規模推移と内訳の絶対額寄与を同時に示す場合は実数積み上げ縦棒、7期間以上の連続推移やトレンド強調は折れ線グラフを選択せよ（7項目以上の離散比較は上位項目＋「その他」へ6項目以内に集約せよ）。",
         "**ラベル密度の制限:** 複数系列で `data_label_mode='all'` を指定できるのは単体 12 点以下・分割 8 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。",
         "**左右並列比較と2カテゴリ比較:** 左右分割で複数チャートを並列比較する際は各ペインに `subtitle`（例: `国内市場`・`海外市場`）を付与して比較対象を識別し、2カテゴリ比較は極太化を避けるため左右分割ペインでの活用を推奨せよ。"
       ],
@@ -2400,6 +2584,256 @@
           "data_label_mode"
         ],
         "title": "Core33Payload",
+        "type": "object"
+      }
+    },
+    "CORE-34": {
+      "prompt_rules": [
+        "**他チャートとの使い分け:** 総額の規模推移と内訳の絶対額寄与を同時に示す場合に使用せよ（純粋な構成比変化のみが主役なら 100%積み上げ縦棒、内訳同士の厳密な並列比較が主役なら集合縦棒を選択せよ）。",
+        "**全系列の非負制約と先頭系列限定の強調:** 全データは非負（`0`以上・各カテゴリ合計は正）に限定される。実数積み上げでは各期で合計高が変動し上段系列に共通基準線がないため、主役系列は0基準線から直読できるよう必ず先頭（最下段: `index 0`）に配置し、強調（`highlight_series_index`）は `0` のみとせよ。",
+        "**総額スケールの読解・極小セグメント回避・分割時のラベル密度:** 実数積み上げ縦棒では総額規模を示すため、全モードで左値軸と補助線が常時表示される（各期の合計額を厳密に言及する場合は `lead` / `footnote` へ明記せよ）。`0` セグメントのデータラベルは境界干渉を防ぐため自動非表示となるが、列合計の約 5〜7% 未満の極小非ゼロ値ではラベルが上下境界と干渉しやすいため、「その他」への統合または `highlight_only` / `none` の選択を検討せよ。左右分割時は `data_label_mode='all'` を 12 点以下かつ `decimal_places <= 1` に抑え、超過時は `highlight_only` または `none` を選択せよ。"
+      ],
+      "limits": {
+        "single": {
+          "categories": {
+            "rec_chars": 10,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": true,
+            "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
+          },
+          "series.name": {
+            "rec_chars": 15,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": true,
+            "notes": "凡例・積み上げ内訳名"
+          },
+          "subtitle": {
+            "rec_chars": 66,
+            "unit": "em",
+            "font_pt": 12.0,
+            "is_heading": true,
+            "notes": "チャート上部の小見出し (左右並列比較時の識別ラベル: 国内拠点・海外拠点等)"
+          },
+          "unit": {
+            "rec_chars": 66,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": false,
+            "notes": "チャート共通単位表記 (億円, 件等・必須・括弧不可)"
+          }
+        },
+        "split_wide": {
+          "categories": {
+            "rec_chars": 9,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": true,
+            "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
+          },
+          "series.name": {
+            "rec_chars": 8,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": true,
+            "notes": "凡例・積み上げ内訳名"
+          },
+          "subtitle": {
+            "rec_chars": 37,
+            "unit": "em",
+            "font_pt": 12.0,
+            "is_heading": true,
+            "notes": "チャート上部の小見出し (左右並列比較時の識別ラベル: 国内拠点・海外拠点等)"
+          },
+          "unit": {
+            "rec_chars": 36,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": false,
+            "notes": "チャート共通単位表記 (億円, 件等・必須・括弧不可)"
+          }
+        },
+        "split_half": {
+          "categories": {
+            "rec_chars": 8,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": true,
+            "notes": "X軸カテゴリラベル (単体2〜6・分割時2〜4)"
+          },
+          "series.name": {
+            "rec_chars": 6,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": true,
+            "notes": "凡例・積み上げ内訳名"
+          },
+          "subtitle": {
+            "rec_chars": 31,
+            "unit": "em",
+            "font_pt": 12.0,
+            "is_heading": true,
+            "notes": "チャート上部の小見出し (左右並列比較時の識別ラベル: 国内拠点・海外拠点等)"
+          },
+          "unit": {
+            "rec_chars": 29,
+            "unit": "em",
+            "font_pt": 10.0,
+            "is_heading": false,
+            "notes": "チャート共通単位表記 (億円, 件等・必須・括弧不可)"
+          }
+        }
+      },
+      "payload_schema": {
+        "$defs": {
+          "DecimalPlaces": {
+            "enum": [
+              0,
+              1,
+              2
+            ],
+            "type": "integer"
+          },
+          "FiniteFloat": {
+            "type": "number"
+          },
+          "ImmutableSeq_NonNegativeFiniteFloat__MinLen_min_length_2_": {
+            "items": {
+              "$ref": "#/$defs/NonNegativeFiniteFloat"
+            },
+            "type": "array"
+          },
+          "ImmutableSeq_SafeText__MinLen_min_length_2_": {
+            "items": {
+              "$ref": "#/$defs/SafeText"
+            },
+            "type": "array"
+          },
+          "ImmutableSeq_StackedColumnSeries__MinLen_min_length_2_": {
+            "items": {
+              "$ref": "#/$defs/StackedColumnSeries"
+            },
+            "type": "array"
+          },
+          "NonNegativeFiniteFloat": {
+            "$ref": "#/$defs/FiniteFloat",
+            "ge": 0.0
+          },
+          "SafeText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "StackedColumnDataLabelMode": {
+            "enum": [
+              "all",
+              "highlight_only",
+              "none"
+            ],
+            "type": "string"
+          },
+          "StackedColumnSeries": {
+            "additionalProperties": false,
+            "description": "Non-negative data series for native stacked column charts.",
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/SafeText",
+                "description": "凡例・積み上げ内訳名"
+              },
+              "values": {
+                "$ref": "#/$defs/ImmutableSeq_NonNegativeFiniteFloat__MinLen_min_length_2_",
+                "description": "カテゴリ別の非負実数リスト (0以上・全系列合計が正)",
+                "maxItems": 6,
+                "minItems": 2
+              }
+            },
+            "required": [
+              "name",
+              "values"
+            ],
+            "title": "StackedColumnSeries",
+            "type": "object"
+          },
+          "StrictIntLiteral_DecimalPlaces_": {
+            "$ref": "#/$defs/DecimalPlaces"
+          },
+          "UnitText": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^()（）]+$",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Payload for Native Stacked Column Chart slide (CORE-34).",
+        "properties": {
+          "subtitle": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SafeText"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "チャート上部の小見出し (左右並列比較時の識別ラベル: 国内拠点・海外拠点等)"
+          },
+          "unit": {
+            "$ref": "#/$defs/UnitText",
+            "description": "チャート共通単位表記 (億円, 件等・必須・括弧不可)"
+          },
+          "categories": {
+            "$ref": "#/$defs/ImmutableSeq_SafeText__MinLen_min_length_2_",
+            "description": "X軸カテゴリラベル (単体2〜6・分割時2〜4)",
+            "maxItems": 6,
+            "minItems": 2
+          },
+          "series": {
+            "$ref": "#/$defs/ImmutableSeq_StackedColumnSeries__MinLen_min_length_2_",
+            "description": "積み上げ内訳系列リスト (2〜4系列・全値0以上)",
+            "maxItems": 4,
+            "minItems": 2
+          },
+          "highlight_series_index": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "強調表示する主役系列インデックス (0始まり・0基準線に接地する先頭系列 index 0 のみ推奨)",
+            "title": "Highlight Series Index"
+          },
+          "data_label_mode": {
+            "$ref": "#/$defs/StackedColumnDataLabelMode",
+            "description": "データラベル表示モード (all: 全セグメント [分割時は12点以下かつdecimal_places<=1推奨], highlight_only: 強調系列のみ, none: 非表示 [値軸＋補助線のみ])"
+          },
+          "decimal_places": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StrictIntLiteral_DecimalPlaces_"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は最大小数第2位まで自動桁揃え)"
+          }
+        },
+        "required": [
+          "unit",
+          "categories",
+          "series",
+          "data_label_mode"
+        ],
+        "title": "Core34Payload",
         "type": "object"
       }
     },

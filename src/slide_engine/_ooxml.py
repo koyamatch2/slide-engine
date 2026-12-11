@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final
@@ -21,6 +22,7 @@ from pptx.util import Centipoints, Length, Pt
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
     from pptx.slide import Slide
+    from pptx.text.text import TextFrame
 
 __all__ = [
     "OoxmlColor",
@@ -34,7 +36,9 @@ __all__ = [
     "pin_category_axis_crosses_max",
     "pt_length",
     "purge_slide_shapes",
+    "reset_notes_text_frame",
     "rgb_color",
+    "sanitize_xml_lines",
     "set_bar_plot_overlap",
     "set_first_slide_number_xml",
     "set_line_style",
@@ -45,6 +49,11 @@ __all__ = [
 ]
 
 type OoxmlColor = RGBColor
+
+_TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
+_INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+)
 
 _OOXML_BULLET_SIZE_PCT: Final[str] = "100000"
 _OOXML_LANG: Final[str] = "ja-JP"
@@ -178,6 +187,24 @@ def purge_slide_shapes(slide: Slide) -> None:
     for shape in list(slide.shapes):
         if (parent := shape.element.getparent()) is not None:
             parent.remove(shape.element)
+
+
+def sanitize_xml_lines(text: str) -> list[str]:
+    """Validate XML 1.0 safety, collapse runs of tabs, and return non-empty stripped lines."""
+    if _INVALID_XML_CHAR_RE.search(text):
+        raise ValueError("Text contains characters forbidden in XML 1.0.")
+    return [
+        stripped for line in text.splitlines() if (stripped := _TAB_RUN_RE.sub(" ", line).strip())
+    ]
+
+
+def reset_notes_text_frame(slide: Slide) -> TextFrame:
+    """Return a cleared notesSlide TextFrame, failing fast when unavailable."""
+    tf = slide.notes_slide.notes_text_frame
+    if tf is None:
+        raise ValueError("Slide notes text frame is unavailable.")
+    tf.clear()  # type: ignore[no-untyped-call]
+    return tf
 
 
 def shape_supports_adjustment(shape_type: MSO_SHAPE) -> bool:

@@ -17,6 +17,7 @@ from typing import Any, Final, cast
 
 import pytest
 from pptx import Presentation
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Length
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -33,15 +34,24 @@ from slide_engine.controller import (
 )
 from slide_engine.core_base import (
     BoundingBox,
+    ShapeBuilder,
     SlideMaster,
     add_clean_slide,
     create_presentation,
 )
+from slide_engine.core_charts import (
+    ChartStyle,
+    add_chart,
+    validate_chart_inputs,
+)
 from slide_engine.models import (
+    MAX_NOTES_LEN,
     MAX_TEXT_LEN,
     BasePayload,
     FiniteFloat,
+    NotesText,
     SafeText,
+    SlideLayoutType,
     TemplateSpec,
     natural_sort_key,
 )
@@ -328,25 +338,30 @@ def _assert_slide_xml_fonts(root: ET.Element, allowed_szs: set[str], ctx: str) -
                 _assert_rpr_font_tokens(el.find("a:rPr", OOXML_NS), allowed_szs, ctx)
 
 
+def _assert_slide_xml_invariants(root: ET.Element, allowed_szs: set[str], ctx: str) -> None:
+    assert not root.findall(".//a:spAutoFit", OOXML_NS), ctx
+    assert not root.findall(".//a:normAutofit", OOXML_NS), ctx
+    _assert_slide_xml_fonts(root, allowed_szs, ctx)
+    for tbl in root.findall(".//a:tbl", OOXML_NS):
+        tbl_pr = tbl.find("a:tblPr", OOXML_NS)
+        assert tbl_pr is not None and tbl_pr.find("a:tableStyleId", OOXML_NS) is None
+        for tc_pr in tbl.findall(".//a:tc/a:tcPr", OOXML_NS):
+            tags = [el.tag.removeprefix(f"{{{A_NS}}}") for el in tc_pr]
+            assert tags[:4] == ["lnL", "lnR", "lnT", "lnB"] and len(tags) == 5
+            assert tags[4] in {"noFill", "solidFill"}
+
+
 def _assert_pptx_ooxml_invariants(prs: Any, ctx: str) -> None:
-    """Verify fixed-box autofit omission, table tcPr/tblPr schema, and slide/chart font tokens."""
+    """Verify fixed-box autofit omission, table tcPr/tblPr schema, and slide/notes/chart font tokens."""
     pptx_buf = io.BytesIO()
     prs.save(pptx_buf)
     allowed_szs = {str(round(pt * 100)) for pt in SlideMaster.ALLOWED_FONT_PTS}
     with zipfile.ZipFile(pptx_buf) as zf:
         for name in sorted(zf.namelist()):
-            if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
-                root = ET.fromstring(zf.read(name))
-                assert not root.findall(".//a:spAutoFit", OOXML_NS), ctx
-                assert not root.findall(".//a:normAutofit", OOXML_NS), ctx
-                _assert_slide_xml_fonts(root, allowed_szs, ctx)
-                for tbl in root.findall(".//a:tbl", OOXML_NS):
-                    tbl_pr = tbl.find("a:tblPr", OOXML_NS)
-                    assert tbl_pr is not None and tbl_pr.find("a:tableStyleId", OOXML_NS) is None
-                    for tc_pr in tbl.findall(".//a:tc/a:tcPr", OOXML_NS):
-                        tags = [el.tag.removeprefix(f"{{{A_NS}}}") for el in tc_pr]
-                        assert tags[:4] == ["lnL", "lnR", "lnT", "lnB"] and len(tags) == 5
-                        assert tags[4] in {"noFill", "solidFill"}
+            if name.startswith(
+                ("ppt/slides/slide", "ppt/notesSlides/notesSlide")
+            ) and name.endswith(".xml"):
+                _assert_slide_xml_invariants(ET.fromstring(zf.read(name)), allowed_szs, ctx)
             elif name.startswith("ppt/charts/chart") and name.endswith(".xml"):
                 for rpr in ET.fromstring(zf.read(name)).findall(".//a:defRPr", OOXML_NS):
                     _assert_rpr_font_tokens(rpr, allowed_szs, ctx)
@@ -478,11 +493,12 @@ def test_architecture_dag_and_universal_purity() -> None:
 
 
 def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
-    seen: set[tuple[bool, bool, bool, bool]] = set()
+    seen: set[tuple[SlideLayoutType, bool, bool, bool, bool]] = set()
     reps: list[tuple[str, TemplateSpec]] = []
     for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key):
         spec = TEMPLATE_REGISTRY[tid]
         sig = (
+            spec.layout_type,
             spec.renders_header,
             spec.supports_split,
             spec.supports_narrow_pane,
@@ -492,6 +508,28 @@ def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
             seen.add(sig)
             reps.append((tid, spec))
     return reps
+
+
+def test_template_spec_layout_type_contract() -> None:
+    """Verify TemplateSpec enforces exact bijection between layout_type and renders_header."""
+    sample_payload_type = next(iter(TEMPLATE_REGISTRY.values())).payload_type
+    layouts: tuple[SlideLayoutType, ...] = ("cover", "section", "body")
+    for layout_type, renders_header in product(layouts, (False, True)):
+        expected_ok = (layout_type == "body") == renders_header
+        kwargs: dict[str, Any] = {
+            "payload_type": sample_payload_type,
+            "description": "Spec Check",
+            "summary_ja": "検証用スペック",
+            "layout_type": layout_type,
+            "renders_header": renders_header,
+            "supports_split": False,
+        }
+        if expected_ok:
+            spec = TemplateSpec(**kwargs)
+            assert spec.layout_type == layout_type and spec.renders_header is renders_header
+        else:
+            with pytest.raises(ValidationError):
+                TemplateSpec(**kwargs)
 
 
 def _slide_validates(raw: Mapping[str, Any]) -> bool:
@@ -506,7 +544,7 @@ def test_slide_definition_single_capability_truth_table() -> None:
     """Verify single-pane SlideDefinition validation matches TemplateSpec flags bi-directionally."""
     for tid, spec in _capability_representatives():
         pri = TEMPLATE_SAMPLES[tid].primary_payload.model_dump(mode="json")
-        for has_t, has_l, has_f, has_tk, has_ratio in product((False, True), repeat=5):
+        for has_t, has_l, has_f, has_tk, has_ratio, has_notes in product((False, True), repeat=6):
             raw: dict[str, Any] = {
                 "template_id": tid,
                 "payload": pri,
@@ -515,6 +553,7 @@ def test_slide_definition_single_capability_truth_table() -> None:
                 **({"footnote": "出典"} if has_f else {}),
                 **({"takeaway": "示唆：行動"} if has_tk else {}),
                 **({"split_ratio": "50:50"} if has_ratio else {}),
+                **({"notes": "補足：口頭スクリプト"} if has_notes else {}),
             }
             expected = (not has_ratio) and (
                 (not (has_t or has_l or has_f or has_tk))
@@ -531,7 +570,7 @@ def test_slide_definition_split_capability_truth_table() -> None:
     for (ltid, lspec), (rtid, rspec) in product(reps, repeat=2):
         lpay = TEMPLATE_SAMPLES[ltid].effective_secondary_payload.model_dump(mode="json")
         rpay = TEMPLATE_SAMPLES[rtid].effective_secondary_payload.model_dump(mode="json")
-        for ratio, has_tk in product(ratios, (False, True)):
+        for ratio, has_tk, has_notes in product(ratios, (False, True), (False, True)):
             raw_split: dict[str, Any] = {
                 "template_id": ltid,
                 "title": "主題",
@@ -541,6 +580,7 @@ def test_slide_definition_split_capability_truth_table() -> None:
                 "right_payload": rpay,
                 **({"split_ratio": ratio} if ratio is not None else {}),
                 **({"takeaway": "示唆：行動"} if has_tk else {}),
+                **({"notes": "補足：口頭スクリプト"} if has_notes else {}),
             }
             expected = (
                 lspec.supports_split
@@ -549,7 +589,7 @@ def test_slide_definition_split_capability_truth_table() -> None:
                 and (ratio != "40:60" or lspec.supports_narrow_pane)
                 and (not has_tk or (lspec.supports_takeaway and rspec.supports_takeaway))
             )
-            assert _slide_validates(raw_split) is expected, (ltid, rtid, ratio, has_tk)
+            assert _slide_validates(raw_split) is expected, (ltid, rtid, ratio, has_tk, has_notes)
     split_rep = next(t for t, s in reps if s.supports_split)
     sp_pay = TEMPLATE_SAMPLES[split_rep].effective_secondary_payload.model_dump(mode="json")
     for bad_pair in ({"right_template_id": split_rep}, {"right_payload": sp_pay}):
@@ -609,6 +649,20 @@ def test_xml_and_numeric_safety_invariants() -> None:
     for bad in ("\u2028\x85", "\t\t", "A" * (MAX_TEXT_LEN + 1), "\x00", "a\ud800b", "a\uffffb"):
         with pytest.raises(ValidationError):
             safe.validate_python(bad)
+
+    notes: TypeAdapter[str] = TypeAdapter(NotesText)
+    assert notes.validate_python("N" * MAX_NOTES_LEN) == "N" * MAX_NOTES_LEN
+    assert notes.validate_python("  行1\t\t補足 \n\n  行2  ") == "行1 補足\n行2"
+    for bad_note in (
+        "\u2028\x85",
+        " \n\t ",
+        "N" * (MAX_NOTES_LEN + 1),
+        "\x00",
+        "a\ud800b",
+        "a\uffffb",
+    ):
+        with pytest.raises(ValidationError):
+            notes.validate_python(bad_note)
 
     ff: TypeAdapter[float] = TypeAdapter(FiniteFloat)
     for bad_num in (True, False, float("nan"), float("inf"), 10**400):
@@ -754,6 +808,10 @@ def test_unified_examples_deck_geometry_and_ooxml() -> None:
         slide_shapes = list(slide.shapes)
         _assert_geometry(slide_shapes, canvas, sdef.template_id, f"sample_deck.json#{idx}")
         _assert_typography(slide_shapes, sdef.template_id)
+        assert slide.has_notes_slide is (sdef.notes is not None)
+        if sdef.notes is not None:
+            tf = slide.notes_slide.notes_text_frame
+            assert tf is not None and tf.text == sdef.notes
     _assert_pptx_ooxml_invariants(prs, "sample_deck.json")
 
 
@@ -1110,3 +1168,84 @@ def test_devtools_audit_cli_fail_closed_exit_codes(
     monkeypatch.setattr(sys, "argv", argv)
     assert devtools.main() == expected_code
     assert _read_audit_stdout_json(capsys)["event"] == expected_event
+
+
+def test_speaker_notes_ooxml_and_audit_invariance() -> None:
+    """Verify SlideDefinition.notes across all layout_types via Pydantic validation, OOXML, and audit."""
+    base_raw_slides = tuple(
+        {
+            k: v
+            for k, v in next(
+                TEMPLATE_SAMPLES[tid].primary_slide.model_dump(mode="json", exclude_none=True)
+                for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
+                if TEMPLATE_REGISTRY[tid].layout_type == lt
+            ).items()
+            if k != "notes"
+        }
+        for lt in ("cover", "section", "body")
+    )
+    plain_deck = PresentationDeck.model_validate({"slides": base_raw_slides})
+    plain_prs, _ = controller.generate_presentation(plain_deck)
+    plain_buf = io.BytesIO()
+    plain_prs.save(plain_buf)
+    with zipfile.ZipFile(plain_buf) as zf:
+        assert not any(n.startswith("ppt/notesSlides/") for n in zf.namelist())
+
+    raw_note = "  口頭導入：スライド面は結論のみを提示する。\t\t\n\n算定前提：為替145円固定のオーガニック試算。  "
+    expected_note = (
+        "口頭導入：スライド面は結論のみを提示する。\n算定前提：為替145円固定のオーガニック試算。"
+    )
+    noted_deck = PresentationDeck.model_validate(
+        {"slides": [{**s, "notes": raw_note} for s in base_raw_slides]}
+    )
+    noted_prs, _ = controller.generate_presentation(noted_deck)
+    for slide in noted_prs.slides:
+        assert slide.has_notes_slide
+        tf = slide.notes_slide.notes_text_frame
+        assert tf is not None and tf.text == expected_note
+    _assert_pptx_ooxml_invariants(noted_prs, "speaker_notes")
+    assert slide_engine.audit_deck(noted_deck) == slide_engine.audit_deck(plain_deck)
+
+    direct_prs = create_presentation()
+    direct_slide = add_clean_slide(direct_prs)
+    for bad in ("", " \n\t ", "a\x00b", "a\ud800b", "a\uffffb"):
+        with pytest.raises(ValueError):
+            ShapeBuilder.set_speaker_notes(direct_slide, bad)
+    ShapeBuilder.set_speaker_notes(direct_slide, "見出し：A\t\tB\n補足：C")
+    direct_tf = direct_slide.notes_slide.notes_text_frame
+    assert direct_tf is not None and direct_tf.text == "見出し：A B\n補足：C"
+
+
+def test_stacked_column_chart_contracts() -> None:
+    """Verify COLUMN_STACKED Fail-Fast validation and OpenXML stacked/axis/zero-label invariants."""
+    base_style = ChartStyle(data_label_mode="all", unit="億円")
+    for bad_series in (
+        [("単一系列", (10.0, 20.0))],
+        [("A", (10.0, -1.0)), ("B", (5.0, 5.0))],
+        [("A", (0.0, 10.0)), ("B", (0.0, 5.0))],
+    ):
+        with pytest.raises(ValueError):
+            validate_chart_inputs(
+                XL_CHART_TYPE.COLUMN_STACKED, ("FY25", "FY26"), bad_series, base_style
+            )
+
+    prs = create_presentation()
+    slide = add_clean_slide(prs)
+    add_chart(
+        slide,
+        XL_CHART_TYPE.COLUMN_STACKED,
+        SlideMaster.CONTENT_BOX,
+        ("FY25", "FY26"),
+        [("クラウド", (100.0, 140.0)), ("AI支援", (0.0, 45.0))],
+        base_style,
+    )
+    chart_shape: Any = next(s for s in slide.shapes if s.has_chart)
+    assert chart_shape.chart.value_axis.visible
+    assert chart_shape.chart.series[0].data_labels.number_format == '[>0]#,##0;""'
+    buf = io.BytesIO()
+    prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        cxml = zf.read("ppt/charts/chart1.xml").decode("utf-8")
+    assert '<c:grouping val="stacked"/>' in cxml
+    assert '<c:overlap val="100"/>' in cxml
+    _assert_pptx_ooxml_invariants(prs, "column_stacked")

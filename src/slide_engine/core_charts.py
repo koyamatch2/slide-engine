@@ -139,6 +139,7 @@ class _ChartProfile:
     zero_baseline: bool = False
     horizontal_bar: bool = False
     is_line: bool = False
+    is_stacked: bool = False
     is_stacked_100: bool = False
     supports_category_highlight: bool = False
     supports_endpoints: bool = False
@@ -162,8 +163,14 @@ _CHART_PROFILES: Final[Mapping[XL_CHART_TYPE, _ChartProfile]] = MappingProxyType
             is_line=True,
             supports_endpoints=True,
         ),
+        XL_CHART_TYPE.COLUMN_STACKED: _ChartProfile(
+            XL_LABEL_POSITION.CENTER,
+            zero_baseline=True,
+            is_stacked=True,
+        ),
         XL_CHART_TYPE.COLUMN_STACKED_100: _ChartProfile(
             XL_LABEL_POSITION.CENTER,
+            is_stacked=True,
             is_stacked_100=True,
         ),
     }
@@ -179,6 +186,8 @@ _STACKED_GAP_BY_CATS: Final[Mapping[int, int]] = MappingProxyType(
     {2: _CHART_SPARSE_STACKED_GAP_WIDTH, 3: _CHART_SINGLE_GAP_WIDTH}
 )
 _CHART_CLUSTER_OVERLAP: Final[int] = -15
+_CHART_STACKED_OVERLAP: Final[int] = 100
+_MIN_STACKED_SERIES: Final[int] = 2
 _MIN_ENDPOINT_CATEGORIES: Final[int] = 2
 
 # ======================================================================
@@ -516,7 +525,7 @@ def _style_value_axis(
         elif max_val <= 0.0:
             val_axis.maximum_scale = 0.0
     if (profile.is_stacked_100 and style.data_label_mode != "none") or (
-        profile.zero_baseline and style.data_label_mode == "all"
+        profile.zero_baseline and not profile.is_stacked and style.data_label_mode == "all"
     ):
         val_axis.tick_labels.number_format = axis_number_format
         val_axis.has_major_gridlines = False
@@ -534,12 +543,13 @@ def _style_bar_plot_geometry(
     series_count: int,
     *,
     single_gap_by_cats: Mapping[int, int] = _SINGLE_GAP_BY_CATS,
-    is_stacked_100: bool = False,
+    is_stacked: bool = False,
 ) -> None:
-    """Style bar plot gap width and cluster overlap based on category and series count."""
+    """Style bar plot gap width and cluster/stacked overlap based on category and series count."""
     cat_count = len(plot.categories)
-    if is_stacked_100:
+    if is_stacked:
         plot.gap_width = _STACKED_GAP_BY_CATS.get(cat_count, _CHART_MULTI_GAP_WIDTH)
+        set_bar_plot_overlap(plot, _CHART_STACKED_OVERLAP)
     elif series_count == 1:
         plot.gap_width = single_gap_by_cats.get(cat_count, _CHART_SINGLE_GAP_WIDTH)
     else:
@@ -607,7 +617,7 @@ def _style_chart_series(
             _style_line_series_appearance(series, color, line_w, marker_size)
             continue
         _style_bar_series_fill(series, color)
-        if profile.is_stacked_100:
+        if profile.is_stacked:
             set_line_style(
                 series.format.line, SlideMaster.COLORS["bg_white"], _BORDER_WIDTH_HAIRLINE_PT
             )
@@ -731,7 +741,7 @@ def _style_chart_data_labels(
             is_hl = idx == hl_ser
             fg_key = _resolve_label_fg_key(
                 series_colors[idx],
-                is_stacked=profile.is_stacked_100,
+                is_stacked=profile.is_stacked,
                 is_hl=is_hl,
                 has_highlight=has_highlight,
             )
@@ -802,17 +812,23 @@ def _notify_chart_labels(
             )
 
 
-def _validate_stacked_100(series: Sequence[tuple[str, Sequence[float]]]) -> None:
+def _validate_stacked_values(
+    chart_type: XL_CHART_TYPE, series: Sequence[tuple[str, Sequence[float]]]
+) -> None:
+    _require(
+        len(series) >= _MIN_STACKED_SERIES,
+        f"{chart_type.name} requires at least {_MIN_STACKED_SERIES} series, got {len(series)}.",
+    )
     _require(
         all(v >= 0.0 for _, values in series for v in values),
-        "COLUMN_STACKED_100 values must be >= 0.",
+        f"{chart_type.name} values must be >= 0.",
     )
     _require(
         all(
             _STACKED_TOTAL_EPSILON < sum(col) < math.inf
             for col in zip(*(values for _, values in series), strict=True)
         ),
-        "Each COLUMN_STACKED_100 category total must be finite and > 0.",
+        f"Each {chart_type.name} category total must be finite and > 0.",
     )
 
 
@@ -884,6 +900,8 @@ def validate_chart_inputs(
     )
     _validate_categories_and_series(categories, series)
     profile = _CHART_PROFILES[chart_type]
+    if profile.is_stacked:
+        _validate_stacked_values(chart_type, series)
     if profile.is_stacked_100:
         _require(
             style.unit is None,
@@ -893,7 +911,6 @@ def validate_chart_inputs(
             style.decimal_places is None or style.decimal_places in _CHART_PERCENT_FORMATS,
             f"COLUMN_STACKED_100 decimal_places must be None, 0, or 1, got {style.decimal_places!r}.",
         )
-        _validate_stacked_100(series)
     if style.highlight_series_index is not None:
         _require(len(series) > 1, "highlight_series_index requires multi-series chart.")
         _require(
@@ -1024,6 +1041,11 @@ def add_chart(
     cat_w, ser_w = _resolve_chart_label_widths(box.width, profile, len(categories), len(series))
     all_vals = [v for _, values in series for v in values]
     min_val, max_val = min(all_vals), max(all_vals)
+    axis_max_val = (
+        max(sum(col) for col in zip(*(values for _, values in series), strict=True))
+        if profile.is_stacked and not profile.is_stacked_100
+        else max_val
+    )
     unit_specs = (_UnitHeaderSpec(f"(単位: {style.unit})", PP_ALIGN.LEFT),) if style.unit else ()
     chart_box = _render_chart_headers(
         slide,
@@ -1035,31 +1057,38 @@ def add_chart(
     number_format = _resolve_data_label_format(
         all_vals, style.decimal_places, is_stacked_100=profile.is_stacked_100
     )
+    label_number_format = (
+        _hide_unless(_COMBO_BAR_LABEL_CONDITION, number_format)
+        if profile.is_stacked and not profile.is_stacked_100
+        else number_format
+    )
     axis_number_format = _resolve_value_axis_format(
-        profile, number_format, min_val=min_val, max_val=max_val
+        profile, number_format, min_val=min_val, max_val=axis_max_val
     )
     plot_series = _normalize_stacked_100_series(series) if profile.is_stacked_100 else series
     chart_data = build_chart_data(
         categories, [(name, values, number_format) for name, values in plot_series]
     )
     chart = _create_chart(slide, chart_type, chart_box, chart_data)
-    _style_category_axis(chart.category_axis, profile, min_val=min_val, max_val=max_val)
+    _style_category_axis(chart.category_axis, profile, min_val=min_val, max_val=axis_max_val)
     _style_value_axis(
         chart.value_axis,
         profile,
         style,
         min_val=min_val,
-        max_val=max_val,
+        max_val=axis_max_val,
         axis_number_format=axis_number_format,
     )
     if isinstance(plot := chart.plots[0], BarPlot):
-        _style_bar_plot_geometry(plot, len(chart.series), is_stacked_100=profile.is_stacked_100)
+        _style_bar_plot_geometry(plot, len(chart.series), is_stacked=profile.is_stacked)
     if len(chart.series) > 1:
         _configure_top_legend(chart)
     else:
         chart.has_legend = False
     _style_chart_series(chart, profile, style, series_colors)
-    _style_chart_data_labels(chart, profile, style, series_colors, number_format=number_format)
+    _style_chart_data_labels(
+        chart, profile, style, series_colors, number_format=label_number_format
+    )
     _notify_chart_labels(chart_box, categories, [name for name, _ in series], cat_w, ser_w)
 
 

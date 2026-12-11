@@ -21,12 +21,14 @@ from pydantic import FiniteFloat as _PydanticFiniteFloat
 
 __all__ = [
     "ASCII_PRINTABLE_PATTERN",
+    "MAX_NOTES_LEN",
     "MAX_TEXT_LEN",
     "UNIT_TEXT_PATTERN",
     "AsciiText",
     "BasePayload",
     "FiniteFloat",
     "ImmutableSeq",
+    "NotesText",
     "SafeText",
     "SlideLayoutType",
     "StrictIntLiteral",
@@ -79,16 +81,21 @@ def discover_core_files(paths: Iterable[Path], *, prefix: str) -> dict[str, Path
 
 
 MAX_TEXT_LEN: Final[int] = 1000
+MAX_NOTES_LEN: Final[int] = 4000
+
+
+def _clean_text_lines(value: str) -> list[str]:
+    if _INVALID_XML_CHAR_RE.search(value):
+        raise ValueError("Text contains characters forbidden in XML 1.0.")
+    return [
+        stripped for line in value.splitlines() if (stripped := _TAB_RUN_RE.sub(" ", line).strip())
+    ]
 
 
 def _normalize_line_breaks(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    if _INVALID_XML_CHAR_RE.search(value):
-        raise ValueError("Text contains characters forbidden in XML 1.0.")
-    parts = [
-        stripped for line in value.splitlines() if (stripped := _TAB_RUN_RE.sub(" ", line).strip())
-    ]
+    parts = _clean_text_lines(value)
     if not parts:
         return ""
     merged = [parts[0]]
@@ -97,6 +104,12 @@ def _normalize_line_breaks(value: Any) -> Any:
             merged.append(" ")
         merged.append(part)
     return "".join(merged)
+
+
+def _normalize_notes(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    return "\n".join(_clean_text_lines(value))
 
 
 def _reject_bool(value: Any) -> Any:
@@ -119,6 +132,11 @@ type SafeText = Annotated[
     str,
     BeforeValidator(_normalize_line_breaks),
     StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
+]
+type NotesText = Annotated[
+    str,
+    BeforeValidator(_normalize_notes),
+    StringConstraints(min_length=1, max_length=MAX_NOTES_LEN),
 ]
 type AsciiText = Annotated[
     SafeText,
@@ -150,7 +168,7 @@ type FiniteFloat = Annotated[
     BeforeValidator(_coerce_strict_int_to_float),
 ]
 type StrictIntLiteral[T] = Annotated[T, BeforeValidator(_reject_bool)]
-type SlideLayoutType = Literal["cover", "body"]
+type SlideLayoutType = Literal["cover", "section", "body"]
 
 
 class StrictModel(BaseModel):
@@ -195,6 +213,9 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
             raise ValueError("supports_takeaway requires renders_header=True.")
-        if self.layout_type == "cover" and self.renders_header:
-            raise ValueError("layout_type='cover' requires renders_header=False.")
+        if (self.layout_type == "body") != self.renders_header:
+            raise ValueError(
+                f"layout_type={self.layout_type!r} requires "
+                f"renders_header={self.layout_type == 'body'}."
+            )
         return self

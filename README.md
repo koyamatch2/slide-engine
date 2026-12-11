@@ -47,7 +47,7 @@ slide-engine/
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
 │   ├── _ooxml.py                 # [ACL] python-pptx/OOXML 低レベル操作の腐敗防止層（Lint/Mypy免除をここに局所化）
 │   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder (図形/テキスト/表)
-│   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・共通執筆規律・5種ネイティブチャート描画サブシステム
+│   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・共通執筆規律・6種ネイティブチャート描画サブシステム
 │   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、discover_core_files、natural_sort_key)
 │   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・共通フレーム描画 (render_standard_frame)・描画オーケストレーター
 │   ├── audit.py                  # [SDK] 純粋インメモリ実枠容量計算・加重幅計測 (text_width_em)・Pre-flight 監査 (audit_deck / FieldCapacity / LintIssue)
@@ -153,7 +153,7 @@ docker compose run --rm engine \
 | **`3`** | **入出力エラー (I/O Error)** | 入力 JSON ファイルの読み込み失敗、または出力先ディレクトリの書き込み権限不足・保存失敗時。 |
 
 <!-- BEGIN_SPEC_SUMMARY -->
-*(※現行凍結仕様：上余白 `0.320in`・下余白 `0.340in`・実効ボディ高 `5.100in`（`takeaway` 併用時は `4.340in`）、共通タイトル `24pt`（1行厳守・上限33字・必須）／リード `16pt`（2行以内・上限87字・必須）／下段帯 `takeaway` `12pt`（2行以内・上限112字・任意／対応テンプレート限定）／フッター・ページ番号 `10pt`、フォント階層 `24 → 16 → 14 → 12 → 11 → 10pt`（表紙タイトル `36pt`・KPI数値 `36pt`/`26pt`）、和欧フォント分離（和文 `BIZ UDPGothic` / 欧文 `Arial`）、16:9 白紙プレゼンテーション固定生成。)*
+*(※現行凍結仕様：上余白 `0.320in`・下余白 `0.340in`・実効ボディ高 `5.100in`（`takeaway` 併用時は `4.340in`）、共通タイトル `24pt`（1行厳守・上限33字・必須）／リード `16pt`（2行以内・上限87字・必須）／下段帯 `takeaway` `12pt`（2行以内・上限112字・任意／対応テンプレート限定）／フッター・ページ番号 `10pt`／発表者ノート `notes`（任意・最大4,000字・複数段落可）、フォント階層 `24 → 16 → 14 → 12 → 11 → 10pt`（表紙タイトル `36pt`・表紙サブ `22pt`・KPI数値/中扉タイトル `36pt`/`26pt`）、和欧フォント分離（和文 `BIZ UDPGothic` / 欧文 `Arial`）、16:9 白紙プレゼンテーション固定生成。)*
 <!-- END_SPEC_SUMMARY -->
 
 #### 構造化テレメトリログ
@@ -169,21 +169,22 @@ docker compose run --rm engine \
 
 生成された `.pptx` ファイルをPowerPointで開き、以下の最終仕上げを行います。
 
-1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または外部共有フォルダ等で管理する標準 Excel ひな形（`BIZ UDPGothic` / `Arial`・標準カラー準拠、SSOT ドリフト防止のためリポジトリ外管理）で作成した **ウォーターフォール（増減ブリッジ）** 等を枠内へ貼り付けます。なお、ネイティブ生成された 5 チャート（`CORE-30` 縦棒・`CORE-31` 横棒・`CORE-32` 折れ線・`CORE-33` 2軸複合・`CORE-35` 100%縦積み）は、PowerPoint 上の「データの編集」から直接数値を手直しできます。
-2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。単一テーブル統合済みテンプレート（`CORE-02`, `CORE-10`, `CORE-25`, `CORE-70`, `CORE-90`）では行削除や行高調整に後続行が自動追従しますが、テーブル下端が直下の `takeaway` 帯やフッターと干渉しないよう、最終的には文言の短縮・改行調整または表高さの引き上げと連動して枠内に収めてください。独立カード・チャート要素（`CORE-03`, `CORE-20`, `CORE-30`, `CORE-31`, `CORE-32`, `CORE-33`, `CORE-35`, `CORE-40`, `CORE-60`）では自動押し下げを行わないため、文言の調整で収めてください。
+1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または外部共有フォルダ等で管理する標準 Excel ひな形（`BIZ UDPGothic` / `Arial`・標準カラー準拠、SSOT ドリフト防止のためリポジトリ外管理）で作成した **ウォーターフォール（増減ブリッジ）** 等を枠内へ貼り付けます。なお、ネイティブ生成された 6 チャート（`CORE-30` 集合縦棒・`CORE-31` 集合横棒・`CORE-32` 折れ線・`CORE-33` 2軸複合・`CORE-34` 実数積上縦棒・`CORE-35` 100%縦積み）は、PowerPoint 上の「データの編集」から直接数値を手直しできます。
+2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。単一テーブル統合済みテンプレート（`CORE-02`, `CORE-04`, `CORE-10`, `CORE-25`, `CORE-70`, `CORE-90`）では行削除や行高調整に後続行が自動追従しますが、テーブル下端が直下の `takeaway` 帯やフッターと干渉しないよう、最終的には文言の短縮・改行調整または表高さの引き上げと連動して枠内に収めてください。独立カード・チャート要素（`CORE-03`, `CORE-20`, `CORE-30`, `CORE-31`, `CORE-32`, `CORE-33`, `CORE-34`, `CORE-35`, `CORE-40`, `CORE-60`）では自動押し下げを行わないため、文言の調整で収めてください。なお、各スライドの口頭スクリプトや算定前提は `SlideDefinition.notes` 経由で PowerPoint の発表者ノート領域へ出力されます。
 
 ---
 
 ## 5. 標準テンプレートカタログ
 
 <!-- BEGIN_TEMPLATE_CATALOG -->
-登録テンプレート数: **16種**（`src/slide_engine/render_core_*.py` から自動同期）
+登録テンプレート数: **18種**（`src/slide_engine/render_core_*.py` から自動同期）
 
 | ID | テンプレート名 | 左右分割 | 下段帯 | 用途・構造制約 |
 | :--- | :--- | :---: | :---: | :--- |
 | `CORE-01` | Cover Slide | 不可 | 不可 | プレゼンテーション表紙タイトル・サブタイトル・発表者・日付・機密区分 |
 | `CORE-02` | Executive Summary | 不可 | 不可 | エグゼクティブサマリー・縦積みストーリーラインと定量インパクト (3〜5段) |
 | `CORE-03` | Parallel Pillars | 不可 | 不可 | 時系列・評価軸なしで共通テーマを2〜4本の対等なMECE柱へ横並列分解 (単体全幅専用・各1〜3ポイント・番号/バッジ禁止) |
+| `CORE-04` | Section Divider / Agenda | 不可 | 不可 | 章扉・アジェンダ区切り (シンプル中扉／2〜6章アジェンダ一覧＋現在地ハイライト対応) |
 | `CORE-10` | Data Table | 不可 | 対応 | 可変構造化表・評価比較マトリクス (1〜5列 × 1〜5行・単体全幅専用)・単位表記・行見出し・行/列ハイライト・列揃え・列幅比率 |
 | `CORE-20` | Process Flow | 不可 | 不可 | 時系列・業務ステップ・フェーズ移行 (2〜5段階、矢羽根フロー＋オープン詳細列) |
 | `CORE-25` | Timeline / Roadmap | 不可 | 不可 | 横軸期間スロット×縦軸ワークストリームの並行ロードマップ (3〜6期間 × 2〜5行、任意のマイルストーン行・領域補足・強調凡例対応) |
@@ -191,6 +192,7 @@ docker compose run --rm engine \
 | `CORE-31` | Native Clustered Horizontal Bar Chart | 対応 | 対応 | OpenXML 集合横棒グラフ (単体2〜6カテゴリ / 分割時2〜5カテゴリ・1〜2系列・長項目ラベルのランキング/比較・系列または単一系列カテゴリ強調) |
 | `CORE-32` | Native Line Trend Chart | 対応 | 対応 | OpenXML マーカー付き折れ線グラフ (単体2〜12カテゴリ・分割時2〜8カテゴリ・1〜4系列・時系列推移/トレンド比較・系列強調) |
 | `CORE-33` | Native Dual-Axis Combo Chart | 対応 | 対応 | OpenXML 2軸複合グラフ (集合縦棒1〜2系列×折れ線1系列・単体3〜8 / 分割時3〜5カテゴリ・左右異単位並列) |
+| `CORE-34` | Native Stacked Column Chart | 対応 | 対応 | OpenXML 実数積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・総額推移＋内訳実数寄与・先頭系列強調) |
 | `CORE-35` | 100% Stacked Composition Chart | 対応 | 対応 | 100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨) |
 | `CORE-40` | 2x2 Matrix | 不可 | 不可 | 縦軸・横軸（両極ラベル可変）付き4象限マトリクス (各象限1〜3点箇条書き・強調は最大1象限) |
 | `CORE-50` | Visual Guide Frame | 対応 (40%可) | 対応 | 手動図解・スクショ・外部Excelブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション |

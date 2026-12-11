@@ -1,0 +1,108 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-04",
+      "notes": "口頭導入：ここからは第1章として、現行6基幹システムの分断課題と年間12億円の機会損失構造を共有します。\n時間配分：本セクションは約5分で定量根拠を確認し、次章の統合アーキテクチャ設計へ進みます。",
+      "payload": {
+        "section_number": "SECTION 01",
+        "title": "現状課題とデータ分断の構造分析",
+        "subtitle": "6基幹サイロ化が招く意思決定遅延と保守コスト肥大の定量検証 [CORE-04]",
+        "agenda_items": [
+          {
+            "number": "01",
+            "title": "現状課題とデータ分断の構造分析",
+            "is_current": true
+          },
+          {
+            "number": "02",
+            "title": "統合データ・AI基盤の設計方針",
+            "is_current": false
+          },
+          {
+            "number": "03",
+            "title": "事業領域別の成長計画と収益構造",
+            "is_current": false
+          },
+          {
+            "number": "04",
+            "title": "18ヶ月段階移行ロードマップ",
+            "is_current": false
+          },
+          {
+            "number": "05",
+            "title": "投資採算・キャッシュ創出計画",
+            "is_current": false
+          },
+          {
+            "number": "06",
+            "title": "推進体制と今期Q2決裁事項",
+            "is_current": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "notes": "全体案内：本日は全5章構成で、現状課題から投資回収計画・今期Q2の決裁事項まで順に説明します。",
+      "payload": {
+        "section_number": "AGENDA",
+        "title": "本日のご説明アジェンダ",
+        "subtitle": "FY26-FY28 次世代統合データ・AI基盤刷新計画 経営会議資料 [CORE-04]",
+        "agenda_items": [
+          {
+            "number": "01",
+            "title": "現状課題とデータ分断の構造分析",
+            "is_current": false
+          },
+          {
+            "number": "02",
+            "title": "統合データ・AI基盤の設計方針",
+            "is_current": false
+          },
+          {
+            "number": "03",
+            "title": "事業領域別の成長計画と収益構造",
+            "is_current": false
+          },
+          {
+            "number": "04",
+            "title": "18ヶ月段階移行ロードマップ",
+            "is_current": false
+          },
+          {
+            "number": "05",
+            "title": "投資採算と今期Q2決裁事項",
+            "is_current": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "payload": {
+        "section_number": "02",
+        "title": "実行計画とガバナンス体制 [CORE-04]",
+        "agenda_items": [
+          {
+            "number": "01",
+            "title": "現状評価と投資妥当性の確認",
+            "is_current": false
+          },
+          {
+            "number": "02",
+            "title": "実行計画とガバナンス体制",
+            "is_current": true
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "payload": {
+        "section_number": "APPENDIX",
+        "title": "補足資料：システム別移行要件と詳細試算",
+        "subtitle": "個別業務システムの停止時期・検証基準・感度分析データ一覧 [CORE-04]"
+      }
+    }
+  ]
+}

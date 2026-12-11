@@ -51,6 +51,7 @@ from slide_engine.core_base import (
 from slide_engine.models import (
     BasePayload,
     ImmutableSeq,
+    NotesText,
     SafeText,
     StrictModel,
     TemplateSpec,
@@ -167,6 +168,10 @@ class SlideDefinition(StrictModel):
     takeaway: SafeText | None = Field(
         default=None,
         description="下段示唆・次アクション帯 (2行以内・leadの言い換え禁止)",
+    )
+    notes: NotesText | None = Field(
+        default=None,
+        description="発表者ノート・口頭スクリプト・前提条件補足 (複数段落可・最大4,000字・スライド面非描画)",
     )
     payload: SerializeAsAny[BasePayload] = Field(
         description="template_id に対応するテンプレート固有ペイロード",
@@ -428,6 +433,8 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
             )
             dispatch[s.template_id](slide, s.payload, left_box)
             dispatch[s.right_template_id](slide, s.right_payload, right_box)
+        if s.notes is not None:
+            ShapeBuilder.set_speaker_notes(slide, s.notes)
 
     total_slides = len(deck.slides)
     return prs, {

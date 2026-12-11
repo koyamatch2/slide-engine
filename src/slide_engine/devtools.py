@@ -54,6 +54,7 @@ from slide_engine.core_base import (
 )
 from slide_engine.core_charts import CHART_PROMPT_RULES
 from slide_engine.models import (
+    MAX_NOTES_LEN,
     MAX_TEXT_LEN,
     BasePayload,
     TemplateSpec,
@@ -493,9 +494,10 @@ def _spec_summary_line(hdr: Mapping[str, FieldLimit]) -> str:
         f"共通タイトル `{t_lim.font_pt:g}pt`（1行厳守・上限{t_lim.rec_chars}字・必須）／"
         f"リード `{l_lim.font_pt:g}pt`（2行以内・上限{l_lim.rec_chars}字・必須）／"
         f"下段帯 `takeaway` `{tk_lim.font_pt:g}pt`（2行以内・上限{tk_lim.rec_chars}字・任意／対応テンプレート限定）／"
-        f"フッター・ページ番号 `{f_lim.font_pt:g}pt`、"
+        f"フッター・ページ番号 `{f_lim.font_pt:g}pt`／発表者ノート `notes`（任意・最大{MAX_NOTES_LEN:,}字・複数段落可）、"
         f"フォント階層 `{hierarchy}pt`（表紙タイトル `{SlideMaster.FONT_PT_COVER_TITLE:g}pt`・"
-        f"KPI数値 `{SlideMaster.FONT_PT_COVER_TITLE:g}pt`/`{SlideMaster.FONT_PT_KPI_SPLIT:g}pt`）、"
+        f"表紙サブ `{SlideMaster.FONT_PT_COVER_SUB:g}pt`・"
+        f"KPI数値/中扉タイトル `{SlideMaster.FONT_PT_COVER_TITLE:g}pt`/`{SlideMaster.FONT_PT_KPI_SPLIT:g}pt`）、"
         f"和欧フォント分離（和文 `{SlideMaster.FONT_FAMILY_PRIMARY}` / 欧文 `{SlideMaster.FONT_FAMILY_SECONDARY}`）、"
         "16:9 白紙プレゼンテーション固定生成。)*"
     )
@@ -530,6 +532,8 @@ def _generate_rules_markdown(
     no_hdr_note = (
         f"（{', '.join(no_hdr)} 等のヘッダー非対応テンプレートでは指定禁止）" if no_hdr else ""
     )
+    section_tids = [f"`{t}`" for t in ordered if registry[t].layout_type == "section"]
+    section_note = f"（{', '.join(section_tids)}）" if section_tids else ""
     narrow_tids = [f"`{t}`" for t in ordered if registry[t].supports_narrow_pane]
     narrow_note = f"（{', '.join(narrow_tids)} 等）" if narrow_tids else ""
     takeaway_tids = [f"`{t}`" for t in ordered if registry[t].supports_takeaway]
@@ -569,7 +573,9 @@ def _generate_rules_markdown(
         f"   - **`lead`（スライド結論・リード文 / {l_lim.font_pt:g}pt・必須）:** 上限 **{l_lim.rec_chars}** 字（**2行以内**）。So What（結論）＋定量根拠を2行以内で明確に提示せよ。",
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         f"   - **`takeaway`（下段示唆・次アクション帯 / {tk_lim.font_pt:g}pt・任意 / {takeaway_note}）:** 上限 **{tk_lim.rec_chars}** 字（**2行以内**）。上部 `lead` の単なる言い換えは禁止とし、図表から導かれる次アクション・示唆・意思決定事項を「要点見出し：具体的行動」形式で記載せよ（左右分割時は両ペインとも対応時のみ使用可）。",
+        f"   - **`notes`（発表者ノート / 任意・全テンプレート対応・最大 {MAX_NOTES_LEN:,} 字・改行可）:** スライド面には描画されず PowerPoint の発表者ノート領域へ出力される。スライド面は上限文字数の 7〜8 割で結論を鋭く言い切り、口頭スクリプト・算定前提・補足数値は `notes` に全量格納せよ（改行で段落分割、「見出し：本文」形式で冒頭太字強調）。",
         "   - **`split_ratio`（左右分割比率・左右分割時のみ任意）:** 単体スライドでは指定禁止（省略必須）。左右分割時（`right_template_id`・`right_payload` 併用時）のみ `50:50`（既定）／`60:40`／`40:60` を指定可（40% 狭幅ペインは狭幅対応テンプレートのみ）。",
+        f"   - **デッキ章構造（Deck Grammar：`cover` → `section` → `body`）:** 長尺提案書では表紙（`layout_type='cover'`）の後に全体目次・章扉{section_note}（`layout_type='section'`）で章の骨格を与え、各章の本編スライド群（`layout_type='body'`）を配置せよ。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (
             f"   各フィールドには見出し安全率{HEADING_SAFETY:.0%}、"
@@ -586,9 +592,9 @@ def _generate_rules_markdown(
             f"狭幅対応テンプレート{narrow_note}は左右分割の右ペイン配置を推奨する。"
         ),
         "4. **固定タイポグラフィとデザイン統一:**",
-        "   全社標準デザインに基づき、フォントサイズは全カード・全スライドで完全に固定されている。文字数に応じてフォントが縮小することはないため、文字数の調整によって美観を担保せよ。また、すべての文字列フィールドは単一行として扱われ、埋め込み改行コード（`\\n`）はエンジンにより自動除去（正規化）されるため、文字列内に改行を含めず箇条書きや段落分割には配列要素を使用せよ。",
+        "   全社標準デザインに基づき、フォントサイズは全カード・全スライドで完全に固定されている。文字数に応じてフォントが縮小することはないため、文字数の調整によって美観を担保せよ。また、スライド面上のすべての文字列フィールドは単一行として扱われ、埋め込み改行コード（`\\n`）はエンジンにより自動除去（正規化）されるため、スライド面テキスト内に改行を含めず箇条書きや段落分割には配列要素を使用せよ（複数段落を保持できるのは `notes` のみ）。",
         "5. **文字数超過時のフェイルセーフ運用:**",
-        f"   {MAX_TEXT_LEN:,}文字以内の超過であればエンジン側でエラー停止せず素通し出力されるが、テキスト枠の溢れを防ぐため原則として上限文字数以内を維持すること。",
+        f"   スライド面テキストは {MAX_TEXT_LEN:,}文字以内の超過であればエンジン側でエラー停止せず素通し出力されるが、テキスト枠の溢れを防ぐため原則として上限文字数以内を維持すること（なお発表者ノート `notes` はスライド面監査の対象外だが、最大 {MAX_NOTES_LEN:,} 文字を超過すると検証エラーとなる）。",
         "6. **チャート・定量データの共通規律:**",
         *(f"   - {rule}" for rule in CHART_PROMPT_RULES),
         *prompt_lines,
@@ -772,8 +778,8 @@ _WRITING_PRINCIPLES: Final[tuple[str, ...]] = (
     "各フィールドの rec_chars 以内に収め、可読性と余白確保のため原則 7〜8 割程度を目安に要約する（rec_chars は全角換算: 半角英数記号は約 0.6 字、`→※①` 等は全角扱い、ASCII 専用項目は半角文字数）。",
     "日本語スライドでは冗長な助詞・語尾を省き、端的な体言止めまたは短い名詞句で執筆する。",
     "箇条書き・比較本文・takeaway は原則「要点見出し：具体的事実・根拠」（全角コロン `：` 区切り）で冒頭太字強調を活用する（比率・時刻は半角 `:` を使用）。",
-    "すべての文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため、段落分割や箇条書きには配列要素を使用する。",
-    "ヘッダー非対応テンプレート（renders_header=false）では title/lead/footnote/takeaway の指定禁止。単体スライドでは split_ratio の指定禁止。左右分割時は right_template_id と right_payload を必ずペア指定し、40% 狭幅ペインは supports_narrow_pane=true のテンプレートのみ配置する。",
+    "スライド面の文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため段落分割や箇条書きには配列要素を使用する。一方、`SlideDefinition.notes`（発表者ノート、任意・最大 4,000 字）は複数段落（`\\n`）を保持するため、スライド面を短文化しつつ口頭スクリプト・前提条件・詳細数値を全量格納する。",
+    "デッキは `layout_type` の章構造（`cover` 表紙 → `section` 全体目次・中扉 → `body` 本編）で組み立てる。ヘッダー非対応テンプレート（renders_header=false）では title/lead/footnote/takeaway の指定禁止（`notes` は全テンプレートで指定可）。単体スライドでは split_ratio の指定禁止。左右分割時は right_template_id と right_payload を必ずペア指定し、40% 狭幅ペインは supports_narrow_pane=true のテンプレートのみ配置する。",
 )
 
 
@@ -837,6 +843,7 @@ def _generate_rules_json(
         },
         "safety_factors": {"heading": HEADING_SAFETY, "body": BODY_SAFETY},
         "max_text_len": MAX_TEXT_LEN,
+        "max_notes_len": MAX_NOTES_LEN,
         "split_ratios": list(SPLIT_RATIO_WEIGHTS),
         "writing_principles": list(_WRITING_PRINCIPLES),
         "chart_prompt_rules": list(CHART_PROMPT_RULES),
