@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass, replace
 from itertools import accumulate, pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, final, get_args
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, final, get_args
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE
@@ -84,8 +84,8 @@ def _check_color(key: str) -> None:
     _require(key in SlideMaster.COLORS, f"Invalid ColorKey: {key!r}.")
 
 
-def _check_enum(value: object, enum_type: type[object], label: str) -> None:
-    _require(isinstance(value, enum_type), f"Invalid {label}: {value!r}.")
+def _check_type(value: object, expected: type[Any] | tuple[type[Any], ...], label: str) -> None:
+    _require(isinstance(value, expected), f"Invalid {label}: {value!r}.")
 
 
 def _pad_pair(pad_x: Length | tuple[Length, Length]) -> tuple[Length, Length]:
@@ -100,9 +100,12 @@ def _partition_spans(
     clean_w = [_int(w, 1) for w in weights]
     g = _int(gap)
     avail = total - g * (len(clean_w) - 1)
-    _require(avail >= len(clean_w), "Available space is too small for weights and gap.")
     w_sum = sum(clean_w)
     bounds = [(avail * cum) // w_sum for cum in accumulate(clean_w, initial=0)]
+    _require(
+        all(b > a for a, b in pairwise(bounds)),
+        "Available space is too small for weights and gap.",
+    )
     return [
         (Length(start + a + idx * g), Length(b - a)) for idx, (a, b) in enumerate(pairwise(bounds))
     ]
@@ -234,7 +237,7 @@ _DEFAULT_BLANK_LAYOUT_INDEX: Final[int] = 6
 class SlideMaster:
     """Single Source of Truth (SSOT) for slide dimensions, spacing, colors, and typography."""
 
-    SLIDE_WIDTH: Final[Length] = Length(12_192_000)
+    SLIDE_WIDTH: Final[Length] = Length(12_192_000)  # Exact 16:9 width (40/3 in) in EMUs.
     SLIDE_HEIGHT: Final[Length] = Inches(7.500)
     MARGIN_TOP: Final[Length] = Inches(0.320)
     MARGIN_BOTTOM: Final[Length] = Inches(0.340)
@@ -280,7 +283,7 @@ class SlideMaster:
     BORDER_WIDTH_THIN_PT: Final[float] = 0.75
     BORDER_WIDTH_DEFAULT_PT: Final[float] = 1.0
     BORDER_WIDTH_HIGHLIGHT_PT: Final[float] = 1.5
-    BORDER_WIDTH_GAP_PT: Final[float] = ACCENT_BAR_WIDTH.pt
+    BORDER_WIDTH_GAP_PT: Final[float] = Inches(0.070).pt
 
     COLORS: Final[Mapping[ColorKey, OoxmlColor]] = MappingProxyType(
         {
@@ -363,17 +366,21 @@ class ParagraphSpec:
     is_bullet: bool = False
 
     def __post_init__(self) -> None:
+        if self.text is not None:
+            _check_type(self.text, str, "text")
         _check_color(self.color_key)
         _require(
             not isinstance(self.font_pt, bool) and self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
             f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.",
         )
+        for flag_name in ("bold", "bold_lead_in", "is_heading", "is_bullet"):
+            _check_type(getattr(self, flag_name), bool, flag_name)
         _require(
             not (self.is_heading and self.is_bullet),
             "ParagraphSpec cannot set both is_heading and is_bullet.",
         )
         if self.alignment is not None:
-            _check_enum(self.alignment, PP_ALIGN, "alignment")
+            _check_type(self.alignment, PP_ALIGN, "alignment")
         if self.space_after_pt is not None:
             _finite_float(self.space_after_pt)
         if self.max_lines is not None:
@@ -418,10 +425,26 @@ def has_layout_observers() -> bool:
     return bool(_LAYOUT_OBSERVERS.get())
 
 
+def _check_paragraph_specs(
+    specs: Sequence[ParagraphSpec], *, allow_empty: bool = False
+) -> tuple[ParagraphSpec, ...]:
+    _require(
+        isinstance(specs, Sequence) and not isinstance(specs, (str, bytes)),
+        f"Invalid specs sequence: {specs!r}.",
+    )
+    items = tuple(specs)
+    if not allow_empty:
+        _require(bool(items), "Paragraph stack specs cannot be empty.")
+    for item in items:
+        _check_type(item, ParagraphSpec, "ParagraphSpec")
+    return items
+
+
 def notify_layout(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[ParagraphSpec, ...]:
     """Validate non-empty specs, extract active paragraphs, and notify layout observers."""
-    _require(bool(specs), "Paragraph stack specs cannot be empty.")
-    active = tuple(s for s in specs if s.has_content)
+    _check_type(box, BoundingBox, "box")
+    validated = _check_paragraph_specs(specs)
+    active = tuple(s for s in validated if s.has_content)
     if active:
         for observer in _LAYOUT_OBSERVERS.get():
             observer(box, active)
@@ -429,7 +452,7 @@ def notify_layout(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[Par
 
 
 def _split_lead_in(text: str) -> tuple[str, str] | None:
-    """Split text at the earliest '：' separator when both sides are non-empty."""
+    """Split text at the earliest full-width '：' (ASCII ':' is preserved for ratios/times)."""
     head, sep, rest = text.partition("：")
     if not sep or not head.strip() or not rest.strip():
         return None
@@ -519,14 +542,17 @@ class TableCellStyle:
     def __post_init__(self) -> None:
         if self.bg_color is not None:
             _check_color(self.bg_color)
-        _check_enum(self.vertical_anchor, MSO_ANCHOR, "vertical_anchor")
+        for edge in ("border_top", "border_bottom", "border_left", "border_right"):
+            if (border := getattr(self, edge)) is not None:
+                _check_type(border, TableBorderSpec, edge)
+        _check_type(self.vertical_anchor, MSO_ANCHOR, "vertical_anchor")
         object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
         object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
 
     @property
     def pad_lr(self) -> tuple[Length, Length]:
         """Return normalized left and right horizontal padding in EMUs."""
-        return self.pad_x if isinstance(self.pad_x, tuple) else (self.pad_x, self.pad_x)
+        return cast(tuple[Length, Length], self.pad_x)
 
 
 _DEFAULT_TABLE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle()
@@ -541,8 +567,9 @@ class TableCell:
     col_span: int = 1
 
     def __post_init__(self) -> None:
+        _check_type(self.style, TableCellStyle, "style")
         _int(self.col_span, 1)
-        object.__setattr__(self, "specs", tuple(self.specs))
+        object.__setattr__(self, "specs", _check_paragraph_specs(self.specs, allow_empty=True))
 
 
 def _border_pair(spec: TableBorderSpec | None) -> tuple[float, OoxmlColor] | None:
@@ -609,6 +636,7 @@ def _normalize_table_styles(
             )
             grid[r][c] = replace(grid[r][c], border_bottom=b)
             grid[r + 1][c] = replace(grid[r + 1][c], border_top=b)
+    # Mirror merged cell's right border onto its origin <a:tc> for PowerPoint/OOXML rendering.
     for r_idx, row in enumerate(rows):
         c_cur = 0
         for cell in row:
@@ -622,6 +650,12 @@ def _normalize_table_styles(
 
 
 type _TableCellPlan = tuple[int, int, int, tuple[ParagraphSpec, ...]]
+type _PreparedTable = tuple[
+    list[list[TableCellStyle]],
+    tuple[Length, ...],
+    tuple[Length, ...],
+    list[_TableCellPlan],
+]
 
 
 def _prepare_table(
@@ -629,8 +663,9 @@ def _prepare_table(
     rows: Sequence[Sequence[TableCell]],
     col_widths: Sequence[Length],
     row_heights: Sequence[Length],
-) -> tuple[list[list[TableCellStyle]], list[_TableCellPlan]]:
-    """Validate table geometry, normalize shared borders, and precompute layout notifications."""
+) -> _PreparedTable:
+    """Validate table geometry, normalize shared borders, and atomically notify layout observers."""
+    _check_type(box, BoundingBox, "box")
     _require(bool(rows) and bool(col_widths), "Table rows and col_widths cannot be empty.")
     _require(
         len(row_heights) == len(rows),
@@ -644,7 +679,7 @@ def _prepare_table(
         "Table col_widths/row_heights sum must match box dimensions within 1 EMU.",
     )
     styles = _normalize_table_styles(rows, len(col_widths))
-    plans: list[_TableCellPlan] = []
+    staged: list[tuple[int, int, int, BoundingBox, Sequence[ParagraphSpec]]] = []
     y_cur = int(box.top)
     for r_idx, (row_cells, row_h) in enumerate(zip(rows, row_emus, strict=True)):
         c_cur, x_cur = 0, int(box.left)
@@ -654,12 +689,15 @@ def _prepare_table(
             inner = BoundingBox(Length(x_cur), Length(y_cur), Length(span_w), Length(row_h)).inset(
                 cell_spec.style.pad_x, cell_spec.style.pad_y
             )
-            active = notify_layout(inner, cell_spec.specs) if cell_spec.specs else ()
-            plans.append((r_idx, c_cur, span, active))
+            staged.append((r_idx, c_cur, span, inner, cell_spec.specs))
             x_cur += span_w
             c_cur += span
         y_cur += row_h
-    return styles, plans
+    plans = [
+        (r_idx, c_cur, span, notify_layout(inner, specs) if specs else ())
+        for r_idx, c_cur, span, inner, specs in staged
+    ]
+    return styles, tuple(Length(w) for w in col_emus), tuple(Length(h) for h in row_emus), plans
 
 
 # ======================================================================
@@ -694,8 +732,9 @@ def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
 # ======================================================================
 
 
+@final
 class ShapeBuilder:
-    """Type-safe, self-validating primitives for OpenXML shapes and tables."""
+    """Type-safe, self-validating primitives for OpenXML shapes, tables, and speaker notes."""
 
     @staticmethod
     def add_slide_number(slide: Slide, box: BoundingBox) -> None:
@@ -725,7 +764,7 @@ class ShapeBuilder:
         adjustment: float | None = None,
     ) -> None:
         """Add a solid borderless OpenXML auto-shape with optional geometry adjustment."""
-        _check_enum(shape_type, MSO_SHAPE, "MSO_SHAPE")
+        _check_type(shape_type, MSO_SHAPE, "MSO_SHAPE")
         _check_color(bg_color)
         adj = _finite_float(adjustment) if adjustment is not None else None
         if adj is not None:
@@ -754,7 +793,7 @@ class ShapeBuilder:
         vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE,
     ) -> None:
         """Create a zero-margin textbox and render styled paragraph(s)."""
-        _check_enum(vertical_anchor, MSO_ANCHOR, "vertical_anchor")
+        _check_type(vertical_anchor, MSO_ANCHOR, "vertical_anchor")
         spec_seq = (specs,) if isinstance(specs, ParagraphSpec) else specs
         if not (active := notify_layout(box, spec_seq)):
             return
@@ -774,16 +813,18 @@ class ShapeBuilder:
         row_heights: Sequence[Length],
     ) -> None:
         """Add a styled native OpenXML table without default theme banding and notify layout observers."""
-        styles, plans = _prepare_table(box, rows, col_widths, row_heights)
+        styles, norm_col_widths, norm_row_heights, plans = _prepare_table(
+            box, rows, col_widths, row_heights
+        )
         table = slide.shapes.add_table(
-            len(rows), len(col_widths), box.left, box.top, box.width, box.height
+            len(rows), len(norm_col_widths), box.left, box.top, box.width, box.height
         ).table
         table.first_row = table.last_row = table.first_col = table.last_col = False
         table.horz_banding = table.vert_banding = False
         strip_table_style_id(table)
-        for c_idx, cw in enumerate(col_widths):
+        for c_idx, cw in enumerate(norm_col_widths):
             table.columns[c_idx].width = cw
-        for r_idx, (row_styles, rh) in enumerate(zip(styles, row_heights, strict=True)):
+        for r_idx, (row_styles, rh) in enumerate(zip(styles, norm_row_heights, strict=True)):
             table.rows[r_idx].height = rh
             for c_idx, style in enumerate(row_styles):
                 _apply_table_cell_style(table.cell(r_idx, c_idx), style)

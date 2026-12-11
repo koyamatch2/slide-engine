@@ -34,7 +34,18 @@ from slide_engine.controller import (
     get_template_registry,
     render_standard_frame,
 )
-from slide_engine.core_base import BoundingBox, SlideMaster, add_clean_slide, create_presentation
+from slide_engine.core_base import (
+    BoundingBox,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+    TableCell,
+    TableCellStyle,
+    add_clean_slide,
+    create_presentation,
+    notify_layout,
+    observe_layout,
+)
 from slide_engine.core_charts import (
     ChartStyle,
     ComboChartStyle,
@@ -676,6 +687,45 @@ def test_core_charts_numeric_and_category_boundaries() -> None:
     assert chart.value_axis.tick_labels.number_format == "General"
     _assert_typography(shapes, "CORE-COMMON")
     _assert_pptx_ooxml_invariants(prs, "core_charts:tiny_combo")
+
+
+def test_core_base_fail_fast_and_observer_atomicity() -> None:
+    """Verify core_base public API fail-fast bounds, type guards, and atomic table observation."""
+    tiny = BoundingBox(Length(0), Length(0), Length(10), Length(10))
+    for split_fn in (tiny.split_horizontal_weights, tiny.split_vertical_weights):
+        with pytest.raises(ValueError, match="Available space is too small"):
+            split_fn((1, 100), Length(0))
+
+    prs = create_presentation()
+    slide = add_clean_slide(prs)
+    observed: list[BoundingBox] = []
+    ok_cell = TableCell((ParagraphSpec("OK"),), TableCellStyle(pad_x=Length(0), pad_y=Length(0)))
+    bad_cell = TableCell((ParagraphSpec("NG"),), TableCellStyle(pad_x=Length(100), pad_y=Length(0)))
+    with (
+        observe_layout(lambda b, _s: observed.append(b)),
+        pytest.raises(ValueError, match="Expected int >= 1"),
+    ):
+        ShapeBuilder.add_table(
+            slide,
+            BoundingBox(Length(0), Length(0), Length(100), Length(20)),
+            ((ok_cell,), (bad_cell,)),
+            col_widths=(Length(100),),
+            row_heights=(Length(10), Length(10)),
+        )
+    assert not observed
+
+    bad_calls: tuple[Callable[[], object], ...] = (
+        lambda: ParagraphSpec(cast(Any, 123)),
+        lambda: ParagraphSpec("A", bold=cast(Any, 1)),
+        lambda: TableCellStyle(border_top=cast(Any, "border")),
+        lambda: TableCell(specs=cast(Any, "raw")),
+        lambda: TableCell(style=cast(Any, "style")),
+        lambda: notify_layout(cast(Any, "box"), (ParagraphSpec("A"),)),
+        lambda: ShapeBuilder.add_textbox(slide, tiny, cast(Any, "raw")),
+    )
+    for call in bad_calls:
+        with pytest.raises(ValueError):
+            call()
 
 
 # ======================================================================
