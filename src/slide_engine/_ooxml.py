@@ -263,6 +263,9 @@ def reset_notes_text_frame(slide: Slide) -> TextFrame:
     if tf is None:
         raise ValueError("Slide notes text frame is unavailable.")
     tf.clear()  # type: ignore[no-untyped-call]
+    p0 = tf.paragraphs[0]
+    if (p_pr := p0._p.pPr) is not None:
+        p0._p.remove(p_pr)
     return tf
 
 

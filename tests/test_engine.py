@@ -398,8 +398,36 @@ def _assert_slide_xml_invariants(root: ET.Element, allowed_szs: set[str], ctx: s
             assert tags[4] in {"noFill", "solidFill"}
 
 
+def _assert_chart_xml_invariants(
+    chart_root: ET.Element, allowed_szs: set[str], ctx: str, name: str
+) -> None:
+    for rpr in chart_root.findall(".//a:defRPr", OOXML_NS):
+        _assert_rpr_font_tokens(rpr, allowed_szs, ctx)
+    codes = [
+        *(
+            el.attrib.get("formatCode", "")
+            for el in chart_root.findall(".//c:valAx/c:numFmt", OOXML_NS)
+        ),
+        *(el.text or "" for el in chart_root.findall(".//c:numCache/c:formatCode", OOXML_NS)),
+    ]
+    assert codes and all(c.strip() and "[" not in c and '""' not in c for c in codes), (
+        ctx,
+        name,
+        codes,
+    )
+    for val_ax in chart_root.findall(".//c:valAx", OOXML_NS):
+        if (mu_el := val_ax.find("c:majorUnit", OOXML_NS)) is not None:
+            mu = float(mu_el.attrib["val"])
+            assert math.isfinite(mu) and mu > 0.0, (ctx, name, mu)
+        min_el = val_ax.find("c:scaling/c:min", OOXML_NS)
+        max_el = val_ax.find("c:scaling/c:max", OOXML_NS)
+        if min_el is not None and max_el is not None:
+            lo, hi = float(min_el.attrib["val"]), float(max_el.attrib["val"])
+            assert math.isfinite(lo) and math.isfinite(hi) and lo < hi, (ctx, name, lo, hi)
+
+
 def _assert_pptx_ooxml_invariants(prs: Any, ctx: str) -> None:
-    """Verify fixed-box autofit omission, table tcPr/tblPr schema, and slide/notes/chart font tokens."""
+    """Verify fixed-box autofit omission, table tcPr/tblPr schema, and slide/notes/chart invariants."""
     pptx_buf = io.BytesIO()
     prs.save(pptx_buf)
     allowed_szs = {str(round(pt * 100)) for pt in SlideMaster.ALLOWED_FONT_PTS}
@@ -410,24 +438,7 @@ def _assert_pptx_ooxml_invariants(prs: Any, ctx: str) -> None:
             ) and name.endswith(".xml"):
                 _assert_slide_xml_invariants(ET.fromstring(zf.read(name)), allowed_szs, ctx)
             elif name.startswith("ppt/charts/chart") and name.endswith(".xml"):
-                chart_root = ET.fromstring(zf.read(name))
-                for rpr in chart_root.findall(".//a:defRPr", OOXML_NS):
-                    _assert_rpr_font_tokens(rpr, allowed_szs, ctx)
-                codes = [
-                    *(
-                        el.attrib.get("formatCode", "")
-                        for el in chart_root.findall(".//c:valAx/c:numFmt", OOXML_NS)
-                    ),
-                    *(
-                        el.text or ""
-                        for el in chart_root.findall(".//c:numCache/c:formatCode", OOXML_NS)
-                    ),
-                ]
-                assert codes and all(c.strip() and "[" not in c and '""' not in c for c in codes), (
-                    ctx,
-                    name,
-                    codes,
-                )
+                _assert_chart_xml_invariants(ET.fromstring(zf.read(name)), allowed_szs, ctx, name)
 
 
 def _accepts(fn: Callable[[], object]) -> bool:
@@ -735,6 +746,17 @@ def test_xml_and_numeric_safety_invariants() -> None:
     assert not _accepts(
         partial(TemplateSpec, payload_type=BasePayload, description="Abstract", summary_ja="抽象")
     )
+    default_spec = TemplateSpec(
+        payload_type=sample_payload_type, description="Default", summary_ja="既定"
+    )
+    assert default_spec.layout_type == "body" and not any(
+        (
+            default_spec.supports_split,
+            default_spec.supports_narrow_pane,
+            default_spec.supports_takeaway,
+            default_spec.uses_chart_rules,
+        )
+    )
     layout_types: tuple[SlideLayoutType, ...] = ("cover", "section", "body")
     for layout_type, split, narrow, takeaway, chart in product(
         layout_types, *(((False, True),) * 4)
@@ -777,6 +799,22 @@ def _assert_safe_normal_form(safe: TypeAdapter[str], raw: str) -> None:
     assert _visible_chars(norm) == _visible_chars(raw)
 
 
+def _assert_notes_normal_form(notes: TypeAdapter[str], raw_note: str, tf: Any) -> None:
+    norm_note = notes.validate_python(raw_note)
+    assert tf is not None and tf.text == norm_note, repr(raw_note)
+    assert "\t" not in norm_note and "\n\n\n" not in norm_note
+    assert norm_note == norm_note.strip("\n ")
+    assert not any(ch in _STRIPPED_INVISIBLE_CHARS for ch in norm_note)
+    assert notes.validate_python(norm_note) == norm_note
+    assert _visible_chars(norm_note) == _visible_chars(raw_note)
+    if re.search(r"\S.*\n[^\S\n]*\n.*\S", raw_note, flags=re.DOTALL):
+        assert "\n\n" in norm_note, repr(raw_note)
+    paras = list(tf.paragraphs)
+    for idx, p in enumerate(paras):
+        has_next_body = bool(p.text) and idx + 1 < len(paras) and bool(paras[idx + 1].text)
+        assert (p.space_after is not None) is has_next_body, (repr(raw_note), idx)
+
+
 def test_cross_layer_text_contract_equivalence() -> None:
     """Verify XML 1.0, normal-form/visible-char preservation, and unit contracts match across DAG layers."""
     safe: TypeAdapter[str] = TypeAdapter(SafeText)
@@ -796,7 +834,8 @@ def test_cross_layer_text_contract_equivalence() -> None:
     )
     for cp in xml_cps:
         sample = f"A{chr(cp)}B"
-        expected = _accepts(partial(safe.validate_python, sample))
+        expected = cp in (0x09, 0x0A, 0x0D) or (0x20 <= cp <= 0xD7FF) or (0xE000 <= cp <= 0xFFFD)
+        assert _accepts(partial(safe.validate_python, sample)) is expected, hex(cp)
         assert _accepts(partial(notes.validate_python, sample)) is expected, hex(cp)
         assert _accepts(partial(ParagraphSpec, sample)) is expected, hex(cp)
         if expected:
@@ -829,6 +868,7 @@ def test_cross_layer_text_contract_equivalence() -> None:
         *(f" {ch}\t\n " for ch in inv_chars),
         *(f"A{ch}B" for ch in inv_chars),
         "\n\n  Para\t\t1\u200b  \n\n\n\u00adPara 2\ufeff\n\n",
+        "Line 1\nLine 2\n\nPara 2",
         "A\x00B",
     )
     for raw_note in note_samples:
@@ -838,14 +878,7 @@ def test_cross_layer_text_contract_equivalence() -> None:
             raw_note
         )
         if notes_ok:
-            norm_note = notes.validate_python(raw_note)
-            tf = slide.notes_slide.notes_text_frame
-            assert tf is not None and tf.text == norm_note, repr(raw_note)
-            assert "\t" not in norm_note and "\n\n\n" not in norm_note
-            assert norm_note == norm_note.strip("\n ")
-            assert not any(ch in _STRIPPED_INVISIBLE_CHARS for ch in norm_note)
-            assert notes.validate_python(norm_note) == norm_note
-            assert _visible_chars(norm_note) == _visible_chars(raw_note)
+            _assert_notes_normal_form(notes, raw_note, slide.notes_slide.notes_text_frame)
 
     unit_chars = (*(chr(c) for c in range(0x21, 0x7F)), *"（）［］「」【】％億円")
     for ch in unit_chars:
@@ -858,14 +891,19 @@ def _assert_chart_axis_invariants(
     chart: Any, values: Sequence[float], *, zero_baseline: bool
 ) -> None:
     val_axis = chart.value_axis
-    if (mu := val_axis.major_unit) is not None:
-        assert math.isfinite(mu) and mu > 0.0
-    if val_axis.minimum_scale is not None and val_axis.maximum_scale is not None:
-        assert val_axis.minimum_scale < val_axis.maximum_scale
-    max_abs = max((abs(v) for v in values), default=0.0)
-    if 0.0 < max_abs < 0.1 and val_axis.visible:
-        fmt = val_axis.tick_labels.number_format or ""
-        assert fmt == "General" or "." in fmt, fmt
+    if not val_axis.visible:
+        assert all(
+            ser.has_data_labels and ser.data_labels.show_value is True for ser in chart.series
+        ), "Hidden value axis requires data labels on all series"
+    bounds = (*values, 0.0) if zero_baseline else values
+    span = (
+        val_axis.maximum_scale - val_axis.minimum_scale
+        if val_axis.minimum_scale is not None and val_axis.maximum_scale is not None
+        else max(bounds) - min(bounds)
+    )
+    fmt = val_axis.tick_labels.number_format or ""
+    if val_axis.visible and 0.0 < span < 1.0 and "%" not in fmt and fmt != "General":
+        assert 10.0 ** (-len(fmt.partition(".")[2])) < span, (fmt, span)
     if min(values) < 0.0:
         pos = chart.category_axis.tick_label_position
         assert pos != XL_TICK_LABEL_POSITION.NEXT_TO_AXIS
@@ -909,6 +947,7 @@ def test_core_charts_validation_render_equivalence() -> None:
         (True, stk, ["Q1", "Q2"], [("S1", [0.0, 1.0]), ("S2", [0.0, 2.0])], all_s),
         (True, col, ["Q1", "Q2", "Q3"], [("S1", [-10.0, 0.0, -5.0])], none_s),
         (True, line_t, ["Q1", "Q2"], [("S1", [0.001, 0.005])], none_s),
+        (True, line_t, ["Q1", "Q2"], [("S1", [100.001, 100.005])], none_s),
     )
     combo_specs: tuple[
         tuple[bool, list[str], list[tuple[str, list[float]]], tuple[str, list[float]]], ...
