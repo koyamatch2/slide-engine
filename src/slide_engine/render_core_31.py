@@ -131,6 +131,7 @@ class Core31Payload(BasePayload):
 SPEC = TemplateSpec(
     payload_type=Core31Payload,
     supports_takeaway=True,
+    uses_chart_rules=True,
     description="Native Clustered Horizontal Bar Chart",
     summary_ja=(
         f"OpenXML 集合横棒グラフ (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}カテゴリ / "

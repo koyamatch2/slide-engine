@@ -8,6 +8,7 @@ Exposes three progressive-disclosure and closed-loop tools over stdio transport:
 
 from __future__ import annotations
 
+import copy
 import importlib.resources
 import io
 import json
@@ -17,11 +18,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
 from slide_engine.audit import (
     DeckAuditResult,
     FieldCapacity,
+    LayoutMode,
     audit_deck,
     extract_field_metadata,
     modes_for_spec,
@@ -38,8 +41,8 @@ from slide_engine.controller import (
     generate_presentation,
     get_template_registry,
     load_deck_bounded,
+    natural_sort_key,
 )
-from slide_engine.models import BasePayload, natural_sort_key
 
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
@@ -56,11 +59,6 @@ __all__ = [
 MAX_CONTRACT_TEMPLATES: Final[int] = 10
 
 _BUNDLED_RULES_NAME: Final[str] = "_rules_bundle.json"
-_FIELD_INDEX_RE: Final[re.Pattern[str]] = re.compile(r"\[\d+\]")
-_NUMERIC_ONLY_RE: Final[re.Pattern[str]] = re.compile(r"^[\d.,+\-%〜~¥$€\s/()（）]+$")
-_NARROW_STATIC_FLOOR: Final[int] = 30
-_EXPANSION_RATIO: Final[float] = 1.5
-_LOW_FILL_THRESHOLD: Final[float] = 0.45
 _CATALOG_KEYS: Final[tuple[str, ...]] = (
     "schema_version",
     "width_model",
@@ -84,8 +82,14 @@ _LIMITS_NOTE: Final[str] = (
     "Wider actual cells (fewer columns, col_widths weights, merged timeline bars) provide larger real-box capacities "
     "reported by audit_and_render."
 )
+_FIELD_INDEX_RE: Final[re.Pattern[str]] = re.compile(r"\[\d+\]")
+_NUMERIC_ONLY_RE: Final[re.Pattern[str]] = re.compile(r"^[\d.,+\-%〜~¥$€\s/()（）]+$")
+_NARROW_STATIC_FLOOR: Final[int] = 30
+_EXPANSION_RATIO: Final[float] = 1.5
+_LOW_FILL_THRESHOLD: Final[float] = 0.45
 _EXPANSION_GUIDANCE: Final[str] = (
-    "These non-heading cells have a narrow static floor (<=30 em), expanded >=1.5x in actual geometry, and currently use <45% of real-box capacity. "
+    f"These non-heading cells have a narrow static floor (<={_NARROW_STATIC_FLOOR} em), "
+    f"expanded >={_EXPANSION_RATIO:g}x in actual geometry, and currently use <{_LOW_FILL_THRESHOLD:.0%} of real-box capacity. "
     "Keep concise labels and schedule bars brief; optionally enrich descriptive body cells to 1-2 natural lines "
     "(there is no requirement to fill up to 80%)."
 )
@@ -104,7 +108,10 @@ def _verify_rules_bundle(data: Any) -> None:
             f"extra={sorted(set(templates) - set(registry))}."
         )
     for tid, spec in registry.items():
-        limits = templates[tid].get("limits")
+        tmpl = templates[tid]
+        if not isinstance(tmpl, dict) or tmpl.get("uses_chart_rules") is not spec.uses_chart_rules:
+            raise RuntimeError(f"Rules bundle chart flag out of sync for '{tid}'.")
+        limits = tmpl.get("limits")
         expected_modes = list(modes_for_spec(spec))
         if not isinstance(limits, dict) or list(limits) != expected_modes:
             raise RuntimeError(f"Rules bundle layout modes out of sync for '{tid}'.")
@@ -118,8 +125,8 @@ def _verify_rules_bundle(data: Any) -> None:
 
 
 @cache
-def _load_rules_bundle_text() -> str:
-    """Read, validate, and cache immutable build-time rules JSON text."""
+def _load_rules_bundle_cached() -> Mapping[str, Any]:
+    """Read, validate, and cache immutable read-only build-time rules bundle."""
     raw_bytes: bytes | None = None
     bundled = importlib.resources.files("slide_engine").joinpath(_BUNDLED_RULES_NAME)
     if bundled.is_file():
@@ -133,29 +140,34 @@ def _load_rules_bundle_text() -> str:
         raise FileNotFoundError(
             "Slide Engine rules bundle not found. Run 'python -m slide_engine.devtools' or reinstall package."
         )
-    text = raw_bytes.decode("utf-8")
-    _verify_rules_bundle(json.loads(text))
-    return text
+    parsed = cast(dict[str, Any], json.loads(raw_bytes.decode("utf-8")))
+    _verify_rules_bundle(parsed)
+    return MappingProxyType(parsed)
 
 
-def _load_rules_bundle() -> dict[str, Any]:
-    """Return a fresh, caller-isolated copy of the validated build-time rules bundle."""
-    return cast(dict[str, Any], json.loads(_load_rules_bundle_text()))
-
-
-def _is_chart_contract(contract: Mapping[str, Any]) -> bool:
-    """Detect chart-family templates structurally via schema properties without hardcoding IDs."""
-    schema = contract.get("payload_schema")
-    if not isinstance(schema, Mapping):
-        return False
-    props = schema.get("properties")
-    return isinstance(props, Mapping) and "data_label_mode" in props
+@cache
+def _load_static_floors() -> Mapping[tuple[str, LayoutMode, str], tuple[int, bool]]:
+    """Build cached (template_id, layout_mode, field_path) -> (rec_chars, is_heading) lookup."""
+    templates: Mapping[str, Any] = _load_rules_bundle_cached()["templates"]
+    floors: dict[tuple[str, LayoutMode, str], tuple[int, bool]] = {}
+    for tid, tmpl in templates.items():
+        for mode, mode_limits in tmpl["limits"].items():
+            for path, lim in mode_limits.items():
+                floors[(tid, cast(LayoutMode, mode), path)] = (
+                    int(lim["rec_chars"]),
+                    bool(lim.get("is_heading", False)),
+                )
+    return MappingProxyType(floors)
 
 
 def get_slide_catalog() -> dict[str, Any]:
     """Return lightweight template catalog, common frame limits, and deck composition principles."""
-    rules = _load_rules_bundle()
-    payload: dict[str, Any] = {key: rules[key] for key in _CATALOG_KEYS}
+    try:
+        rules = _load_rules_bundle_cached()
+    except Exception as exc:
+        _code, err = format_engine_error(exc)
+        return {**err, "status": "error"}
+    payload: dict[str, Any] = {key: copy.deepcopy(rules[key]) for key in _CATALOG_KEYS}
     payload["workflow_hint"] = _SERVER_INSTRUCTIONS
     return payload
 
@@ -179,7 +191,11 @@ def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
             "event": "invalid_template_ids",
             "message": "All template_ids must be strings.",
         }
-    rules = _load_rules_bundle()
+    try:
+        rules = _load_rules_bundle_cached()
+    except Exception as exc:
+        _code, err = format_engine_error(exc)
+        return {**err, "status": "error"}
     all_templates: Mapping[str, Any] = rules["templates"]
     unique_ids = list(dict.fromkeys(template_ids))
     unknown = [tid for tid in unique_ids if tid not in all_templates]
@@ -202,17 +218,17 @@ def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
             ),
         }
     ordered = sorted(unique_ids, key=natural_sort_key)
-    selected = {tid: all_templates[tid] for tid in ordered}
+    selected = {tid: copy.deepcopy(all_templates[tid]) for tid in ordered}
     response: dict[str, Any] = {
         "status": "ok",
         "template_ids": ordered,
-        "deck_schema": rules["deck_schema"],
-        "common_frame": rules["common_frame"],
+        "deck_schema": copy.deepcopy(rules["deck_schema"]),
+        "common_frame": copy.deepcopy(rules["common_frame"]),
         "limits_note": _LIMITS_NOTE,
         "templates": selected,
     }
-    if any(_is_chart_contract(contract) for contract in selected.values()):
-        response["chart_prompt_rules"] = rules["chart_prompt_rules"]
+    if any(bool(contract.get("uses_chart_rules", False)) for contract in selected.values()):
+        response["chart_prompt_rules"] = copy.deepcopy(rules["chart_prompt_rules"])
     return response
 
 
@@ -269,7 +285,10 @@ def _encode_deck_bytes(deck: Mapping[str, Any] | str) -> bytes:
     if isinstance(deck, str):
         if len(deck) > MAX_INPUT_BYTES:
             raise InputSizeError(f"Input exceeds maximum allowed size of {MAX_INPUT_BYTES} bytes.")
-        return deck.encode("utf-8")
+        raw = deck.encode("utf-8")
+        if len(raw) > MAX_INPUT_BYTES:
+            raise InputSizeError(f"Input exceeds maximum allowed size of {MAX_INPUT_BYTES} bytes.")
+        return raw
     return json.dumps(deck, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
@@ -303,9 +322,7 @@ def _collect_leaf_texts(deck: PresentationDeck) -> dict[tuple[int, str, str], st
     registry = get_template_registry()
     leaves: dict[tuple[int, str, str], str] = {}
     for idx, slide_def in enumerate(deck.slides):
-        panes: list[tuple[str, str, BasePayload]] = [
-            ("left", slide_def.template_id, slide_def.payload)
-        ]
+        panes: list[tuple[str, str, Any]] = [("left", slide_def.template_id, slide_def.payload)]
         if slide_def.right_template_id is not None and slide_def.right_payload is not None:
             panes.append(("right", slide_def.right_template_id, slide_def.right_payload))
         for pane_name, tid, payload in panes:
@@ -319,26 +336,12 @@ def _collect_leaf_texts(deck: PresentationDeck) -> dict[tuple[int, str, str], st
     return leaves
 
 
-def _static_narrow_floor(cap: FieldCapacity, templates: Mapping[str, Any]) -> int | None:
-    """Return static floor rec_chars if cap is a non-heading narrow-floor field, else None."""
-    tmpl = templates.get(cap.template_id)
-    if not isinstance(tmpl, Mapping):
-        return None
-    base_path = _FIELD_INDEX_RE.sub("", cap.field_path)
-    static_lim = tmpl.get("limits", {}).get(cap.layout_mode, {}).get(base_path)
-    if not isinstance(static_lim, Mapping) or static_lim.get("is_heading", False):
-        return None
-    static_rec = int(static_lim["rec_chars"])
-    return static_rec if static_rec <= _NARROW_STATIC_FLOOR else None
-
-
 def _find_expansion_candidates(
     deck: PresentationDeck,
     fields: Sequence[FieldCapacity],
-    rules: Mapping[str, Any],
+    static_floors: Mapping[tuple[str, LayoutMode, str], tuple[int, bool]],
 ) -> list[dict[str, Any]]:
-    """Identify low-fill descriptive cells whose narrow static floor expanded >=1.5x in actual geometry."""
-    templates: Mapping[str, Any] = rules["templates"]
+    """Identify low-fill descriptive cells whose narrow static floor expanded >=1.5x in actual layout."""
     leaf_texts = _collect_leaf_texts(deck)
     candidates: list[dict[str, Any]] = []
     for cap in fields:
@@ -349,11 +352,20 @@ def _find_expansion_candidates(
             or cap.fill_ratio >= _LOW_FILL_THRESHOLD
         ):
             continue
-        static_rec = _static_narrow_floor(cap, templates)
-        if static_rec is None or cap.rec_chars < static_rec * _EXPANSION_RATIO:
+        floor_entry = static_floors.get(
+            (cap.template_id, cap.layout_mode, _FIELD_INDEX_RE.sub("", cap.field_path))
+        )
+        if floor_entry is None:
             continue
-        raw_text = leaf_texts.get((cap.slide_index, cap.pane, cap.field_path), "")
-        if _NUMERIC_ONLY_RE.fullmatch(raw_text):
+        static_rec, is_heading = floor_entry
+        if (
+            is_heading
+            or static_rec > _NARROW_STATIC_FLOOR
+            or cap.rec_chars < static_rec * _EXPANSION_RATIO
+            or _NUMERIC_ONLY_RE.fullmatch(
+                leaf_texts.get((cap.slide_index, cap.pane, cap.field_path), "")
+            )
+        ):
             continue
         candidates.append(
             {
@@ -376,7 +388,7 @@ def _find_expansion_candidates(
 def _build_audit_report(
     deck: PresentationDeck,
     result: DeckAuditResult,
-    rules: Mapping[str, Any],
+    static_floors: Mapping[tuple[str, LayoutMode, str], tuple[int, bool]],
     *,
     include_all_fields: bool,
 ) -> dict[str, Any]:
@@ -386,7 +398,7 @@ def _build_audit_report(
         for f in result.fields
         if f.status == "over"
     ]
-    expansion = _find_expansion_candidates(deck, result.fields, rules)
+    expansion = _find_expansion_candidates(deck, result.fields, static_floors)
     report: dict[str, Any] = {
         "event": "deck_audit_and_render",
         "status": result.status,
@@ -428,14 +440,14 @@ def audit_and_render(
         return load_err or {"status": "error", "event": "validation_error", "rendered": False}
 
     try:
-        rules = _load_rules_bundle()
+        static_floors = _load_static_floors()
         result = audit_deck(validated_deck)
     except Exception as exc:
         _code, payload = format_engine_error(exc)
         return {**payload, "status": "error", "rendered": False}
 
     report = _build_audit_report(
-        validated_deck, result, rules, include_all_fields=include_all_fields
+        validated_deck, result, static_floors, include_all_fields=include_all_fields
     )
     if resolved_output is None:
         return report
@@ -459,14 +471,7 @@ def audit_and_render(
         with resolved_output.open("wb") as fh:
             fh.write(pptx_bytes)
     except OSError as exc:
-        return {
-            **report,
-            "status": "error",
-            "event": "io_error",
-            "error_type": type(exc).__name__,
-            "message": str(exc),
-            "rendered": False,
-        }
+        return _path_error("io_error", str(exc), error_type=type(exc).__name__)
 
     report["rendered"] = True
     report["output_path"] = str(resolved_output)
@@ -478,14 +483,14 @@ def audit_and_render(
 def _make_audit_and_render_tool(allowed_root: Path) -> Any:
     """Create a bound audit_and_render MCP tool callable scoped to allowed_root."""
 
-    def audit_and_render(
+    def audit_and_render_tool(
         deck: dict[str, Any] | str,
         output_path: str | None = None,
         allow_tier2_warnings: bool = False,
         include_all_fields: bool = False,
     ) -> dict[str, Any]:
         """Audit deck JSON against real-box capacities and Tier 2 lints, and render .pptx when ready."""
-        return _audit_and_render_impl(
+        return audit_and_render(
             deck,
             output_path=output_path,
             allow_tier2_warnings=allow_tier2_warnings,
@@ -493,10 +498,7 @@ def _make_audit_and_render_tool(allowed_root: Path) -> Any:
             output_dir=allowed_root,
         )
 
-    return audit_and_render
-
-
-_audit_and_render_impl = audit_and_render
+    return audit_and_render_tool
 
 
 def create_mcp_server(*, output_dir: Path | None = None) -> FastMCP:
@@ -579,7 +581,7 @@ def _run_server_cli() -> int:
         return 3
 
     try:
-        _load_rules_bundle()
+        _load_rules_bundle_cached()
         server = create_mcp_server(output_dir=output_dir)
     except Exception as exc:
         code, payload = format_engine_error(exc)

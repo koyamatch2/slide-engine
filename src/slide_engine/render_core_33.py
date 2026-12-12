@@ -144,6 +144,7 @@ SPEC = TemplateSpec(
     supports_split=True,
     supports_narrow_pane=False,
     supports_takeaway=True,
+    uses_chart_rules=True,
     description="Native Dual-Axis Combo Chart",
     summary_ja=(
         f"OpenXML 2軸複合グラフ (集合縦棒1〜{MAX_COMBO_BAR_SERIES}系列×折れ線1系列・"

@@ -124,6 +124,7 @@ class Core32Payload(BasePayload):
 SPEC = TemplateSpec(
     payload_type=Core32Payload,
     supports_takeaway=True,
+    uses_chart_rules=True,
     description="Native Line Trend Chart",
     summary_ja="OpenXML マーカー付き折れ線グラフ (単体2〜12カテゴリ・分割時2〜8カテゴリ・1〜4系列・時系列推移/トレンド比較・系列強調)",
     prompt_rules=(

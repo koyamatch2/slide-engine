@@ -85,14 +85,14 @@ def _run() -> int:
     try:
         deck = _load_deck(args.input_file)
     except Exception as exc:
-        code, payload = format_deck_load_error(exc, include_stage=True)
+        code, payload = format_deck_load_error(exc, include_stage=True, include_traceback=True)
         _emit_telemetry(payload)
         return code
 
     try:
         prs, summary = generate_presentation(deck)
     except Exception as exc:
-        code, payload = format_engine_error(exc)
+        code, payload = format_engine_error(exc, include_traceback=True)
         _emit_telemetry(payload)
         return code
 
@@ -109,7 +109,7 @@ def _run() -> int:
         )
         return 3
     except Exception as exc:
-        code, payload = format_engine_error(exc)
+        code, payload = format_engine_error(exc, include_traceback=True)
         _emit_telemetry(payload)
         return code
 

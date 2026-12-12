@@ -30,7 +30,6 @@ from slide_engine.controller import (
     SplitRatio,
     build_dynamic_dispatch_table,
     get_template_registry,
-    render_standard_frame,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -39,6 +38,7 @@ from slide_engine.core_base import (
     add_clean_slide,
     create_presentation,
     observe_layout,
+    render_standard_frame,
 )
 from slide_engine.models import (
     ASCII_PRINTABLE_PATTERN,
@@ -82,6 +82,7 @@ _FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(
 )
 _HEIGHT_TOL_PT: Final[float] = 1e-6
 _WIDTH_TOL: Final[float] = 1e-6
+_MIN_OVER_DISPLAY: Final[float] = 0.1
 _MIN_WRAP_DEDUCT_CAPACITY: Final[int] = 2
 _WIDE_EAW_CLASSES: Final[frozenset[str]] = frozenset({"W", "F", "A"})
 
@@ -264,7 +265,10 @@ def _unwrap_field_type(ann: Any) -> tuple[Any, bool]:
                 return ann, ascii_flag
             ann = non_none[0]
         elif origin in (list, tuple, Sequence):
-            ann = get_args(ann)[0]
+            args = get_args(ann)
+            if not args or (origin is tuple and len(args) > 1 and args[1] is not Ellipsis):
+                return ann, ascii_flag
+            ann = args[0]
         else:
             return ann, ascii_flag
 
@@ -340,7 +344,7 @@ def walk_payload_strings(
 
 
 def _encode_marker(field_path: str, disambiguator: str = "") -> str:
-    """Encode a field path into an ASCII marker token for layout observation."""
+    """Encode a field path into an ASCII marker token; optional disambiguator prevents duplicate-value collisions."""
     suffix = f":{disambiguator.encode('utf-8').hex().upper()}" if disambiguator else ""
     return f"__FIELD:{field_path.encode('utf-8').hex().upper()}{suffix}__"
 
@@ -583,6 +587,12 @@ def _make_capacity(
     lim: FieldLimit,
 ) -> FieldCapacity:
     """Build a structured FieldCapacity from an observed FieldLimit without exposing max_chars."""
+    is_over = exceeds_limit(raw_used, lim.rec_chars)
+    used = round(raw_used, 1)
+    headroom = round(lim.rec_chars - raw_used, 1) + 0.0
+    if is_over:
+        used = max(used, round(lim.rec_chars + _MIN_OVER_DISPLAY, 1))
+        headroom = min(headroom, -_MIN_OVER_DISPLAY)
     return FieldCapacity(
         slide_index=slide_index,
         pane=pane,
@@ -590,11 +600,11 @@ def _make_capacity(
         layout_mode=lim.layout_mode,
         field_path=lim.field_path,
         unit=lim.unit,
-        used=round(raw_used, 1),
+        used=used,
         rec_chars=lim.rec_chars,
-        headroom=round(lim.rec_chars - raw_used, 1) + 0.0,
+        headroom=headroom,
         fill_ratio=round(raw_used / lim.rec_chars, 2),
-        status="over" if exceeds_limit(raw_used, lim.rec_chars) else "ok",
+        status="over" if is_over else "ok",
     )
 
 

@@ -49,7 +49,6 @@ SPEC = TemplateSpec(
     supports_split=False,
     description="Cover Slide",
     summary_ja="プレゼンテーション表紙タイトル・サブタイトル・発表者・日付・機密区分",
-    renders_header=False,
     layout_type="cover",
 )
 

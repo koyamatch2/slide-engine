@@ -150,6 +150,7 @@ class Core34Payload(BasePayload):
 SPEC: Final[TemplateSpec] = TemplateSpec(
     payload_type=Core34Payload,
     supports_takeaway=True,
+    uses_chart_rules=True,
     description="Native Stacked Column Chart",
     summary_ja=(
         f"OpenXML 実数積み上げ縦棒グラフ (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}・"

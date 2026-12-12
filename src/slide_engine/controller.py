@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import inspect
+import re
 import time
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
@@ -23,9 +25,7 @@ from typing import (
     cast,
 )
 
-from pptx.enum.text import MSO_ANCHOR
 from pptx.slide import Slide
-from pptx.util import Length
 from pydantic import (
     AfterValidator,
     Field,
@@ -39,13 +39,11 @@ from pydantic import (
 
 from slide_engine.core_base import (
     BoundingBox,
-    ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    TableCell,
-    TableCellStyle,
     add_clean_slide,
     create_presentation,
+    render_standard_frame,
     set_first_slide_number,
 )
 from slide_engine.models import (
@@ -55,7 +53,6 @@ from slide_engine.models import (
     SafeText,
     StrictModel,
     TemplateSpec,
-    discover_core_files,
 )
 
 if TYPE_CHECKING:
@@ -73,18 +70,20 @@ __all__ = [
     "SplitRatio",
     "StrictArgumentParser",
     "build_dynamic_dispatch_table",
+    "discover_core_files",
     "format_deck_load_error",
     "format_engine_error",
     "generate_presentation",
     "get_template_registry",
     "load_deck_bounded",
-    "render_standard_frame",
+    "natural_sort_key",
 ]
 
 type RenderFunction = Callable[[Slide, BasePayload, BoundingBox], None]
 type SplitRatio = Literal["50:50", "60:40", "40:60"]
 
 MAX_INPUT_BYTES: Final[int] = 10 * 1024 * 1024
+_READ_CHUNK_BYTES: Final[int] = 64 * 1024
 _MAX_SLIDES_PER_DECK: Final[int] = 100
 SPLIT_RATIO_WEIGHTS: Final[Mapping[SplitRatio, tuple[int, int]]] = MappingProxyType(
     {"50:50": (1, 1), "60:40": (3, 2), "40:60": (2, 3)}
@@ -106,18 +105,22 @@ class StrictArgumentParser(argparse.ArgumentParser):
         raise CliUsageError(message)
 
 
-def format_engine_error(exc: Exception) -> tuple[int, dict[str, Any]]:
+def format_engine_error(
+    exc: Exception, *, include_traceback: bool = False
+) -> tuple[int, dict[str, Any]]:
     """Format an unexpected engine exception as an exit-code 2 JSON telemetry payload."""
-    return 2, {
+    payload: dict[str, Any] = {
         "event": "fatal_engine_error",
         "error_type": type(exc).__name__,
         "message": str(exc),
-        "traceback": "".join(traceback.format_exception(exc)),
     }
+    if include_traceback:
+        payload["traceback"] = "".join(traceback.format_exception(exc))
+    return 2, payload
 
 
 def format_deck_load_error(
-    exc: Exception, *, include_stage: bool = False
+    exc: Exception, *, include_stage: bool = False, include_traceback: bool = False
 ) -> tuple[int, dict[str, Any]]:
     """Map deck loading/validation exceptions to deterministic exit codes and JSON telemetry."""
     if isinstance(exc, OSError):
@@ -140,7 +143,7 @@ def format_deck_load_error(
             "event": "validation_error",
             "errors": exc.errors(include_url=False, include_context=False, include_input=False),
         }
-    return format_engine_error(exc)
+    return format_engine_error(exc, include_traceback=include_traceback)
 
 
 def _validate_template_id(value: str) -> str:
@@ -201,12 +204,14 @@ class SlideDefinition(StrictModel):
         if (tid := info.data.get(tid_key)) is None or (
             spec := get_template_registry().get(tid)
         ) is None:
-            return value
-        return (
-            value
-            if isinstance(value, spec.payload_type)
-            else spec.payload_type.model_validate(value, context=info.context)
-        )
+            return handler(value)
+        if isinstance(value, spec.payload_type):
+            if info.context is None:
+                return value
+            return spec.payload_type.model_validate(
+                value.model_dump(mode="python"), context=info.context
+            )
+        return spec.payload_type.model_validate(value, context=info.context)
 
     @model_validator(mode="after")
     def _validate_split_contract(self) -> Self:
@@ -256,18 +261,19 @@ class PresentationDeck(StrictModel):
 
 def _read_bounded_bytes(stream: BinaryIO, max_bytes: int) -> bytes:
     """Read at most max_bytes from a binary stream, raising InputSizeError on overflow."""
-    chunks: list[bytes] = []
+    if max_bytes <= 0:
+        raise ValueError(f"max_bytes must be positive, got {max_bytes}.")
+    buf = bytearray()
     remaining = max_bytes + 1
     while remaining > 0:
-        chunk = stream.read(remaining)
+        chunk = stream.read(min(_READ_CHUNK_BYTES, remaining))
         if not chunk:
             break
-        chunks.append(chunk)
+        buf.extend(chunk)
         remaining -= len(chunk)
-    data = b"".join(chunks)
-    if len(data) > max_bytes:
+    if len(buf) > max_bytes:
         raise InputSizeError(f"Input exceeds maximum allowed size of {max_bytes} bytes.")
-    return data
+    return bytes(buf)
 
 
 def load_deck_bounded(
@@ -280,6 +286,41 @@ def load_deck_bounded(
     else:
         raw_bytes = _read_bounded_bytes(source, max_bytes)
     return PresentationDeck.model_validate_json(raw_bytes)
+
+
+_DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
+
+
+def natural_sort_key(value: object) -> tuple[tuple[int, int, str], ...]:
+    """Return natural sort key ordering numeric segments numerically (e.g., CORE-2 < CORE-10)."""
+    return tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
+        for part in _DIGITS_RE.split(str(value))
+        if part
+    )
+
+
+def discover_core_files(paths: Iterable[Path], *, prefix: str) -> dict[str, Path]:
+    """Sort numbered template files, validate positive numeric IDs, and reject numeric duplicates."""
+    seen_nums: dict[int, str] = {}
+    discovered: dict[str, Path] = {}
+    for file_path in sorted(paths, key=lambda p: (natural_sort_key(p.name), p.name)):
+        suffix = file_path.stem.removeprefix(prefix)
+        if (
+            not file_path.stem.startswith(prefix)
+            or not (suffix.isascii() and suffix.isdigit())
+            or (num_id := int(suffix)) <= 0
+        ):
+            raise ValueError(
+                f"Invalid filename '{file_path.name}': expected '{prefix}<id>' with positive numeric ID."
+            )
+        if prev_name := seen_nums.get(num_id):
+            raise ValueError(
+                f"Duplicate numeric ID {num_id}: '{prev_name}' and '{file_path.name}'."
+            )
+        seen_nums[num_id] = file_path.name
+        discovered[f"CORE-{suffix}"] = file_path
+    return discovered
 
 
 @cache
@@ -308,6 +349,12 @@ def _load_plugins() -> tuple[Mapping[str, TemplateSpec], Mapping[str, RenderFunc
             )
         if not callable(render_fn := vars(mod).get(f"render_core_{suffix}")):
             raise RuntimeError(f"Module '{mod_name}' must export callable 'render_core_{suffix}'.")
+        try:
+            inspect.signature(render_fn).bind(None, None, None)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Module '{mod_name}' callable 'render_core_{suffix}' must accept (slide, payload, box)."
+            ) from exc
         registry[tid] = spec
         dispatch_table[tid] = cast(RenderFunction, render_fn)
     if not registry:
@@ -335,77 +382,6 @@ class DeckGenerationSummary(TypedDict):
 
 
 _MS_PER_SECOND: Final[float] = 1000.0
-_TAKEAWAY_COL_WIDTHS: Final[tuple[Length, Length]] = (
-    SlideMaster.ACCENT_BAR_WIDTH,
-    Length(SlideMaster.TAKEAWAY_BOX.width - SlideMaster.ACCENT_BAR_WIDTH),
-)
-_TAKEAWAY_ACCENT_CELL: Final[TableCell] = TableCell(
-    (), TableCellStyle(bg_color="primary", pad_x=Length(0), pad_y=Length(0))
-)
-_TAKEAWAY_TEXT_STYLE: Final[TableCellStyle] = TableCellStyle(
-    bg_color="highlight_bg",
-    pad_x=SlideMaster.CARD_PADDING_X,
-    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
-)
-
-
-def render_standard_frame(
-    slide: Slide,
-    title: str,
-    lead: str,
-    footnote: str | None = None,
-    *,
-    takeaway: str | None = None,
-) -> BoundingBox:
-    """Render header, page number, optional footer, and optional takeaway band; return body box."""
-    for name, val, optional in (
-        ("title", title, False),
-        ("lead", lead, False),
-        ("footnote", footnote, True),
-        ("takeaway", takeaway, True),
-    ):
-        if not ((optional and val is None) or (isinstance(val, str) and bool(val.strip()))):
-            raise ValueError(f"Standard frame '{name}' must be a non-empty string.")
-    ShapeBuilder.add_textbox(
-        slide,
-        SlideMaster.HEADER_BOX,
-        (
-            ParagraphSpec(
-                title,
-                SlideMaster.FONT_PT_SLIDE_TITLE,
-                "primary",
-                bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
-                is_heading=True,
-            ),
-            ParagraphSpec(lead, SlideMaster.FONT_PT_LEAD, max_lines=2),
-        ),
-        vertical_anchor=MSO_ANCHOR.TOP,
-    )
-    if footnote is not None:
-        ShapeBuilder.add_textbox(
-            slide,
-            SlideMaster.FOOTNOTE_BOX,
-            ParagraphSpec(footnote, SlideMaster.FONT_PT_CAPTION, "text_muted", max_lines=1),
-        )
-    ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
-    if takeaway is None:
-        return SlideMaster.CONTENT_BOX
-    ShapeBuilder.add_table(
-        slide,
-        SlideMaster.TAKEAWAY_BOX,
-        (
-            (
-                _TAKEAWAY_ACCENT_CELL,
-                TableCell(
-                    (ParagraphSpec(takeaway, bold_lead_in=True, max_lines=2),), _TAKEAWAY_TEXT_STYLE
-                ),
-            ),
-        ),
-        col_widths=_TAKEAWAY_COL_WIDTHS,
-        row_heights=(SlideMaster.TAKEAWAY_BOX.height,),
-    )
-    return SlideMaster.TAKEAWAY_CONTENT_BOX
 
 
 def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, DeckGenerationSummary]:
@@ -413,18 +389,20 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
     start_time = time.perf_counter()
     registry, dispatch = _load_plugins()
     prs = create_presentation()
+    # Cover slide occupies page 0 so the first content slide starts at page 1.
     if registry[deck.slides[0].template_id].layout_type == "cover":
         set_first_slide_number(prs, 0)
 
     for s in deck.slides:
         slide = add_clean_slide(prs)
-        body_box = (
-            render_standard_frame(
-                slide, s.title or "", s.lead or "", s.footnote, takeaway=s.takeaway
+        if registry[s.template_id].renders_header:
+            if s.title is None or s.lead is None:
+                raise ValueError(f"Template '{s.template_id}' requires both 'title' and 'lead'.")
+            body_box = render_standard_frame(
+                slide, s.title, s.lead, s.footnote, takeaway=s.takeaway
             )
-            if registry[s.template_id].renders_header
-            else SlideMaster.FULL_CONTENT_BOX
-        )
+        else:
+            body_box = SlideMaster.FULL_CONTENT_BOX
         if s.right_template_id is None or s.right_payload is None:
             dispatch[s.template_id](slide, s.payload, body_box)
         else:

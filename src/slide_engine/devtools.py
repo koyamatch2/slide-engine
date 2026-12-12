@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args
 
 from pydantic import BaseModel, ValidationError
 
@@ -23,7 +23,6 @@ from slide_engine.audit import (
     FieldCapacity,
     FieldLimit,
     LayoutMode,
-    LintIssue,
     audit_deck,
     calculate_template_limits,
     exceeds_limit,
@@ -31,7 +30,6 @@ from slide_engine.audit import (
     measure_text,
     modes_for_spec,
     observe_header_limits,
-    pane_box,
     slide_pane_modes,
     text_width_em,
     walk_payload_strings,
@@ -42,42 +40,32 @@ from slide_engine.controller import (
     PresentationDeck,
     SlideDefinition,
     StrictArgumentParser,
+    discover_core_files,
     format_deck_load_error,
     format_engine_error,
     generate_presentation,
     get_template_registry,
     load_deck_bounded,
+    natural_sort_key,
 )
 from slide_engine.core_base import (
     SlideMaster,
     create_presentation,
 )
-from slide_engine.core_charts import CHART_PROMPT_RULES
+from slide_engine.core_charts import ComboDataLabelMode, DataLabelMode, DecimalPlaces
 from slide_engine.models import (
     MAX_NOTES_LEN,
     MAX_TEXT_LEN,
     BasePayload,
     TemplateSpec,
-    discover_core_files,
-    natural_sort_key,
 )
 
 __all__ = [
-    "DeckAuditResult",
-    "FieldCapacity",
-    "FieldLimit",
-    "LayoutMode",
-    "LintIssue",
     "TemplateSamples",
-    "audit_deck",
     "collect_all_rules",
     "extract_template_samples",
     "load_template_samples",
     "main",
-    "modes_for_spec",
-    "pane_box",
-    "slide_pane_modes",
-    "text_width_em",
 ]
 
 _SPEC_SUMMARY_START: Final[str] = "<!-- BEGIN_SPEC_SUMMARY -->"
@@ -96,7 +84,7 @@ _ASCII_SEED: Final[str] = "1234567890+-%.,ABCDEFGHJK"
 
 
 def _resolve_repo_root() -> Path:
-    for base in (Path.cwd().resolve(), Path(__file__).resolve().parent.parent.parent):
+    for base in (Path(__file__).resolve().parent.parent.parent, Path.cwd().resolve()):
         for candidate in (base, *base.parents):
             if (candidate / "pyproject.toml").is_file():
                 return candidate
@@ -596,7 +584,7 @@ def _generate_rules_markdown(
         "5. **文字数超過時のフェイルセーフ運用:**",
         f"   スライド面テキストは {MAX_TEXT_LEN:,}文字以内の超過であればエンジン側でエラー停止せず素通し出力されるが、テキスト枠の溢れを防ぐため原則として上限文字数以内を維持すること（なお発表者ノート `notes` はスライド面監査の対象外だが、最大 {MAX_NOTES_LEN:,} 文字を超過すると検証エラーとなる）。",
         "6. **チャート・定量データの共通規律:**",
-        *(f"   - {rule}" for rule in CHART_PROMPT_RULES),
+        *(f"   - {rule}" for rule in _CHART_PROMPT_RULES),
         *prompt_lines,
         "\n---\n",
         f"## 2. テンプレート一覧カタログ（厳選{len(registry)}種）\n",
@@ -774,12 +762,31 @@ def _build_visual_audit_deck() -> PresentationDeck:
     return PresentationDeck(slides=audit_slides)
 
 
+def _fmt_literals(tp: Any) -> str:
+    return " / ".join(f"`{v}`" for v in get_args(tp.__value__))
+
+
+_CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
+    "**異単位混載の禁止（単一軸チャート）:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列を単一軸チャートへ混載することは軸スケールが破綻するため厳禁とする（2軸複合グラフで左右軸を分離するか、左右分割等で別チャートに分離せよ）。",
+    "**系列名・カテゴリ名の重複禁止:** 同一チャート内の系列名（凡例）およびカテゴリ名は重複させず、すべて一意の名称を付与せよ。",
+    (
+        "**単位スケーリング・括弧禁止・小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。"
+        "また `%`・`pt` 等の百分率単位は割合小数（例: `0.125`）ではなく百分率実数（例: `12.5`）で渡せ（100%積み上げ棒を除く）。"
+        "なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。"
+        f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `line_decimal_places`、標準 {_fmt_literals(DecimalPlaces)}、テンプレート別制限は各テンプレート規律を参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
+    ),
+    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_fmt_literals(DataLabelMode)}）を、2軸複合グラフでは `data_label_mode`（{_fmt_literals(ComboDataLabelMode)}）を必須指定とする（なお `endpoints` は `highlight_series_index` 指定時は強調系列のみ、未指定時は全系列の起点・終点を表示する）。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、各テンプレートの追加執筆規律に従うこと。",
+    "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
+    "**並列チャート配置時の凡例整合:** `50:50` 等の左右分割で 2 つのチャートを並列配置する際は、プロットエリアの上端高さを揃えるため、可能な限り凡例の有無（両方複数系列、または両方単一系列）を一致させよ。",
+    "**横軸ラベルの短縮表記:** 縦棒・折れ線・構成比など横軸カテゴリを持つチャートでは、`FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
+)
+
 _WRITING_PRINCIPLES: Final[tuple[str, ...]] = (
     "各フィールドの rec_chars 以内に収め、可読性と余白確保のため原則 7〜8 割程度を目安に要約する（rec_chars は全角換算: 半角英数記号は約 0.6 字、`→※①` 等は全角扱い、ASCII 専用項目は半角文字数）。",
-    "日本語スライドでは冗長な助詞・語尾を省き、端的な体言止めまたは短い名詞句で執筆する。",
+    "日本語スライドでは冗長な助詞・語尾を省き、端的な体言止めまたは短い名詞句で執筆する（1箇条書きは原則 45〜50 字以内）。",
     "箇条書き・比較本文・takeaway は原則「要点見出し：具体的事実・根拠」（全角コロン `：` 区切り）で冒頭太字強調を活用する（比率・時刻は半角 `:` を使用）。",
-    "スライド面の文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため段落分割や箇条書きには配列要素を使用する。一方、`SlideDefinition.notes`（発表者ノート、任意・最大 4,000 字）は複数段落（`\\n`）を保持するため、スライド面を短文化しつつ口頭スクリプト・前提条件・詳細数値を全量格納する。",
-    "デッキは `layout_type` の章構造（`cover` 表紙 → `section` 全体目次・中扉 → `body` 本編）で組み立てる。ヘッダー非対応テンプレート（renders_header=false）では title/lead/footnote/takeaway の指定禁止（`notes` は全テンプレートで指定可）。単体スライドでは split_ratio の指定禁止。左右分割時は right_template_id と right_payload を必ずペア指定し、40% 狭幅ペインは supports_narrow_pane=true のテンプレートのみ配置する。",
+    f"スライド面の文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため段落分割や箇条書きには配列要素を使用する。一方、`SlideDefinition.notes`（発表者ノート、任意・最大 {MAX_NOTES_LEN:,} 字）は複数段落（`\\n`）を保持するため、スライド面を短文化しつつ口頭スクリプト・前提条件・詳細数値を全量格納する。",
+    "デッキは `layout_type` の章構造（`cover` 表紙 → `section` 全体目次・中扉 → `body` 本編）で組み立てる。ヘッダー非対応テンプレート（renders_header=false）では title/lead/footnote/takeaway の指定禁止（`notes` は全テンプレートで指定可）。`takeaway` は対応テンプレート限定（左右分割時は両ペインとも対応時のみ使用可）。単体スライドでは split_ratio の指定禁止。左右分割時は right_template_id と right_payload を必ずペア指定し、40% 狭幅ペインは supports_narrow_pane=true のテンプレートのみ配置する。",
 )
 
 
@@ -846,7 +853,7 @@ def _generate_rules_json(
         "max_notes_len": MAX_NOTES_LEN,
         "split_ratios": list(SPLIT_RATIO_WEIGHTS),
         "writing_principles": list(_WRITING_PRINCIPLES),
-        "chart_prompt_rules": list(CHART_PROMPT_RULES),
+        "chart_prompt_rules": list(_CHART_PROMPT_RULES),
         "common_frame": {fld: _limit_entry(lim) for fld, lim in sorted(hdr.items())},
         "deck_schema": _build_deck_schema(ordered),
         "catalog": [
@@ -859,12 +866,14 @@ def _generate_rules_json(
                 "supports_split": registry[tid].supports_split,
                 "supports_narrow_pane": registry[tid].supports_narrow_pane,
                 "supports_takeaway": registry[tid].supports_takeaway,
+                "uses_chart_rules": registry[tid].uses_chart_rules,
                 "layout_modes": list(modes_for_spec(registry[tid])),
             }
             for tid in ordered
         ],
         "templates": {
             tid: {
+                "uses_chart_rules": registry[tid].uses_chart_rules,
                 "prompt_rules": list(registry[tid].prompt_rules),
                 "limits": limits_by_tid[tid],
                 "payload_schema": _strip_schema_key(
@@ -1090,13 +1099,16 @@ def main() -> int:
         return 0
 
     print(">>> Slide Engine Devtools: Running reverse calculations and synchronizing artifacts...")
+    visual_deck = _build_visual_audit_deck()
+    sample_deck = _build_sample_deck(get_template_registry(), load_template_samples())
+    _verify_audit_fixed_point(sample_deck, visual_deck, collect_all_rules())
     for file_path, content in expected.items():
         if content is None:
             raise FileNotFoundError(f"Required tracked file missing: {file_path}")
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8", newline="\n")
         print(f"[OK] Synchronized: {file_path.resolve()}")
-    prs, summary = generate_presentation(_build_visual_audit_deck())
+    prs, summary = generate_presentation(visual_deck)
     deck_path = repo_root / "artifacts" / "visual_check_deck.pptx"
     deck_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(deck_path))

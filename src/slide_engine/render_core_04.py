@@ -92,7 +92,6 @@ SPEC: Final[TemplateSpec] = TemplateSpec(
     summary_ja=(
         f"章扉・アジェンダ区切り (シンプル中扉／{MIN_AGENDA_ITEMS}〜{MAX_AGENDA_ITEMS}章アジェンダ一覧＋現在地ハイライト対応)"
     ),
-    renders_header=False,
     layout_type="section",
     prompt_rules=(
         "**全体目次と章扉の使い分け:** 冒頭の全体アジェンダでは `section_number='AGENDA'` とし全章を `is_current=false` にせよ。各章の開始スライド（中扉）では `agenda_items` を維持したまま該当章のみ `is_current=true` に切り替えるか、短尺デッキでは `agenda_items` を省略したシンプル中扉を用いよ。",

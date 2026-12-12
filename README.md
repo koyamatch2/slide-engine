@@ -46,10 +46,10 @@ slide-engine/
 │   ├── __init__.py               # パッケージ公開SDK (PresentationDeck / generate_presentation / audit_deck / text_width_em 等)
 │   ├── __main__.py               # 本番実行用CLIエントリポイント (STDIN/STDOUT・テレメトリ出力・終了コード制御)
 │   ├── _ooxml.py                 # [ACL] python-pptx/OOXML 低レベル操作の腐敗防止層（Lint/Mypy免除をここに局所化）
-│   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder (図形/テキスト/表)
-│   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・共通執筆規律・6種ネイティブチャート描画サブシステム
-│   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec、discover_core_files、natural_sort_key)
-│   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・統合プラグインレジストリ (get_template_registry)・共通フレーム描画 (render_standard_frame)・描画オーケストレーター
+│   ├── core_base.py              # [SSOT] SlideMaster (固定フォント/余白/色)、BoundingBox、ShapeBuilder (図形/テキスト/表)、共通フレーム描画 (render_standard_frame)
+│   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・6種ネイティブチャート描画サブシステム
+│   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec)
+│   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・プラグイン探索/統合レジストリ (discover_core_files / get_template_registry)・描画オーケストレーター
 │   ├── audit.py                  # [SDK] 純粋インメモリ実枠容量計算・加重幅計測 (text_width_em)・Pre-flight 監査 (audit_deck / FieldCapacity / LintIssue)
 │   ├── devtools.py               # [Build-time] サンプル包絡検証・AIルール/サンプルJSON/READMEカタログ一括同期・監査不動点検証・`--audit` CLI
 │   ├── mcp_server.py             # [Agent/MCP] 公式 MCP Server (`slide-engine-mcp`, オプション `[mcp]` 依存): 段階的スキーマ配信＆実枠監査・確定出力

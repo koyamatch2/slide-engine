@@ -130,6 +130,7 @@ class Core35Payload(BasePayload):
 SPEC = TemplateSpec(
     payload_type=Core35Payload,
     supports_takeaway=True,
+    uses_chart_rules=True,
     description="100% Stacked Composition Chart",
     summary_ja="100%積み上げ縦棒グラフ (単体2〜6・分割時2〜4カテゴリ × 2〜4系列・構成比自動正規化・両端系列強調・母数注記推奨)",
     prompt_rules=(

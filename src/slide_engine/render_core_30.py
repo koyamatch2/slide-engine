@@ -132,6 +132,7 @@ class Core30Payload(BasePayload):
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
     supports_takeaway=True,
+    uses_chart_rules=True,
     description="Native Clustered Column Chart",
     summary_ja=(
         f"OpenXML 集合縦棒グラフ (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}カテゴリ / "

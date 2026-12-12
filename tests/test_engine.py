@@ -25,14 +25,14 @@ from pptx.util import Length
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import slide_engine
-from slide_engine import controller, devtools, mcp_server
+from slide_engine import audit, controller, devtools, mcp_server
 from slide_engine.__main__ import main
 from slide_engine.controller import (
     PresentationDeck,
     SlideDefinition,
     SplitRatio,
     get_template_registry,
-    render_standard_frame,
+    natural_sort_key,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -45,6 +45,7 @@ from slide_engine.core_base import (
     create_presentation,
     notify_layout,
     observe_layout,
+    render_standard_frame,
 )
 from slide_engine.core_charts import (
     ChartStyle,
@@ -61,7 +62,6 @@ from slide_engine.models import (
     NotesText,
     SafeText,
     TemplateSpec,
-    natural_sort_key,
 )
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
@@ -80,9 +80,7 @@ VARIANT_CASES: Final[tuple[tuple[str, int], ...]] = tuple(
 )
 
 _FORBIDDEN_FS_MODULES: Final[frozenset[str]] = frozenset({"os", "shutil", "tempfile"})
-_PATH_ALLOWED_MODULES: Final[frozenset[str]] = frozenset(
-    {"models", "controller", "__main__", "mcp_server"}
-)
+_PATH_ALLOWED_MODULES: Final[frozenset[str]] = frozenset({"controller", "__main__", "mcp_server"})
 _OPEN_WRITE_ALLOWED_MODULES: Final[frozenset[str]] = frozenset({"__main__", "mcp_server"})
 _FORBIDDEN_WRITE_ATTRS: Final[frozenset[str]] = frozenset(
     {"write_text", "write_bytes", "mkdir", "unlink", "rmdir", "rename", "replace", "touch", "chmod"}
@@ -326,16 +324,16 @@ def _assert_pane_render(
     tid: str,
     spec: TemplateSpec,
     raw: BasePayload | Mapping[str, Any],
-    mode: devtools.LayoutMode,
+    mode: audit.LayoutMode,
     ctx: str,
 ) -> BoundingBox:
     render_fn = controller.build_dynamic_dispatch_table()[tid]
-    box = devtools.pane_box(spec, mode)
+    box = audit.pane_box(spec, mode)
     shapes = _render_shapes(prs, spec, render_fn, raw, box)
     _assert_geometry(shapes, box, tid, ctx)
     _assert_typography(shapes, tid)
     if spec.supports_takeaway:
-        tk_box = devtools.pane_box(spec, mode, with_takeaway=True)
+        tk_box = audit.pane_box(spec, mode, with_takeaway=True)
         tk_shapes = _render_shapes(prs, spec, render_fn, raw, tk_box)
         _assert_geometry(tk_shapes, tk_box, tid, f"{ctx}:takeaway")
         _assert_typography(tk_shapes, tid)
@@ -465,7 +463,7 @@ def test_architecture_dag_and_universal_purity() -> None:
         "controller": frozenset({"core_base", "models", "importlib"}),
         "audit": frozenset({"core_base", "models", "controller"}),
         "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
-        "mcp_server": frozenset({"models", "controller", "audit", "importlib"}),
+        "mcp_server": frozenset({"controller", "audit", "importlib"}),
         "__main__": frozenset({"core_base", "models", "controller"}),
         "__init__": frozenset({"core_base", "models", "controller", "audit"}),
     }
@@ -620,15 +618,26 @@ def test_slide_definition_split_payload_eligibility_truth_table() -> None:
 def test_xml_and_numeric_safety_invariants() -> None:
     """Verify SafeText/NotesText reject XML-illegal/oversized strings and FiniteFloat rejects bad numbers."""
     safe: TypeAdapter[str] = TypeAdapter(SafeText)
-    for bad in ("\u2028\x85", "\t\t", "A" * (MAX_TEXT_LEN + 1), "\x00", "a\ud800b", "a\uffffb"):
+    for bad in (
+        "\u2028\x85",
+        "\t\t",
+        "A" * (MAX_TEXT_LEN + 1),
+        " " * (MAX_TEXT_LEN * 2) + "a",
+        "\x00",
+        "a\ud800b",
+        "a\uffffb",
+    ):
         with pytest.raises(ValidationError):
             safe.validate_python(bad)
+    assert safe.validate_python("Hello,\nworld") == "Hello, world"
+    assert safe.validate_python("foo-\nbar") == "foo-bar"
 
     notes: TypeAdapter[str] = TypeAdapter(NotesText)
     for bad_note in (
         "\u2028\x85",
         " \n\t ",
         "N" * (MAX_NOTES_LEN + 1),
+        " " * (MAX_NOTES_LEN * 2) + "a",
         "\x00",
         "a\ud800b",
         "a\uffffb",
@@ -801,7 +810,7 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
     )
 
     sample_set = TEMPLATE_SAMPLES[tid]
-    for mode in devtools.modes_for_spec(spec):
+    for mode in audit.modes_for_spec(spec):
         base_payload = (
             sample_set.primary_payload
             if mode == "single"
@@ -843,7 +852,7 @@ def test_plugin_variant_geometry(tid: str, v_idx: int) -> None:
     raw_variant = TEMPLATE_SAMPLES[tid].variants[v_idx]
     prs = create_presentation()
 
-    v_modes: list[devtools.LayoutMode] = ["single"]
+    v_modes: list[audit.LayoutMode] = ["single"]
     if spec.supports_split and _split_eligible(spec, raw_variant):
         v_modes.append("split_half")
         if spec.supports_narrow_pane:
@@ -933,12 +942,12 @@ def test_tier2_non_vacuous_lint_and_total_rendering(tid: str) -> None:
     prs = create_presentation()
     triggered_lint = False
 
-    seeds: list[tuple[devtools.LayoutMode, BasePayload]] = [("single", sample_set.primary_payload)]
+    seeds: list[tuple[audit.LayoutMode, BasePayload]] = [("single", sample_set.primary_payload)]
     if spec.supports_split:
         seeds.append(("split_half", sample_set.effective_secondary_payload))
 
     for mode, base_payload in seeds:
-        box = devtools.pane_box(spec, mode)
+        box = audit.pane_box(spec, mode)
         raw = base_payload.model_dump(mode="json")
         for cand_raw in _iter_schema_neighbors(spec.payload_type, raw):
             try:
@@ -973,7 +982,7 @@ def test_reverse_calculation_monotonicity() -> None:
         paths_by_tid.setdefault(tid, set()).add(fp)
 
     for tid, spec in TEMPLATE_REGISTRY.items():
-        for wider, narrower in pairwise(devtools.modes_for_spec(spec)):
+        for wider, narrower in pairwise(audit.modes_for_spec(spec)):
             for fp in paths_by_tid[tid]:
                 wlim, nlim = rules_by_key[(tid, wider, fp)], rules_by_key[(tid, narrower, fp)]
                 assert nlim.rec_chars <= wlim.rec_chars, (tid, wider, narrower, fp)
@@ -1189,16 +1198,8 @@ def test_mcp_catalog_and_progressive_contracts() -> None:
     over_cap = ordered_tids[: mcp_server.MAX_CONTRACT_TEMPLATES + 1]
     assert mcp_server.get_template_contracts(over_cap)["event"] == "too_many_templates"
 
-    chart_tid = next(
-        tid
-        for tid in ordered_tids
-        if "data_label_mode" in TEMPLATE_REGISTRY[tid].payload_type.model_fields
-    )
-    non_chart_tid = next(
-        tid
-        for tid in ordered_tids
-        if "data_label_mode" not in TEMPLATE_REGISTRY[tid].payload_type.model_fields
-    )
+    chart_tid = next(tid for tid in ordered_tids if TEMPLATE_REGISTRY[tid].uses_chart_rules)
+    non_chart_tid = next(tid for tid in ordered_tids if not TEMPLATE_REGISTRY[tid].uses_chart_rules)
     plain_res = mcp_server.get_template_contracts([non_chart_tid, non_chart_tid])
     assert plain_res["status"] == "ok" and plain_res["template_ids"] == [non_chart_tid]
     assert "chart_prompt_rules" not in plain_res and "deck_schema" in plain_res

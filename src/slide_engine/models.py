@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
-from pathlib import Path
+from collections.abc import Sequence
 from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
@@ -35,56 +34,26 @@ __all__ = [
     "StrictModel",
     "TemplateSpec",
     "UnitText",
-    "discover_core_files",
-    "natural_sort_key",
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
-_DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"(\d+)")
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
 
 
-def natural_sort_key(value: object) -> tuple[tuple[int, int, str], ...]:
-    """Return natural sort key ordering numeric segments numerically (e.g., CORE-2 < CORE-10)."""
-    return tuple(
-        (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
-        for part in _DIGITS_RE.split(str(value))
-        if part
-    )
-
-
-def discover_core_files(paths: Iterable[Path], *, prefix: str) -> dict[str, Path]:
-    """Sort numbered template files, validate positive numeric IDs, and reject numeric duplicates."""
-    seen_nums: dict[int, str] = {}
-    discovered: dict[str, Path] = {}
-    for file_path in sorted(paths, key=lambda p: (natural_sort_key(p), p.name)):
-        suffix = file_path.stem.removeprefix(prefix)
-        if (
-            not file_path.stem.startswith(prefix)
-            or not (suffix.isascii() and suffix.isdigit())
-            or (num_id := int(suffix)) <= 0
-        ):
-            raise ValueError(
-                f"Invalid filename '{file_path.name}': expected '{prefix}<id>' with positive numeric ID."
-            )
-        if prev_name := seen_nums.get(num_id):
-            raise ValueError(
-                f"Duplicate numeric ID {num_id}: '{prev_name}' and '{file_path.name}'."
-            )
-        seen_nums[num_id] = file_path.name
-        discovered[f"CORE-{suffix}"] = file_path
-    return discovered
-
-
 MAX_TEXT_LEN: Final[int] = 1000
 MAX_NOTES_LEN: Final[int] = 4000
+_MAX_RAW_LEN_MULTIPLIER: Final[int] = 2
+_NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
+_NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
 
 
-def _clean_text_lines(value: str) -> list[str]:
+def _clean_text_lines(value: str, *, max_raw_len: int) -> list[str]:
+    if len(value) > max_raw_len:
+        raise ValueError(f"Raw text exceeds maximum allowed length of {max_raw_len} characters.")
     if _INVALID_XML_CHAR_RE.search(value):
         raise ValueError("Text contains characters forbidden in XML 1.0.")
     return [
@@ -95,12 +64,18 @@ def _clean_text_lines(value: str) -> list[str]:
 def _normalize_line_breaks(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    parts = _clean_text_lines(value)
+    parts = _clean_text_lines(value, max_raw_len=MAX_TEXT_LEN * _MAX_RAW_LEN_MULTIPLIER)
     if not parts:
         return ""
     merged = [parts[0]]
     for part in parts[1:]:
-        if merged[-1][-1].isascii() and part[0].isascii():
+        prev_ch, next_ch = merged[-1][-1], part[0]
+        if (
+            prev_ch.isascii()
+            and next_ch.isascii()
+            and prev_ch not in _NO_SPACE_AFTER_ASCII
+            and next_ch not in _NO_SPACE_BEFORE_ASCII
+        ):
             merged.append(" ")
         merged.append(part)
     return "".join(merged)
@@ -109,7 +84,7 @@ def _normalize_line_breaks(value: Any) -> Any:
 def _normalize_notes(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    return "\n".join(_clean_text_lines(value))
+    return "\n".join(_clean_text_lines(value, max_raw_len=MAX_NOTES_LEN * _MAX_RAW_LEN_MULTIPLIER))
 
 
 def _reject_bool(value: Any) -> Any:
@@ -198,24 +173,24 @@ class TemplateSpec(StrictModel):
     supports_split: bool = True
     supports_narrow_pane: bool = False
     supports_takeaway: bool = False
-    renders_header: bool = True
+    uses_chart_rules: bool = False
     layout_type: SlideLayoutType = "body"
     prompt_rules: ImmutableSeq[SafeText] = ()
+
+    @property
+    def renders_header(self) -> bool:
+        """Return whether this template renders the standard header chrome."""
+        return self.layout_type == "body"
 
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
         """Enforce structural consistency on declared plugin metadata."""
-        if not self.payload_type.model_fields:
+        if self.payload_type is BasePayload or not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.supports_split and not self.renders_header:
-            raise ValueError("supports_split requires renders_header=True.")
+            raise ValueError("supports_split requires layout_type='body'.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
-            raise ValueError("supports_takeaway requires renders_header=True.")
-        if (self.layout_type == "body") != self.renders_header:
-            raise ValueError(
-                f"layout_type={self.layout_type!r} requires "
-                f"renders_header={self.layout_type == 'body'}."
-            )
+            raise ValueError("supports_takeaway requires layout_type='body'.")
         return self

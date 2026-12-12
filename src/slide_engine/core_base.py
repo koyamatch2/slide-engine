@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -26,11 +27,11 @@ from slide_engine._ooxml import (
     purge_slide_shapes,
     reset_notes_text_frame,
     rgb_color,
-    sanitize_xml_lines,
     set_first_slide_number_xml,
     set_solid_fill,
     shape_supports_adjustment,
     strip_table_style_id,
+    validate_xml_text,
 )
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ __all__ = [
     "has_layout_observers",
     "notify_layout",
     "observe_layout",
+    "render_standard_frame",
     "set_first_slide_number",
 ]
 
@@ -483,7 +485,12 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
         p: Any = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()  # type: ignore[no-untyped-call]
         color = SlideMaster.COLORS[spec.color_key]
         configure_font(
-            p.font, spec.font_pt, color, typefaces=SlideMaster.FONT_TYPEFACES, bold=spec.bold
+            p.font,
+            spec.font_pt,
+            color,
+            ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
+            latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
+            bold=spec.bold,
         )
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         raw_text = spec.text or ""
@@ -493,7 +500,12 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
             run = p.add_run()
             run.text = text_part
             configure_font(
-                run.font, spec.font_pt, color, typefaces=SlideMaster.FONT_TYPEFACES, bold=is_bold
+                run.font,
+                spec.font_pt,
+                color,
+                ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
+                latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
+                bold=is_bold,
             )
         p.alignment = PP_ALIGN.LEFT if spec.alignment is None else spec.alignment
         if (space_after := spec.effective_space_after_pt(is_last=idx == last_idx)) is not None:
@@ -750,7 +762,8 @@ class ShapeBuilder:
             p.font,
             SlideMaster.FONT_PT_CAPTION,
             SlideMaster.COLORS["text_muted"],
-            typefaces=SlideMaster.FONT_TYPEFACES,
+            ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
+            latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
         )
         insert_slidenum_field_xml(p, slide.slide_id)
 
@@ -839,7 +852,12 @@ class ShapeBuilder:
     def set_speaker_notes(slide: Slide, notes: str) -> None:
         """Write styled speaker notes paragraphs to slide's native notesSlide without layout observation."""
         _require(isinstance(notes, str), "Speaker notes must be a string.")
-        lines = sanitize_xml_lines(notes)
+        validate_xml_text(notes)
+        lines = [
+            stripped
+            for line in notes.splitlines()
+            if (stripped := re.sub(r"\t+", " ", line).strip())
+        ]
         _require(bool(lines), "Speaker notes must be a non-empty string.")
         tf = reset_notes_text_frame(slide)
         last_idx = len(lines) - 1
@@ -854,3 +872,72 @@ class ShapeBuilder:
             for idx, line in enumerate(lines)
         )
         _write_paragraphs(tf, specs)
+
+
+_TAKEAWAY_COL_WIDTHS: Final[tuple[Length, Length]] = (
+    SlideMaster.ACCENT_BAR_WIDTH,
+    Length(SlideMaster.TAKEAWAY_BOX.width - SlideMaster.ACCENT_BAR_WIDTH),
+)
+_TAKEAWAY_ACCENT_CELL: Final[TableCell] = TableCell(
+    (), TableCellStyle(bg_color="primary", pad_x=_ZERO_LEN, pad_y=_ZERO_LEN)
+)
+_TAKEAWAY_TEXT_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="highlight_bg",
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+)
+
+
+def render_standard_frame(
+    slide: Slide,
+    title: str,
+    lead: str,
+    footnote: str | None = None,
+    *,
+    takeaway: str | None = None,
+) -> BoundingBox:
+    """Render header, page number, optional footer, and optional takeaway band; return body box."""
+    for val in (title, lead, *(x for x in (footnote, takeaway) if x is not None)):
+        _require(isinstance(val, str) and bool(val.strip()), f"Invalid frame text: {val!r}.")
+        validate_xml_text(val)
+    ShapeBuilder.add_textbox(
+        slide,
+        SlideMaster.HEADER_BOX,
+        (
+            ParagraphSpec(
+                title,
+                SlideMaster.FONT_PT_SLIDE_TITLE,
+                "primary",
+                bold=True,
+                space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+                is_heading=True,
+            ),
+            ParagraphSpec(lead, SlideMaster.FONT_PT_LEAD, max_lines=2),
+        ),
+        vertical_anchor=MSO_ANCHOR.TOP,
+    )
+    if footnote is not None:
+        ShapeBuilder.add_textbox(
+            slide,
+            SlideMaster.FOOTNOTE_BOX,
+            ParagraphSpec(footnote, SlideMaster.FONT_PT_CAPTION, "text_muted", max_lines=1),
+        )
+    ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
+    if takeaway is None:
+        return SlideMaster.CONTENT_BOX
+    ShapeBuilder.add_table(
+        slide,
+        SlideMaster.TAKEAWAY_BOX,
+        (
+            (
+                _TAKEAWAY_ACCENT_CELL,
+                TableCell(
+                    (ParagraphSpec(takeaway, bold_lead_in=True, max_lines=2),),
+                    _TAKEAWAY_TEXT_STYLE,
+                ),
+            ),
+        ),
+        col_widths=_TAKEAWAY_COL_WIDTHS,
+        row_heights=(SlideMaster.TAKEAWAY_BOX.height,),
+    )
+    return SlideMaster.TAKEAWAY_CONTENT_BOX

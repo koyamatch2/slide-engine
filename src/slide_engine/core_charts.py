@@ -51,7 +51,6 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 __all__ = [
-    "CHART_PROMPT_RULES",
     "MAX_CHART_SERIES",
     "MAX_COMBO_BAR_SERIES",
     "ChartStyle",
@@ -66,7 +65,7 @@ __all__ = [
 ]
 
 # ======================================================================
-# Types & Prompt Rules
+# Types
 # ======================================================================
 
 type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
@@ -76,25 +75,6 @@ type DecimalPlaces = Literal[0, 1, 2]
 _DATA_LABEL_MODES: Final[tuple[str, ...]] = get_args(DataLabelMode.__value__)
 _COMBO_DATA_LABEL_MODES: Final[tuple[str, ...]] = get_args(ComboDataLabelMode.__value__)
 _DECIMAL_PLACES: Final[tuple[int, ...]] = get_args(DecimalPlaces.__value__)
-
-_LABEL_MODES_DOC: Final[str] = " / ".join(f"`{m}`" for m in _DATA_LABEL_MODES)
-_COMBO_LABEL_MODES_DOC: Final[str] = " / ".join(f"`{m}`" for m in _COMBO_DATA_LABEL_MODES)
-_DECIMAL_PLACES_DOC: Final[str] = " / ".join(f"`{d}`" for d in _DECIMAL_PLACES)
-
-CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
-    "**異単位混載の禁止（単一軸チャート）:** 売上高（億円）と利益率（%）など単位・桁数が異なる系列を単一軸チャートへ混載することは軸スケールが破綻するため厳禁とする（2軸複合グラフで左右軸を分離するか、左右分割等で別チャートに分離せよ）。",
-    "**系列名・カテゴリ名の重複禁止:** 同一チャート内の系列名（凡例）およびカテゴリ名は重複させず、すべて一意の名称を付与せよ。",
-    (
-        "**単位スケーリング・括弧禁止・小数桁の統一:** `0.004` のような微小値が生じる場合は `百万円`・`万円` 等へ単位を繰り下げて有効桁数を確保せよ。"
-        "また `%`・`pt` 等の百分率単位は割合小数（例: `0.125`）ではなく百分率実数（例: `12.5`）で渡せ（100%積み上げ棒を除く）。"
-        "なお単位指定（単一軸は `unit`、2軸複合は `unit` / `secondary_unit`）はエンジンが自動で `(単位: ...)` や `(左軸: ...)` / `(右軸: ...)` 形式で括弧囲みするため、値自体に `()` / `（）` を含めないこと（例: `%, 連結` や `ms・p95`）。"
-        f"また、小数データを含むチャートでは固定小数桁数（単一軸は `decimal_places`、2軸複合は `line_decimal_places`、標準 {_DECIMAL_PLACES_DOC}、テンプレート別制限は各テンプレート規律を参照）を明示指定し、データラベルの小数桁位置を揃えよ。"
-    ),
-    f"**データラベル表示モードの必須指定とテンプレート固有制約の遵守:** 単一軸チャートでは `data_label_mode`（{_LABEL_MODES_DOC}）を、2軸複合グラフでは `data_label_mode`（{_COMBO_LABEL_MODES_DOC}）を必須指定とする（なお `endpoints` は `highlight_series_index` 指定時は強調系列のみ、未指定時は全系列の起点・終点を表示する）。複数系列・分割時の表示可否や点数上限・構成比正規化等の固有制約は、各テンプレートの追加執筆規律に従うこと。",
-    "**系列ハイライトと配色整合:** 単一軸チャートでの強調色（単一系列ハイライト `highlight_series_index`、`highlight_category_index` と排他）は 1 系列の推移・格差を主役にする場合のみ使用し、原則先頭系列（index 0）に配置せよ（2 系列以上に言及する場合はハイライトを指定せずグラデーション配色を用いよ。なお 2軸複合グラフでは折れ線系列に強調色が固定適用される）。",
-    "**並列チャート配置時の凡例整合:** `50:50` 等の左右分割で 2 つのチャートを並列配置する際は、プロットエリアの上端高さを揃えるため、可能な限り凡例の有無（両方複数系列、または両方単一系列）を一致させよ。",
-    "**横軸ラベルの短縮表記:** 縦棒・折れ線・構成比など横軸カテゴリを持つチャートでは、`FY26`・`Q4`・`12月` 等の短縮形で統一せよ。",
-)
 
 # ======================================================================
 # Palette & Typography
@@ -321,7 +301,8 @@ def _chart_font(
         font,
         size_pt,
         _chart_color(color),
-        typefaces=SlideMaster.FONT_TYPEFACES,
+        ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
+        latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
         bold=bold,
     )
 
@@ -634,7 +615,7 @@ def _style_point_data_label(
     configure_d_lbl_xml(
         pt_dl,
         number_format=number_format,
-        white_color=SlideMaster.COLORS["bg_white"] if white_bg else None,
+        fill_color=SlideMaster.COLORS["bg_white"] if white_bg else None,
         show_val=True,
     )
     _chart_font(pt_dl.font, fg_key, size_pt=SlideMaster.FONT_PT_LABEL, bold=bold)
@@ -656,7 +637,7 @@ def _apply_series_data_labels(
     dl.number_format = number_format
     _chart_font(dl.font, fg_key, size_pt=SlideMaster.FONT_PT_LABEL, bold=bold)
     if white_bg:
-        configure_d_lbl_xml(dl, white_color=SlideMaster.COLORS["bg_white"])
+        configure_d_lbl_xml(dl, fill_color=SlideMaster.COLORS["bg_white"])
 
 
 def _resolve_label_fg_key(
