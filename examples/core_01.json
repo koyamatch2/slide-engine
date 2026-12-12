@@ -1,0 +1,37 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-01",
+      "notes": "冒頭挨拶：本日はFY26-FY28の中期DX投資決裁案として、6基幹システムの統合データ・AI基盤刷新計画をご提案します。\n決裁依頼：初期投資8.0億円の承認と今期Q2からの横断PMO発足を本日ご判断いただきたいと存じます。",
+      "payload": {
+        "title": "次世代統合データ・AI基盤刷新計画",
+        "subtitle": "FY26-FY28 中期DX投資決裁案",
+        "presenter": "デジタル変革推進本部・経営企画部",
+        "date_str": "2026年11月25日  経営会議資料 Ver.1.0 [CORE-01]",
+        "confidentiality": "社外秘 / CONFIDENTIAL"
+      }
+    },
+    {
+      "template_id": "CORE-01",
+      "payload": {
+        "title": "全社データ基盤刷新 部門別説明資料",
+        "subtitle": "先行CRM移行と業務標準化の手引き",
+        "presenter": "全社DX推進PMO事務局 [CORE-01]"
+      }
+    },
+    {
+      "template_id": "CORE-01",
+      "payload": {
+        "title": "基盤アーキテクチャ技術審査分科会",
+        "date_str": "2026年11月25日  第3回審査会 [CORE-01]",
+        "confidentiality": "関係者限り / INTERNAL"
+      }
+    },
+    {
+      "template_id": "CORE-01",
+      "payload": {
+        "title": "付録：移行リスク管理・運用規定集 [CORE-01]"
+      }
+    }
+  ]
+}

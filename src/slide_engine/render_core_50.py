@@ -1,111 +1,130 @@
 """Renderer for Visual Guide Frame slide (CORE-50).
 
-Renders a manual placement guide box (placeholder frame) with border,
-subtle background, placeholder label, and caption. Completely eliminates
-external image I/O and external image parsing dependencies.
+Non-native charts (such as waterfall bridges) are routed to
+CORE-50 + external Excel rather than pseudo-shape drawing or transparent-base
+stacked-column workarounds, so post-export value edits in PowerPoint never
+break hidden base series or connector geometry.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Final
 
-from pptx.enum.text import PP_ALIGN
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
+from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
-from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
+from slide_engine.core_base import (
+    BoundingBox,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
+)
+from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
 class Core50Payload(BasePayload):
-    """Payload for Visual Guide Frame slide (CORE-50).
+    """Payload for Visual Guide Frame slide (CORE-50)."""
 
-    Used for rendering a manual screenshot/diagram guide frame and caption.
-    Completely eliminates external file I/O and Pillow dependency.
-    """
+    placeholder_label: SafeText = Field(
+        description="仮設ガイド枠の図主題ラベル (枠ごと削除・2行以内)"
+    )
+    brief: SafeText | None = Field(
+        default=None, description="仮設ガイド枠内の作図・撮影指示メモ (枠ごと削除・3行以内)"
+    )
+    caption: SafeText | None = Field(
+        default=None, description="下部図タイトル・キャプション (貼付後も残存・1行厳守)"
+    )
 
-    placeholder_label: ShortText
-    caption: SafeText | None = None
-
-
-_SAMPLE_CORE50: dict[str, Any] = {
-    "placeholder_label": "ハイブリッドクラウド冗長化構成および閉域網ネットワークトポロジー図",
-    "caption": "図1: 東西リージョン間でのアクティブ・アクティブ構成と自動フェイルオーバー経路の定義",
-}
-
-_INVALID_SAMPLES_CORE50: list[dict[str, Any]] = [
-    {"placeholder_label": "A" * 150},  # Exceeds MAX_SHORT_TEXT_LEN
-]
 
 SPEC = TemplateSpec(
     payload_type=Core50Payload,
-    supports_split=True,
+    supports_narrow_pane=True,
+    supports_takeaway=True,
     description="Visual Guide Frame",
-    sample_payload=_SAMPLE_CORE50,
-    invalid_sample_payloads=_INVALID_SAMPLES_CORE50,
+    summary_ja="手動図解・スクショ・外部Excelブリッジチャート貼付用 WIP ガイド枠（作図指示メモ付き）＋下部キャプション",
+    prompt_rules=(
+        "**非ネイティブブリッジチャートの受け皿運用:** ウォーターフォール（増減ブリッジ）等の非ネイティブチャートは、まず標準チャートやデータ表テンプレートでの自動描画を優先検討し、段階接続が不可欠な場合のみ本テンプレート（外部Excel作成→手動貼付枠）を選択せよ。",
+        "**チャート代替時の配置幅と `brief` 執筆様式:** 外部Excelチャート貼付用途で本テンプレートを使用する場合は軸・数値ラベルの可読性確保のため 40%狭幅ペイン配置（`60:40` の右・`40:60` の左）を避け、単体全幅または `50:50`／`60%` 広幅ペインに配置せよ（画面キャプチャや簡易構成図用途では 40% 狭幅可）。`brief` にはグラフ種別・対象期間・主要数値（期首/増減内訳/期末や単位）を上限文字数内で簡潔に要約せよ。",
+    ),
+)
+
+CAPTION_HEIGHT: Final[Length] = Inches(0.300)
+BRIEF_MAX_LINES: Final[int] = 3
+WIP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "text_muted", SlideMaster.BORDER_WIDTH_DEFAULT_PT
+)
+WIP_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="bg_light",
+    border_top=WIP_BORDER,
+    border_bottom=WIP_BORDER,
+    border_left=WIP_BORDER,
+    border_right=WIP_BORDER,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
 
-CAPTION_HEIGHT = Inches(0.500)
-CAPTION_GAP = Inches(0.150)
-
-
 def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> None:
-    """Render visual guide frame for manual screenshot/diagram paste.
-
-    Args:
-        slide: Target slide.
-        payload: Core50Payload instance.
-        box: Content BoundingBox.
-    """
-    has_caption = bool(payload.caption)
-    caption_offset = CAPTION_HEIGHT + CAPTION_GAP if has_caption else Inches(0)
-    frame_height = Length(box.height - caption_offset)
-
-    frame_box = BoundingBox(
-        left=box.left,
-        top=box.top,
-        width=box.width,
-        height=frame_height,
-    )
-
-    # 1. Guide Frame Shape
-    ShapeBuilder.add_card(
-        slide,
-        frame_box,
-        bg_color=SlideMaster.COLORS["bg_light"],
-        border_color=SlideMaster.COLORS["border"],
-        border_width_pt=1.5,
-    )
-
-    # 2. Centered Helper Text
-    ShapeBuilder.add_styled_textbox(
-        slide,
-        frame_box,
-        f"[ 画像・図解配置エリア: {payload.placeholder_label} ]",
-        max_pt=13.0,
-        min_pt=9.0,
-        color_key="text_muted",
-        bold=True,
-        alignment=PP_ALIGN.CENTER,
-    )
-
-    # 3. Optional Bottom Caption
-    if has_caption and payload.caption:
-        caption_box = BoundingBox(
-            left=box.left,
-            top=Length(box.top + frame_height + CAPTION_GAP),
-            width=box.width,
-            height=CAPTION_HEIGHT,
+    """Render visual guide frame for manual screenshot/diagram paste."""
+    if payload.caption:
+        frame_box, caption_box = box.split_vertical_bottom(CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP)
+    else:
+        frame_box = box
+        caption_box = None
+    specs: list[ParagraphSpec] = [
+        ParagraphSpec(
+            "[ 未完成 / 画像・図解配置エリア ]",
+            SlideMaster.FONT_PT_CAPTION,
+            "accent",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+            is_heading=True,
+        ),
+        ParagraphSpec(
+            payload.placeholder_label,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            "text_dark",
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT if payload.brief else None,
+            max_lines=2,
+            is_heading=True,
+        ),
+    ]
+    if payload.brief:
+        specs.append(
+            ParagraphSpec(
+                payload.brief,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                alignment=PP_ALIGN.CENTER,
+                max_lines=BRIEF_MAX_LINES,
+            )
         )
-        ShapeBuilder.add_styled_textbox(
+    ShapeBuilder.add_table(
+        slide,
+        frame_box,
+        ((TableCell(specs, WIP_CELL_STYLE),),),
+        col_widths=(frame_box.width,),
+        row_heights=(frame_box.height,),
+    )
+    if caption_box is not None and payload.caption:
+        ShapeBuilder.add_textbox(
             slide,
             caption_box,
-            f"※ {payload.caption}",
-            max_pt=9.5,
-            min_pt=8.0,
-            color_key="text_muted",
-            alignment=PP_ALIGN.LEFT,
+            ParagraphSpec(
+                payload.caption,
+                SlideMaster.FONT_PT_LABEL,
+                "text_dark",
+                bold=True,
+                alignment=PP_ALIGN.LEFT,
+                max_lines=1,
+            ),
         )

@@ -1,0 +1,37 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+STAGED="$(git diff --cached --name-only)"
+case "$STAGED" in
+  *src/slide_engine/*|*examples/*|*artifacts/AI_SLIDE_RULES.md*|*artifacts/ai_slide_rules.json*|*README.md*)
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+run_devtools() {
+  if [ -f ".venv/Scripts/python.exe" ] && ".venv/Scripts/python.exe" -c "import slide_engine" >/dev/null 2>&1; then
+    ".venv/Scripts/python.exe" -m slide_engine.devtools
+  elif [ -f ".venv/bin/python" ] && ".venv/bin/python" -c "import slide_engine" >/dev/null 2>&1; then
+    ".venv/bin/python" -m slide_engine.devtools
+  elif [ -f ".venv/pyvenv.cfg" ] && command -v wsl.exe >/dev/null 2>&1; then
+    wsl.exe .venv/bin/python -m slide_engine.devtools
+  elif [ -f ".venv/pyvenv.cfg" ] && [ -x "/c/Windows/System32/wsl.exe" ]; then
+    /c/Windows/System32/wsl.exe .venv/bin/python -m slide_engine.devtools
+  elif command -v python3 >/dev/null 2>&1 && python3 -c "import slide_engine" >/dev/null 2>&1; then
+    python3 -m slide_engine.devtools
+  elif command -v python >/dev/null 2>&1 && python -c "import slide_engine" >/dev/null 2>&1; then
+    python -m slide_engine.devtools
+  else
+    echo "[pre-commit] Error: Python environment with slide_engine not found." >&2
+    exit 1
+  fi
+}
+
+echo "[pre-commit] Synchronizing derived template files via slide_engine.devtools..."
+run_devtools
+git add artifacts/AI_SLIDE_RULES.md artifacts/ai_slide_rules.json examples/sample_deck.json README.md

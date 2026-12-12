@@ -1,320 +1,3932 @@
 {
-  "theme_name": "corporate_blue",
   "slides": [
     {
       "template_id": "CORE-01",
-      "title": "表紙",
+      "notes": "冒頭挨拶：本日はFY26-FY28の中期DX投資決裁案として、6基幹システムの統合データ・AI基盤刷新計画をご提案します。\n決裁依頼：初期投資8.0億円の承認と今期Q2からの横断PMO発足を本日ご判断いただきたいと存じます。",
       "payload": {
-        "title": "次世代エンタープライズDX戦略ロードマップ",
-        "subtitle": "データ統合基盤・AIエージェントオーケストレーション構想",
-        "presenter": "DX推進部 / IT戦略推進タスクフォース",
-        "date_str": "2026年10月"
+        "title": "次世代統合データ・AI基盤刷新計画",
+        "subtitle": "FY26-FY28 中期DX投資決裁案",
+        "presenter": "デジタル変革推進本部・経営企画部",
+        "date_str": "2026年11月25日  経営会議資料 Ver.1.0 [CORE-01]",
+        "confidentiality": "社外秘 / CONFIDENTIAL"
+      }
+    },
+    {
+      "template_id": "CORE-01",
+      "payload": {
+        "title": "全社データ基盤刷新 部門別説明資料",
+        "subtitle": "先行CRM移行と業務標準化の手引き",
+        "presenter": "全社DX推進PMO事務局 [CORE-01]"
+      }
+    },
+    {
+      "template_id": "CORE-01",
+      "payload": {
+        "title": "基盤アーキテクチャ技術審査分科会",
+        "date_str": "2026年11月25日  第3回審査会 [CORE-01]",
+        "confidentiality": "関係者限り / INTERNAL"
+      }
+    },
+    {
+      "template_id": "CORE-01",
+      "payload": {
+        "title": "付録：移行リスク管理・運用規定集 [CORE-01]"
       }
     },
     {
       "template_id": "CORE-02",
-      "title": "アジェンダ",
-      "subtitle": "AGENDA & ROADMAP",
+      "title": "エグゼクティブサマリー：統合基盤刷新の全体像",
+      "lead": "6基幹システムの統合と業務AI展開により、初期投資8.0億円を1.4年で回収し、3年累計26.0億円の利益改善を実現する。",
+      "footnote": "出典：デジタル変革推進本部・財務統括部 投資採算試算（2026年11月） [CORE-02]",
       "payload": {
         "items": [
           {
             "number": "01",
-            "title": "DX推進を取り巻く現況と構造的課題",
-            "description": "レガシーシステム制約とデータサイロ化の分析",
-            "is_active": false
+            "title": "現状課題：データ分断が年12億円の機会損失を発生",
+            "description": "事業部別サイロ化により経営集計が平均3週間遅延し迅速な判断を阻害",
+            "impact": "-12億円",
+            "impact_label": "年間機会損失額"
           },
           {
             "number": "02",
-            "title": "全社データプラットフォーム基盤アーキテクチャ",
-            "description": "リアルタイム連携とガバナンス統制モデルの確立",
-            "is_active": true
+            "title": "基本戦略：統合クラウド基盤で全社KPIを即時可視化",
+            "description": "6基幹データを共通レイクへ一本化し全拠点の業績指標をリアルタイム化",
+            "impact": "3週→即日",
+            "impact_label": "意思決定速度"
           },
           {
             "number": "03",
-            "title": "AIエージェント群による業務変革パイロット",
-            "description": "定型業務削減と意思決定高度化の実装検証",
-            "is_active": false
+            "title": "重点施策：顧客・供給・財務の3領域を先行カットオーバー",
+            "description": "投資回収の早いCRM基盤から着手し業務AIエージェントを段階展開",
+            "impact": "主要3領域",
+            "impact_label": "先行刷新対象"
           },
           {
             "number": "04",
-            "title": "投資対効果（ROI）および段階的導入計画",
-            "description": "3カ年マイルストーンとリスクマネジメント体制",
-            "is_active": false
+            "title": "投資採算：初期投資8億円に対し3年で26億円を創出",
+            "description": "レガシー保守費40%削減と粗利改善により1.4年での早期回収を見込む",
+            "impact": "+26億円",
+            "impact_label": "3年累計効果"
+          },
+          {
+            "number": "05",
+            "title": "実行体制：18ヶ月・5段階移行と社長直轄PMOの設置",
+            "description": "各事業部の責任者を含む15名横断PMOを設置し今期Q2より設計着手",
+            "impact": "今期Q2",
+            "impact_label": "決裁・着手時期"
           }
         ]
       }
     },
     {
-      "template_id": "CORE-10",
-      "title": "基盤刷新対象システムの比較評価",
-      "subtitle": "SYSTEM EVALUATION",
-      "lead_text": "保守期限および拡張性リスクを総合評価し、基幹ERPおよび情報系データマートを第1期移行対象として選定。",
+      "template_id": "CORE-02",
+      "title": "段階的投資回収：年度別のキャッシュ創出マイルストーン",
+      "lead": "初年度の先行移行で基盤構築を完了し、2年目上期に単月黒字化、3年目には年間14.5億円の定常利益創出へ到達する。",
+      "footnote": "出典：財務統括部 中期キャッシュフロー計画（FY26-FY28） [CORE-02]",
       "payload": {
-        "headers": ["対象領域", "現行基盤", "主要課題", "刷新方針", "優先度"],
-        "rows": [
-          ["基幹ERP", "オンプレミス RDB", "保守期限切れ・リアルタイム性欠如", "クラウドネイティブ移行", "最優先 (S)"],
-          ["情報データマート", "分散個別DB", "データ定義の不整合・サイロ化", "全社レイクハウス統合", "高 (A)"],
-          ["現場点検アプリ", "個別端末スクリプト", "手動転記・バージョン管理不能", "PWA+Web API集約", "中 (B)"],
-          ["帳票出力基盤", "レガシーバッチ", "出力遅延・印刷コスト高止まり", "クラウドPDF自動配信", "中 (B)"]
+        "items": [
+          {
+            "number": "01",
+            "title": "FY26下期：共通レイク構築とCRM先行稼働を開始",
+            "description": "初期投資5.0億円を計上しつつ営業現場の手作業集計を先行削減",
+            "impact": "-2.8億円",
+            "impact_label": "初年度ネット損益"
+          },
+          {
+            "number": "02",
+            "title": "FY27上期：SCM・財務連携完了で投資回収フェーズへ転換",
+            "impact": "1.4年",
+            "impact_label": "投資回収期間"
+          },
+          {
+            "number": "03",
+            "title": "FY27下期：旧オンプレ4系統の停止で保守費を大幅圧縮",
+            "description": "重複ライセンスと夜間バッチ運用を廃止し固定費を構造的に削減",
+            "impact": "-40%削減"
+          },
+          {
+            "number": "04",
+            "title": "FY28通期：AI自律運用と全社定着により利益創出を最大化",
+            "impact": "+14.5億",
+            "impact_label": "年間定常利益"
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-02",
+      "title": "本日の決裁事項：今期Q2着手に向けた3つの承認アジェンダ",
+      "lead": "計画通りの早期回収を実現するため、投資枠8.0億円の承認、横断PMO発足、既存オンプレ改修凍結の3点を決裁願う。 [CORE-02]",
+      "payload": {
+        "items": [
+          {
+            "number": "01",
+            "title": "予算決裁：3ヶ年総額8.0億円の基盤刷新投資枠を設定",
+            "impact": "8.0億円"
+          },
+          {
+            "number": "02",
+            "title": "体制発足：事業部兼務を含む15名規模の社長直轄PMO設置",
+            "impact": "15名体制"
+          },
+          {
+            "number": "03",
+            "title": "投資規律：既存オンプレ環境への新規機能追加を原則凍結",
+            "impact": "即時凍結"
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-03",
+      "title": "変革の4本柱：業務・顧客・基盤・人材の統合アプローチ",
+      "lead": "単なるシステム入替ではなく、顧客接点強化を中核に業務自動化・共通基盤・内製人材育成の4領域を同時推進する。",
+      "footnote": "出典：中期DX推進計画 全体基本構想書（2026年11月） [CORE-03]",
+      "payload": {
+        "pillars": [
+          {
+            "title": "業務プロセスの徹底自動化",
+            "points": [
+              "手作業撤廃：月間1,200時間の部門別手集計を自動連携へ置換",
+              "承認迅速化：電子ワークフロー統一で稟議期間を70%短縮",
+              "標準業務化：事業部固有の例外処理を廃止し全社標準へ統合"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "title": "顧客接点と収益力の強化",
+            "points": [
+              "統合顧客ID：全チャネルの商談・購買履歴をリアルタイム統合",
+              "解約予兆検知：AIスコアリングで年間解約率1.2%水準を維持",
+              "提案高度化：導入効果試算の自動化で大型案件成約率を向上"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "title": "クラウド・AI共通基盤構築",
+            "points": [
+              "レイク一本化：分散する6基幹データを共通クラウド基盤へ集約",
+              "イベント連携：標準API化により夜間バッチ遅延を完全解消",
+              "統制自動化：共通カタログと権限管理で監査対応工数を半減"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "title": "DX人材育成と内製化定着",
+            "points": [
+              "実務リスキリング：全社員研修によりセルフBI活用率80%達成",
+              "内製開発拡大：外注比率を50%から20%へ引き下げ改修を高速化",
+              "KPI連動評価：部門目標へデータ活用定着度を組み込み自走化"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-03",
+      "title": "先行刷新スコープ：高ROIの重点3業務システム領域",
+      "lead": "全6基幹のうち収益インパクトと保守削減効果が大きいCRM・SCM・財務会計の3領域を第1弾スコープとして優先刷新する。",
+      "footnote": "出典：全社DX推進PMO スコープ定義書（FY26） [CORE-03]",
+      "payload": {
+        "pillars": [
+          {
+            "title": "顧客管理・営業支援領域",
+            "points": [
+              "案件一元管理：直販と代理店の商談進捗をリアルタイムで可視化",
+              "クロスセル推進：利用状況データに基づく拡張提案を自動通知"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "title": "供給網・在庫最適化領域",
+            "points": [
+              "需要予測連携：AI予測と発注連携により拠点欠品率を半減",
+              "在庫圧縮：全国4拠点の滞留在庫を可視化し運転資金を改善"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "title": "財務・連結管理会計領域",
+            "points": [
+              "月次早期化：連結業績の確定を15営業日から3営業日へ短縮",
+              "採算可視化：事業・製品別の限界利益を日次ダッシュボード化"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-03",
+      "title": "データガバナンス原則：攻めの民主化と守りの統制の両立",
+      "lead": "現場の迅速なデータ利活用と金融機関水準のセキュリティ統制を共通基盤上で両立させる設計原則を徹底する。 [CORE-03]",
+      "payload": {
+        "pillars": [
+          {
+            "title": "データ利活用の民主化と高速化",
+            "points": [
+              "セルフ分析環境：承認待ちなしで主要KPIを即時集計可能に整備",
+              "AI検証基盤：安全な隔離環境で業務AIプロンプトを迅速に試行"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "title": "ゼロトラストと監査証跡の徹底",
+            "points": [
+              "細粒度アクセス権：役職・案件単位で機密データの参照範囲を制御",
+              "改ざん防止ログ：全クエリとAI推論履歴を監査領域へ自動記録"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "notes": "口頭導入：ここからは第1章として、現行6基幹システムの分断課題と年間12億円の機会損失構造を共有します。\n時間配分：本セクションは約5分で定量根拠を確認し、次章の統合アーキテクチャ設計へ進みます。",
+      "payload": {
+        "section_number": "SECTION 01",
+        "title": "現状課題とデータ分断の構造分析",
+        "subtitle": "6基幹サイロ化が招く意思決定遅延と保守コスト肥大の定量検証 [CORE-04]",
+        "agenda_items": [
+          {
+            "number": "01",
+            "title": "現状課題とデータ分断の構造分析",
+            "is_current": true
+          },
+          {
+            "number": "02",
+            "title": "統合データ・AI基盤の設計方針",
+            "is_current": false
+          },
+          {
+            "number": "03",
+            "title": "事業領域別の成長計画と収益構造",
+            "is_current": false
+          },
+          {
+            "number": "04",
+            "title": "18ヶ月段階移行ロードマップ",
+            "is_current": false
+          },
+          {
+            "number": "05",
+            "title": "投資採算・キャッシュ創出計画",
+            "is_current": false
+          },
+          {
+            "number": "06",
+            "title": "推進体制と今期Q2決裁事項",
+            "is_current": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "notes": "全体案内：本日は全5章構成で、現状課題から投資回収計画・今期Q2の決裁事項まで順に説明します。",
+      "payload": {
+        "section_number": "AGENDA",
+        "title": "本日のご説明アジェンダ",
+        "subtitle": "FY26-FY28 次世代統合データ・AI基盤刷新計画 経営会議資料 [CORE-04]",
+        "agenda_items": [
+          {
+            "number": "01",
+            "title": "現状課題とデータ分断の構造分析",
+            "is_current": false
+          },
+          {
+            "number": "02",
+            "title": "統合データ・AI基盤の設計方針",
+            "is_current": false
+          },
+          {
+            "number": "03",
+            "title": "事業領域別の成長計画と収益構造",
+            "is_current": false
+          },
+          {
+            "number": "04",
+            "title": "18ヶ月段階移行ロードマップ",
+            "is_current": false
+          },
+          {
+            "number": "05",
+            "title": "投資採算と今期Q2決裁事項",
+            "is_current": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "payload": {
+        "section_number": "02",
+        "title": "実行計画とガバナンス体制 [CORE-04]",
+        "agenda_items": [
+          {
+            "number": "01",
+            "title": "現状評価と投資妥当性の確認",
+            "is_current": false
+          },
+          {
+            "number": "02",
+            "title": "実行計画とガバナンス体制",
+            "is_current": true
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-04",
+      "payload": {
+        "section_number": "APPENDIX",
+        "title": "補足資料：システム別移行要件と詳細試算",
+        "subtitle": "個別業務システムの停止時期・検証基準・感度分析データ一覧 [CORE-04]"
+      }
+    },
+    {
+      "template_id": "CORE-10",
+      "title": "次期基盤アーキテクチャ4案の多角比較評価",
+      "lead": "業務適合率95%と3年累計効果+26億円を両立するC案（統合クラウド＋内製ハイブリッド）を最優先案として推奨する。",
+      "footnote": "出典：アーキテクチャ選定委員会 評価シート（2026年11月） [CORE-10]",
+      "takeaway": "決裁方針：C案を採択し、初期投資8.0億円のうち初年度設計・先行構築枠5.0億円の執行を今期Q2より開始する。",
+      "payload": {
+        "unit": "億円、適合度は推計",
+        "headers": [
+          "評価観点",
+          "A案 (現行延長)",
+          "B案 (部分改修)",
+          "C案 (統合刷新)",
+          "D案 (全面SaaS)"
         ],
-        "highlight_row_index": 0
+        "rows": [
+          [
+            "3年初期投資",
+            "2.5",
+            "5.2",
+            "8.0 ★",
+            "6.4"
+          ],
+          [
+            "移行期間",
+            "なし",
+            "約9ヶ月",
+            "18ヶ月",
+            "15ヶ月"
+          ],
+          [
+            "業務適合度",
+            "低 (適合55%)",
+            "中 (適合75%)",
+            "高 (適合95%)",
+            "中 (適合70%)"
+          ],
+          [
+            "年間保守費",
+            "3.8 /年",
+            "3.1 /年",
+            "2.1 /年",
+            "3.4 /年"
+          ],
+          [
+            "総合判定",
+            "▲ 課題残存",
+            "○ 効果限定",
+            "◎ 最推奨案",
+            "△ 連携制約"
+          ]
+        ],
+        "has_row_header": true,
+        "highlight_col_index": 3,
+        "col_alignments": [
+          "left",
+          "center",
+          "center",
+          "center",
+          "center"
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-10",
+      "title": "対象システム領域別の投資配分と年間効果試算",
+      "lead": "顧客管理（CRM）は投資2.4億円に対し年間効果11.0億円と投資効率が最も高く、第1弾カットオーバー対象とする。",
+      "footnote": "出典：経営企画部・IT基盤部 領域別ROI試算表（FY26-FY28） [CORE-10]",
+      "payload": {
+        "unit": "億円",
+        "headers": [
+          "対象システム領域",
+          "投資額",
+          "年間効果",
+          "主な効果創出内容"
+        ],
+        "rows": [
+          [
+            "顧客管理 (CRM)",
+            "2.4",
+            "11.0",
+            "統合IDで成約率向上"
+          ],
+          [
+            "供給・在庫 (SCM)",
+            "2.2",
+            "7.5",
+            "需要予測で欠品圧縮"
+          ],
+          [
+            "財務・管理会計",
+            "1.8",
+            "4.8",
+            "手集計工数を撤廃"
+          ],
+          [
+            "人事・共通基盤",
+            "1.6",
+            "2.7",
+            "保守ライセンス削減"
+          ]
+        ],
+        "has_row_header": false,
+        "highlight_row_index": 0,
+        "col_alignments": [
+          "left",
+          "right",
+          "right",
+          "left"
+        ],
+        "col_widths": [
+          3,
+          2,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-10",
+      "title": "移行リスク管理台帳：3大想定リスクと予防統制策",
+      "lead": "並行稼働リハーサルと自動データ突合を設計段階から組み込み、本番切替時の業務停止リスクを極小化する。",
+      "footnote": "出典：全社DX推進PMO リスク管理規程（2026年11月） [CORE-10]",
+      "payload": {
+        "headers": [
+          "リスク区分",
+          "影響度",
+          "予防コントロール方針"
+        ],
+        "rows": [
+          [
+            "移行工程の遅延",
+            "高",
+            "段階切替と週次ゲート管理"
+          ],
+          [
+            "データ整合不備",
+            "中",
+            "自動名寄せと日次突合検証"
+          ],
+          [
+            "現場定着の遅れ",
+            "中",
+            "部門推進役と手順書の整備"
+          ]
+        ],
+        "has_row_header": true,
+        "col_alignments": [
+          "left",
+          "center",
+          "left"
+        ],
+        "col_widths": [
+          1,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-10",
+      "title": "ガバナンス権限表：投資変更時の決裁・エスカレーション基準",
+      "lead": "機動的な開発推進と予算規律を両立するため、金額規模に応じた2段階の迅速決裁ルールを運用する。 [CORE-10]",
+      "payload": {
+        "unit": "百万円",
+        "headers": [
+          "変更区分",
+          "決裁権限者"
+        ],
+        "rows": [
+          [
+            "仕様調整 (20未満)",
+            "横断PMO室長 専決"
+          ],
+          [
+            "増額変更 (20以上)",
+            "経営会議 臨時決裁"
+          ]
+        ],
+        "has_row_header": true
+      }
+    },
+    {
+      "template_id": "CORE-10",
+      "title": "投資凍結ルール：既存オンプレ改修を例外承認する3要件",
+      "lead": "二重投資を防止するため既存環境への機能追加は原則凍結し、以下3要件のいずれかに該当する場合のみ例外審査する。 [CORE-10]",
+      "payload": {
+        "headers": [
+          "既存オンプレミス例外改修の承認要件"
+        ],
+        "rows": [
+          [
+            "法令対応：法改正に伴う今年度必須の改修"
+          ],
+          [
+            "脆弱性対策：緊急セキュリティパッチ適用"
+          ],
+          [
+            "重大障害：業務停止を防ぐ暫定復旧対応"
+          ]
+        ],
+        "has_row_header": true
       }
     },
     {
       "template_id": "CORE-20",
-      "title": "データプラットフォーム展開プロセス",
-      "subtitle": "IMPLEMENTATION PHASES",
-      "lead_text": "全4フェーズに分割し、PoCによる検証を経て全社横断展開を実施する。",
+      "title": "推進プロセス：18ヶ月・5フェーズの段階的移行手順",
+      "lead": "第3段階の「構築・先行移行」を最重要関門に設定し、移行リハーサルと切戻し検証を経て安全に本番稼働させる。",
+      "footnote": "出典：全社DX推進PMO マスター移行計画書（2026年11月） [CORE-20]",
       "payload": {
         "steps": [
           {
-            "step_number": 1,
-            "title": "要件定義・PoC",
-            "description": "パイロット部門を対象としたデータ抽出プロトタイプ検証"
+            "title": "現状棚卸・要件",
+            "period": "1〜2ヶ月目",
+            "sub_heading": "業務可視化書",
+            "is_highlighted": false,
+            "points": [
+              "業務棚卸：6基幹システムのデータ連携経路を特定",
+              "無駄削減：重複帳票と不要夜間バッチを3割廃止",
+              "要件確定：全社共通KPI定義を経営会議で合意"
+            ]
           },
           {
-            "step_number": 2,
-            "title": "基盤構築",
-            "description": "クラウド基盤・セキュリティ暗号化・IAM統合認証の整備"
+            "title": "共通基盤設計",
+            "period": "3〜5ヶ月目",
+            "sub_heading": "基本設計書",
+            "is_highlighted": false,
+            "points": [
+              "モデル統一：顧客・製品マスタの標準スキーマ設計",
+              "API設計：イベント駆動連携基盤の標準仕様策定",
+              "統制設計：ゼロトラスト権限と監査証跡の実装設計"
+            ]
           },
           {
-            "step_number": 3,
-            "title": "パイロット展開",
-            "description": "主要2事業部への先行リリースおよび運用負荷モニタリング"
+            "title": "構築・先行移行",
+            "period": "6〜10ヶ月目",
+            "sub_heading": "移行判定書",
+            "is_highlighted": true,
+            "points": [
+              "関門審査：本番切替判定会議での品質・性能承認",
+              "先行稼働：CRM領域のクラウド移行と本番切替完了",
+              "安全担保：並行稼働検証と即時切戻し訓練の実施"
+            ]
           },
           {
-            "step_number": 4,
-            "title": "全社横断展開",
-            "description": "全事業部への段階的展開とレガシーシステムの完全廃止"
+            "title": "全社展開・AI化",
+            "period": "11〜14ヶ月目",
+            "sub_heading": "展開完了報告",
+            "is_highlighted": false,
+            "points": [
+              "領域拡大：SCM・財務領域を共通基盤へ順次統合",
+              "AI展開：営業・照会業務へAIエージェントを実装",
+              "現場教育：全4拠点での実務研修と手順書の定着"
+            ]
+          },
+          {
+            "title": "旧系停止・自走",
+            "period": "15〜18ヶ月目",
+            "sub_heading": "効果検証報告",
+            "is_highlighted": false,
+            "points": [
+              "資産縮退：旧オンプレ4系統を完全停止し保守削減",
+              "内製移管：運用・改善を社内専任チームへ完全移管",
+              "効果測定：年間コスト40%削減とROI達成を検証"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-20",
+      "title": "四半期ガバナンス：PMO進捗・投資対効果の統制サイクル",
+      "lead": "四半期ごとに効果測定と次期投資枠の解放判定を連動させ、計画遅延やコスト超過を早期に是正する。",
+      "footnote": "出典：経営企画部 DX投資ガバナンス運用細則（FY26） [CORE-20]",
+      "payload": {
+        "steps": [
+          {
+            "title": "KPI実績集計",
+            "period": "各期 第1週",
+            "sub_heading": "月次実績表",
+            "is_highlighted": false,
+            "points": [
+              "自動計測：工数削減と利用率をダッシュボード集計",
+              "差異分析：計画未達項目のボトルネック要因を特定"
+            ]
+          },
+          {
+            "title": "部門ヒアリング",
+            "is_highlighted": false,
+            "points": [
+              "現場検証：利用部門の定着課題と改修要望を聴取",
+              "優先順位：高ROI改善バックログへの組替を実施"
+            ]
+          },
+          {
+            "title": "投資ゲート審査",
+            "period": "各期 第3週",
+            "sub_heading": "ゲート判定書",
+            "is_highlighted": true,
+            "points": [
+              "継続判定：KPI達成度を基準に次期予算枠を解放",
+              "是正指示：遅延領域へPMO専任要員を機動的に増強"
+            ]
+          },
+          {
+            "title": "全社方針通達",
+            "period": "各期 最終週",
+            "is_highlighted": false,
+            "points": [
+              "計画更新：改訂ロードマップを全事業部へ即時共有",
+              "横展開：先行拠点の成功手順を他拠点へ標準適用"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-20",
+      "title": "データ移行手順：マスタ名寄せと品質クレンジングの3段階",
+      "lead": "初期段階でコード体系の揺れを徹底排除し、共通データレイク投入後の集計不整合ゼロを担保する。 [CORE-20]",
+      "payload": {
+        "steps": [
+          {
+            "title": "重複・欠損の抽出",
+            "period": "移行2ヶ月前",
+            "is_highlighted": true,
+            "points": [
+              "名寄せ検査：法人番号を軸に重複顧客マスタを特定",
+              "欠損検知：必須属性の空白レコードを自動リスト化"
+            ]
+          },
+          {
+            "title": "標準コード変換",
+            "period": "移行1ヶ月前",
+            "is_highlighted": false,
+            "points": [
+              "辞書整備：事業部別コードを全社統一マスタへ変換",
+              "自動補正：変換ルールに基づく一括クレンジング実行"
+            ]
+          },
+          {
+            "title": "並行突合・確定",
+            "period": "切替直前週",
+            "is_highlighted": false,
+            "points": [
+              "全件突合：新旧環境の集計値一致を1円単位で検証",
+              "本番凍結：切替48時間前に旧マスタ更新をロック"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-20",
+      "title": "緊急時コンティンジェンシー：本番切替と即時切戻し判定",
+      "lead": "切替当日の重大障害発生時には2時間以内に旧環境へ安全に切り戻し、翌営業日の業務影響を完全に遮断する。 [CORE-20]",
+      "payload": {
+        "steps": [
+          {
+            "title": "本番稼働ヘルス検証",
+            "is_highlighted": false,
+            "points": [
+              "疎通確認：主要API応答と認証基盤の正常稼働を確認",
+              "初動監視：切替後2時間のトランザクションエラー監視"
+            ]
+          },
+          {
+            "title": "継続稼働・切戻判定",
+            "is_highlighted": false,
+            "points": [
+              "稼働宣言：基準クリア時にPMO室長が本番移行を確定",
+              "即時復旧：閾値超過時は待機系へ自動フェイルバック"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "3ヶ年統合ロードマップ（FY26上期〜FY28下期）",
+      "lead": "FY26下期からの共通クラウド基盤構築と業務アプリ段階移行をクリティカルパスとし、5領域を同期推進する。",
+      "footnote": "出典：中期DX推進計画 マスタースケジュール（2026年11月） [CORE-25]",
+      "payload": {
+        "track_header": "領域 / 部門",
+        "highlight_legend": "重点施策・クリティカルパス",
+        "periods": [
+          "FY26上期",
+          "FY26下期",
+          "FY27上期",
+          "FY27下期",
+          "FY28上期",
+          "FY28下期"
+        ],
+        "tracks": [
+          {
+            "name": "共通データ基盤",
+            "subtitle": "IT基盤部",
+            "items": [
+              {
+                "label": "要件・設計",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "統合レイク構築・移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": true
+              },
+              {
+                "label": "自律運用最適化",
+                "start_period": 5,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "データ統制整備",
+            "subtitle": "データ推進室",
+            "items": [
+              {
+                "label": "標準規約策定",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "全社カタログ展開",
+                "start_period": 3,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "基幹業務アプリ",
+            "subtitle": "業務システム部",
+            "items": [
+              {
+                "label": "現行棚卸",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "標準API連携開発",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "段階カットオーバー",
+                "start_period": 4,
+                "end_period": 6,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "業務AI活用基盤",
+            "subtitle": "AI推進室",
+            "items": [
+              {
+                "label": "CRM領域PoC",
+                "start_period": 2,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "業務AI全社展開",
+                "start_period": 3,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "人材育成・PMO",
+            "subtitle": "人事・PMO室",
+            "items": [
+              {
+                "label": "PMO発足",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "育成計画策定",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "内製化研修展開",
+                "start_period": 4,
+                "end_period": 5,
+                "is_highlighted": false
+              },
+              {
+                "label": "自走定着",
+                "start_period": 6,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "基本設計承認",
+            "period": 2
+          },
+          {
+            "label": "先行移行判定",
+            "period": 4
+          },
+          {
+            "label": "旧系完全停止",
+            "period": 6
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "FY26年度 四半期実行計画：CRM先行移行と関門スケジュール",
+      "lead": "初年度はQ1の設計確定後、Q2〜Q4でCRM基盤の先行構築と本番稼働を完遂し、早期の成功モデルを確立する。",
+      "footnote": "出典：全社DX推進PMO 初年度詳細工程表（FY26） [CORE-25]",
+      "payload": {
+        "periods": [
+          "FY26 Q1",
+          "FY26 Q2",
+          "FY26 Q3",
+          "FY26 Q4"
+        ],
+        "tracks": [
+          {
+            "name": "CRM先行刷新",
+            "subtitle": "営業システム課",
+            "items": [
+              {
+                "label": "要件定義",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "CRM基盤構築・移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "営業業務標準化",
+            "items": [
+              {
+                "label": "商談定義統一",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "新フロー運用展開",
+                "start_period": 3,
+                "end_period": 4,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "現場定着支援",
+            "items": [
+              {
+                "label": "手順書作成",
+                "start_period": 2,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "全国4拠点研修",
+                "start_period": 3,
+                "end_period": 4,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "投資枠決裁",
+            "period": 1
+          },
+          {
+            "label": "設計確定",
+            "period": 2
+          },
+          {
+            "label": "CRM本番稼働",
+            "period": 4
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "初期90日スプリント計画：横断PMO立ち上げと凍結徹底",
+      "lead": "決裁後3ヶ月間でPMO体制発足と既存オンプレ改修の棚卸凍結を完了させ、第2四半期からの本格開発に備える。 [CORE-25]",
+      "payload": {
+        "periods": [
+          "1ヶ月目",
+          "2ヶ月目",
+          "3ヶ月目"
+        ],
+        "tracks": [
+          {
+            "name": "横断PMO運営",
+            "items": [
+              {
+                "label": "要員招集・規程",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "6基幹棚卸・凍結",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "技術検証チーム",
+            "items": [
+              {
+                "label": "検証環境構築",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "接続PoC完了",
+                "start_period": 3,
+                "end_period": 3,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "旧オンプレミス資産の段階的並行稼働・計画停止スケジュール",
+      "lead": "新基盤の本番安定化を確認しながら5半期かけて旧4系統を順次停止し、保守契約の違約金と業務リスクを回避する。",
+      "footnote": "出典：IT基盤部 レガシー資産縮退計画（FY26下期〜FY28下期） [CORE-25]",
+      "payload": {
+        "track_header": "旧システム群",
+        "periods": [
+          "26下期",
+          "27上期",
+          "27下期",
+          "28上期",
+          "28下期"
+        ],
+        "tracks": [
+          {
+            "name": "旧営業支援DB",
+            "subtitle": "第1弾停止",
+            "items": [
+              {
+                "label": "並行稼働",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "完全停止・保管",
+                "start_period": 3,
+                "end_period": 3,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "旧在庫管理系",
+            "subtitle": "第2弾停止",
+            "items": [
+              {
+                "label": "現行維持",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "並行検証",
+                "start_period": 3,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "完全停止",
+                "start_period": 4,
+                "end_period": 4,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "旧連結集計系",
+            "subtitle": "第3弾停止",
+            "items": [
+              {
+                "label": "現行維持",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "決算並行突合",
+                "start_period": 3,
+                "end_period": 4,
+                "is_highlighted": false
+              },
+              {
+                "label": "完全停止",
+                "start_period": 5,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "旧認証サーバ",
+            "subtitle": "最終統合",
+            "items": [
+              {
+                "label": "SSO段階移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": false
+              },
+              {
+                "label": "物理撤去",
+                "start_period": 5,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "CRM旧系停止",
+            "period": 3
+          },
+          {
+            "label": "オンプレ全廃",
+            "period": 5
           }
         ]
       }
     },
     {
       "template_id": "CORE-30",
-      "title": "年間処理工数の推移と削減予測",
-      "subtitle": "WORKLOAD REDUCTION FORECAST",
-      "lead_text": "自動化基盤導入により、2028年度末までに年間約45,000時間の定型業務工数を削減見込み。",
+      "title": "事業領域別の連結売上推移と中期成長計画（FY23〜FY28）",
+      "lead": "統合基盤を軸にクラウド事業がFY28に320億円へ拡大し、全社売上620億円（FY25比+44%）の成長を牽引する。",
+      "footnote": "出典：経営企画部 中期事業ポートフォリオ試算（FY23実績〜FY28計画） [CORE-30]",
+      "takeaway": "資源配分：新規開発投資の7割をクラウド基盤とAI支援へ集中し、成長領域の拡大速度を最大化する。",
       "payload": {
-        "chart_type": "column",
-        "categories": ["2025年", "2026年(予)", "2027年(予)", "2028年(予)"],
+        "subtitle": "セグメント別売上高推移（FY23〜FY28）",
+        "unit": "億円",
+        "categories": [
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
         "series": [
           {
-            "name": "手作業工数 (時間)",
-            "values": [95000.0, 82000.0, 61000.0, 50000.0]
+            "name": "クラウド基盤",
+            "values": [
+              120.0,
+              152.0,
+              185.0,
+              224.5,
+              268.0,
+              320.0
+            ]
           },
           {
-            "name": "自動化工数 (時間)",
-            "values": [5000.0, 18000.0, 39000.0, 50000.0]
+            "name": "AI業務支援",
+            "values": [
+              28.0,
+              42.0,
+              60.0,
+              86.0,
+              118.0,
+              155.0
+            ]
+          },
+          {
+            "name": "データ連携",
+            "values": [
+              92.0,
+              96.0,
+              95.0,
+              98.0,
+              94.0,
+              90.0
+            ]
+          },
+          {
+            "name": "旧系保守他",
+            "values": [
+              120.0,
+              110.0,
+              90.0,
+              74.0,
+              60.0,
+              55.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "none"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "拠点別の売上成長計画：国内4拠点と海外展開の並列比較",
+      "lead": "国内は首都圏がFY28に265億円へ伸長し、海外拠点も共通基盤の横展開により北米中心に倍増を見込む。",
+      "footnote": "出典：営業統括部・グローバル推進室 拠点別売上計画（FY25〜FY28） [CORE-30×CORE-30 50:50]",
+      "takeaway": "展開順序：FY26に国内首都圏で標準モデルを確立し、FY27上期より海外主要拠点へ同一基盤を展開する。",
+      "payload": {
+        "subtitle": "国内拠点別売上",
+        "unit": "億円",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "首都圏",
+            "values": [
+              182.0,
+              205.5,
+              234.0,
+              265.0
+            ]
+          },
+          {
+            "name": "関西圏",
+            "values": [
+              104.0,
+              116.0,
+              128.5,
+              142.0
+            ]
+          },
+          {
+            "name": "中部圏",
+            "values": [
+              62.0,
+              68.5,
+              76.0,
+              85.0
+            ]
+          },
+          {
+            "name": "九州他",
+            "values": [
+              42.0,
+              46.5,
+              51.5,
+              58.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-30",
+      "right_payload": {
+        "subtitle": "海外地域別売上",
+        "unit": "億円",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "北米",
+            "values": [
+              18.0,
+              22.0,
+              27.5,
+              36.0
+            ]
+          },
+          {
+            "name": "欧州",
+            "values": [
+              11.0,
+              12.5,
+              15.0,
+              19.0
+            ]
+          },
+          {
+            "name": "アジア",
+            "values": [
+              8.0,
+              9.0,
+              11.0,
+              15.0
+            ]
+          },
+          {
+            "name": "その他",
+            "values": [
+              3.0,
+              2.5,
+              3.0,
+              4.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "四半期別の共通基盤連携済みシステム数の拡大計画",
+      "lead": "段階移行の進捗に伴い、FY27 Q4には全24業務システムの統合レイク接続を完了しデータ分断を解消する。",
+      "footnote": "出典：IT基盤部 システム統合マイルストーン（FY26 Q3〜FY27 Q4） [CORE-30]",
+      "payload": {
+        "unit": "系統",
+        "categories": [
+          "26Q3",
+          "26Q4",
+          "27Q1",
+          "27Q2",
+          "27Q3",
+          "27Q4"
+        ],
+        "series": [
+          {
+            "name": "統合完了数",
+            "values": [
+              3.0,
+              6.0,
+              11.0,
+              16.0,
+              20.0,
+              24.0
+            ]
+          }
+        ],
+        "highlight_category_index": 5,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "基盤刷新プロジェクトの単年度ネット損益インパクト推移",
+      "lead": "初年度FY26は初期構築費により-2.8億円となるが、FY27に+14.3億円へ黒字転換し3年累計+26.0億円を達成する。",
+      "footnote": "出典：財務統括部 DX投資損益シミュレーション（初期投資・減価償却控除後） [CORE-30]",
+      "payload": {
+        "unit": "億円",
+        "categories": [
+          "FY26上期",
+          "FY26下期",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "単年損益効果",
+            "values": [
+              -1.8,
+              -1.0,
+              14.3,
+              14.5
+            ]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "3ヶ年IT予算配分の推移：保守から成長開発への構造転換",
+      "lead": "旧系保守費をFY26の3.8億円からFY28の2.1億円へ削減し、創出した原資をクラウドとAI開発へ再配分する。",
+      "footnote": "出典：情報システム部 年度別IT予算編成計画（FY26〜FY28） [CORE-30]",
+      "payload": {
+        "unit": "億円",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              2.8,
+              3.2,
+              3.5
+            ]
+          },
+          {
+            "name": "AI業務実装",
+            "values": [
+              1.4,
+              2.1,
+              2.8
+            ]
+          },
+          {
+            "name": "データ統制",
+            "values": [
+              1.0,
+              1.1,
+              1.2
+            ]
+          },
+          {
+            "name": "旧系保守運用",
+            "values": [
+              3.8,
+              2.9,
+              2.1
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "保守費削減と新規開発投資の逆転プロセスおよび推進施策",
+      "lead": "FY27下期の旧系停止を境に成長投資額が保守運用費を上回り、攻めのIT投資比率65%超の体質へ転換する。",
+      "footnote": "出典：財務統括部・DX推進PMO 半期別IT支出計画 [CORE-30×CORE-90 60:40]",
+      "payload": {
+        "subtitle": "成長投資 vs 保守運用費",
+        "unit": "億円",
+        "categories": [
+          "26下期",
+          "27上期",
+          "27下期",
+          "28上期"
+        ],
+        "series": [
+          {
+            "name": "成長投資",
+            "values": [
+              2.1,
+              2.6,
+              3.2,
+              3.6
+            ]
+          },
+          {
+            "name": "保守運用",
+            "values": [
+              1.9,
+              1.6,
+              1.3,
+              1.0
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "固定費削減：旧4系統の計画停止",
+            "points": [
+              "保守解約：重複DB廃止で年1.7億円を削減",
+              "監視自動化：夜間有人運用を完全撤廃"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "成長再投資：高ROI領域へ還流",
+            "points": [
+              "AI実装：営業・照会自動化へ重点配分",
+              "内製強化：社内アーキテクトを育成"
+            ],
+            "is_highlighted": false
           }
         ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "夜間集計からイベント連携への移行によるデータ反映時間短縮",
+      "lead": "現行の平均14.50時間を要していた全社在庫・売上集計を0.25時間（15分以内）へ98%短縮する（単位：時間）。 [CORE-30]",
+      "payload": {
+        "categories": [
+          "現行バッチ基盤",
+          "新統合レイク基盤"
+        ],
+        "series": [
+          {
+            "name": "集計反映時間",
+            "values": [
+              14.5,
+              0.25
+            ]
+          }
+        ],
+        "highlight_category_index": 1,
+        "data_label_mode": "all",
+        "decimal_places": 2
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "主要6業務プロセスにおける自動化率の現状と刷新後目標",
+      "lead": "全6業務で自動化率を倍増以上へ引き上げ、特に経営実績集計は85.0%まで自動化し月間1,200時間を創出する。",
+      "footnote": "出典：業務改革推進室 業務棚卸・自動化目標試算（FY26→FY28） [CORE-31]",
+      "takeaway": "優先着手：手作業負荷が最大の経営実績集計と顧客名寄せから標準API化を先行し、初年度に半数の工数を削減する。",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "経営実績・予実集計",
+          "顧客マスタ名寄せ",
+          "見積・契約承認処理",
+          "在庫引当・補充発注",
+          "月次連結決算突合",
+          "監査証跡レポート作成"
+        ],
+        "series": [
+          {
+            "name": "FY28刷新後目標",
+            "values": [
+              85.0,
+              80.0,
+              76.5,
+              72.0,
+              68.5,
+              65.0
+            ]
+          },
+          {
+            "name": "FY26現行水準",
+            "values": [
+              22.0,
+              28.5,
+              35.0,
+              38.0,
+              31.0,
+              25.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "部門別のセルフBI活用率とAI業務適用率の定着目標比較",
+      "lead": "先行導入する営業本部とSCM本部で活用率80%超を目標とし、全社平均を大きく牽引するベンチマークとする。",
+      "footnote": "出典：全社DX推進PMO 部門別定着KPI目標（FY27末時点） [CORE-31×CORE-31 50:50]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "営業本部",
+          "SCM本部",
+          "財務統括",
+          "人事総務",
+          "生産技術"
+        ],
+        "series": [
+          {
+            "name": "BI活用目標",
+            "values": [
+              88.0,
+              82.5,
+              79.0,
+              72.0,
+              68.5
+            ]
+          },
+          {
+            "name": "現行活用率",
+            "values": [
+              34.0,
+              29.5,
+              38.0,
+              22.0,
+              19.5
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-31",
+      "right_payload": {
+        "unit": "%",
+        "categories": [
+          "営業本部",
+          "SCM本部",
+          "財務統括",
+          "人事総務",
+          "生産技術"
+        ],
+        "series": [
+          {
+            "name": "AI適用目標",
+            "values": [
+              78.0,
+              70.5,
+              65.0,
+              60.0,
+              54.0
+            ]
+          },
+          {
+            "name": "現行適用率",
+            "values": [
+              18.0,
+              12.0,
+              15.0,
+              10.5,
+              8.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "システム領域別の年間運用コスト増減率試算（FY26比）",
+      "lead": "旧4系統の廃止により最大48.5%のコスト削減を実現。AI基盤のみ機能拡充に伴い+12.0%の計画増となる。",
+      "footnote": "出典：IT基盤部・財務統括部 保守運用費見直し試算（FY28時点） [CORE-31]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "AI推論基盤",
+          "共通認証系",
+          "財務会計系",
+          "在庫管理系",
+          "旧営業DB系"
+        ],
+        "series": [
+          {
+            "name": "運用費増減率",
+            "values": [
+              12.0,
+              -18.5,
+              -32.0,
+              -41.0,
+              -48.5
+            ]
+          }
+        ],
+        "highlight_category_index": 4,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "全国4拠点における基幹API応答SLA達成率の検証結果",
+      "lead": "先行検証環境において全4拠点とも目標基準を上回る99%台後半のSLA達成率を記録し、本番移行基準をクリアした。",
+      "footnote": "出典：IT基盤部 性能負荷試験レポート（FY26 Q1検証） [CORE-31]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "首都圏拠点",
+          "関西圏拠点",
+          "中部圏拠点",
+          "九州・他拠点"
+        ],
+        "series": [
+          {
+            "name": "新基盤実測値",
+            "values": [
+              99.98,
+              99.95,
+              99.92,
+              99.9
+            ]
+          },
+          {
+            "name": "移行承認基準",
+            "values": [
+              99.5,
+              99.5,
+              99.5,
+              99.5
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 2
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "顧客ID統合パイロット拠点と未統合拠点の成約率比較（%）",
+      "lead": "先行パイロット導入チームは成約率38%と未導入群（24%）を14pt上回り、全社展開の定量根拠を実証した。 [CORE-31]",
+      "payload": {
+        "categories": [
+          "ID統合済チーム",
+          "未統合チーム"
+        ],
+        "series": [
+          {
+            "name": "商談成約率",
+            "values": [
+              38.0,
+              24.0
+            ]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "領域別の月間手作業集計時間と自動化による削減アクション",
+      "lead": "営業・在庫の2領域で月間手作業の7割を占めており、共通レイク直結により合計920時間の削減を見込む。",
+      "footnote": "出典：業務改革推進室 月間手作業工数調査（全社計1,200時間） [CORE-31×CORE-90 60:40]",
+      "payload": {
+        "unit": "時間",
+        "categories": [
+          "営業実績集計",
+          "在庫受払突合",
+          "連結管理会計",
+          "購買実績照合"
+        ],
+        "series": [
+          {
+            "name": "現行手作業",
+            "values": [
+              480.0,
+              360.0,
+              220.0,
+              140.0
+            ]
+          },
+          {
+            "name": "刷新後残存",
+            "values": [
+              60.0,
+              50.0,
+              45.0,
+              35.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "営業・在庫：日次API自動連携",
+            "points": [
+              "Excel撤廃：各拠点の手入力転記を全廃",
+              "即時集計：商談・在庫を15分周期で同期"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "創出工数：顧客提案へ再配分",
+            "points": [
+              "訪問拡大：営業1人あたり週3時間を創出",
+              "分析高度化：企画部門は施策立案へ集中"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "基幹システム別のデータ連携遅延時間とボトルネック箇所",
+      "lead": "旧営業DBの夜間バッチ待ちが最大のボトルネックとなっており、CDCリアルタイム複製への置換で解消する。",
+      "footnote": "出典：IT基盤部 現行バッチ処理時間計測（2026年11月） [CORE-31×CORE-50 50:50]",
+      "payload": {
+        "unit": "時間",
+        "categories": [
+          "旧営業支援DB",
+          "旧在庫バッチ",
+          "財務仕訳連携",
+          "調達マスタ系"
+        ],
+        "series": [
+          {
+            "name": "平均遅延時間",
+            "values": [
+              18.5,
+              14.0,
+              8.5,
+              4.0
+            ]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "現行夜間バッチの連鎖遅延フロー図",
+        "brief": "旧営業DBのロック待ちから翌朝集計遅延に至る経路を図示",
+        "caption": "図：夜間バッチ競合箇所とAPI置換ポイント"
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "先行刷新事業部と既存事業部の月次営業利益率推移（FY26）",
+      "lead": "先行PoCを適用したクラウド事業部は3月に黒字転換後12月に18.5%へ伸長し、全社収益改善モデルを実証した。",
+      "footnote": "出典：経営管理部 事業部別月次管理会計データ（FY26 1月〜12月） [CORE-32]",
+      "takeaway": "横展開方針：クラウド事業部で実証した自動見積・解約予兆モデルをFY27上期に全事業部へ標準展開する。",
+      "payload": {
+        "subtitle": "事業部別の月次営業利益率推移",
+        "unit": "%",
+        "categories": [
+          "1月",
+          "2月",
+          "3月",
+          "4月",
+          "5月",
+          "6月",
+          "7月",
+          "8月",
+          "9月",
+          "10月",
+          "11月",
+          "12月"
+        ],
+        "series": [
+          {
+            "name": "クラウド事業",
+            "values": [
+              -2.4,
+              -0.8,
+              2.5,
+              5.4,
+              7.8,
+              9.5,
+              11.2,
+              12.6,
+              14.1,
+              15.8,
+              17.1,
+              18.5
+            ]
+          },
+          {
+            "name": "AI支援事業",
+            "values": [
+              3.0,
+              3.5,
+              4.1,
+              4.8,
+              5.6,
+              6.4,
+              7.2,
+              8.0,
+              8.8,
+              9.6,
+              10.5,
+              11.4
+            ]
+          },
+          {
+            "name": "データ連携",
+            "values": [
+              6.5,
+              6.4,
+              6.6,
+              6.8,
+              7.0,
+              7.2,
+              7.5,
+              7.6,
+              7.8,
+              8.0,
+              8.2,
+              8.4
+            ]
+          },
+          {
+            "name": "旧系受託他",
+            "values": [
+              4.2,
+              4.0,
+              3.8,
+              3.5,
+              3.2,
+              3.0,
+              2.8,
+              2.5,
+              2.3,
+              2.0,
+              1.8,
+              1.5
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "none"
+      }
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "半期別の営業利益率とIT保守費率の構造変化（FY25〜28）",
+      "lead": "統合基盤の本番稼働に伴い全社営業利益率は18.5%へ向上する一方、売上対比のIT保守費率は4.2%まで半減する。",
+      "footnote": "出典：財務統括部 中期損益・ITコスト構造計画（FY25上期〜FY28下期） [CORE-32×CORE-32 50:50]",
+      "payload": {
+        "subtitle": "拠点別の営業利益率推移",
+        "unit": "%",
+        "categories": [
+          "25上",
+          "25下",
+          "26上",
+          "26下",
+          "27上",
+          "27下",
+          "28上",
+          "28下"
+        ],
+        "series": [
+          {
+            "name": "首都圏",
+            "values": [
+              10.2,
+              11.0,
+              12.1,
+              13.5,
+              15.0,
+              16.4,
+              17.6,
+              18.5
+            ]
+          },
+          {
+            "name": "関西圏",
+            "values": [
+              8.5,
+              9.0,
+              9.8,
+              10.6,
+              11.8,
+              12.9,
+              13.8,
+              14.6
+            ]
+          },
+          {
+            "name": "中部圏",
+            "values": [
+              7.2,
+              7.5,
+              8.0,
+              8.6,
+              9.5,
+              10.4,
+              11.2,
+              12.0
+            ]
+          },
+          {
+            "name": "九州他",
+            "values": [
+              5.8,
+              6.1,
+              6.5,
+              7.0,
+              7.8,
+              8.5,
+              9.2,
+              9.8
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-32",
+      "right_payload": {
+        "subtitle": "領域別の売上対比保守費率",
+        "unit": "%",
+        "categories": [
+          "25上",
+          "25下",
+          "26上",
+          "26下",
+          "27上",
+          "27下",
+          "28上",
+          "28下"
+        ],
+        "series": [
+          {
+            "name": "全社計",
+            "values": [
+              8.6,
+              8.4,
+              8.0,
+              7.4,
+              6.5,
+              5.6,
+              4.8,
+              4.2
+            ]
+          },
+          {
+            "name": "営業系",
+            "values": [
+              9.2,
+              8.9,
+              8.1,
+              6.8,
+              5.5,
+              4.6,
+              4.0,
+              3.6
+            ]
+          },
+          {
+            "name": "在庫系",
+            "values": [
+              8.8,
+              8.6,
+              8.4,
+              8.0,
+              7.0,
+              5.9,
+              5.0,
+              4.4
+            ]
+          },
+          {
+            "name": "会計系",
+            "values": [
+              7.8,
+              7.7,
+              7.5,
+              7.2,
+              6.8,
+              6.0,
+              5.2,
+              4.6
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "CRM先行パイロットにおける月次解約率の改善トレンド",
+      "lead": "AI解約予兆アラートの運用開始後、月次解約率は7月の2.8%から12月の1.2%へと半減以下に改善した。",
+      "footnote": "出典：カスタマーサクセス部 先行導入コホート集計（FY26下期） [CORE-32]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "7月",
+          "8月",
+          "9月",
+          "10月",
+          "11月",
+          "12月"
+        ],
+        "series": [
+          {
+            "name": "月次解約率",
+            "values": [
+              2.8,
+              2.5,
+              2.1,
+              1.7,
+              1.4,
+              1.2
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "4事業部におけるデータカタログ登録率の12ヶ月推移（起点・終点）",
+      "lead": "営業本部が年初12.0%から年末92.5%へ急伸して他部門を牽引。交差推移の起点と終点を明示し達成度を確認する。",
+      "footnote": "出典：データ推進室 全社メタデータ整備進捗（FY26） [CORE-32]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "1月",
+          "2月",
+          "3月",
+          "4月",
+          "5月",
+          "6月",
+          "7月",
+          "8月",
+          "9月",
+          "10月",
+          "11月",
+          "12月"
+        ],
+        "series": [
+          {
+            "name": "営業本部",
+            "values": [
+              12.0,
+              18.5,
+              28.0,
+              42.0,
+              55.0,
+              64.5,
+              72.0,
+              78.5,
+              83.0,
+              87.0,
+              90.2,
+              92.5
+            ]
+          },
+          {
+            "name": "財務統括",
+            "values": [
+              35.0,
+              38.0,
+              41.5,
+              45.0,
+              49.0,
+              53.5,
+              58.0,
+              62.5,
+              67.0,
+              71.0,
+              74.5,
+              78.0
+            ]
+          },
+          {
+            "name": "SCM本部",
+            "values": [
+              22.0,
+              25.0,
+              30.0,
+              36.5,
+              44.0,
+              52.0,
+              60.5,
+              68.0,
+              74.0,
+              79.5,
+              83.0,
+              86.0
+            ]
+          },
+          {
+            "name": "人事総務",
+            "values": [
+              28.0,
+              29.5,
+              31.0,
+              33.0,
+              36.0,
+              40.0,
+              45.0,
+              50.5,
+              56.0,
+              61.5,
+              66.0,
+              70.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "endpoints",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "標準APIゲートウェイ導入による応答時間（p95）の短縮推移",
+      "lead": "新統合APIはキャッシュ最適化によりQ1の54msからQ4の22msへ半減以下に高速化し、現行・旧基盤を圧倒した。",
+      "footnote": "出典：IT基盤部 四半期API性能計測レポート（ms・p95値） [CORE-32]",
+      "payload": {
+        "unit": "ms・p95",
+        "categories": [
+          "Q1",
+          "Q2",
+          "Q3",
+          "Q4"
+        ],
+        "series": [
+          {
+            "name": "現行API",
+            "values": [
+              68.0,
+              65.0,
+              63.0,
+              60.0
+            ]
+          },
+          {
+            "name": "新統合API",
+            "values": [
+              54.0,
+              40.0,
+              29.0,
+              22.0
+            ]
+          },
+          {
+            "name": "旧オンプレ",
+            "values": [
+              95.0,
+              92.0,
+              90.0,
+              88.0
+            ]
+          }
+        ],
+        "highlight_series_index": 1,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "マルチリージョン構成における四半期別のシステム稼働率推移",
+      "lead": "全4拠点で99.85%〜99.99%の高可用性を安定維持し、東西冗長化による無停止運用を継続している。",
+      "footnote": "出典：IT基盤部 稼働監視ログ（注：微小変化の視認性確保のためY軸は非ゼロ起点表示） [CORE-32]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "25Q1",
+          "25Q2",
+          "25Q3",
+          "25Q4",
+          "26Q1",
+          "26Q2",
+          "26Q3",
+          "26Q4"
+        ],
+        "series": [
+          {
+            "name": "首都圏DC",
+            "values": [
+              99.91,
+              99.93,
+              99.94,
+              99.95,
+              99.96,
+              99.97,
+              99.98,
+              99.99
+            ]
+          },
+          {
+            "name": "関西圏DC",
+            "values": [
+              99.88,
+              99.9,
+              99.91,
+              99.93,
+              99.94,
+              99.95,
+              99.96,
+              99.98
+            ]
+          },
+          {
+            "name": "中部拠点",
+            "values": [
+              99.86,
+              99.88,
+              99.89,
+              99.91,
+              99.92,
+              99.93,
+              99.95,
+              99.96
+            ]
+          },
+          {
+            "name": "九州拠点",
+            "values": [
+              99.85,
+              99.86,
+              99.88,
+              99.89,
+              99.91,
+              99.92,
+              99.94,
+              99.95
+            ]
+          }
+        ],
+        "data_label_mode": "none",
+        "decimal_places": 2
+      }
+    },
+    {
+      "template_id": "CORE-32",
+      "title": "連結決算の確定所要日数の短縮推移と業務改革アクション",
+      "lead": "段階的な自動仕訳連携により、経営数値の確定は従来の15営業日からFY28下期には1営業日（即日化）へ短縮する。",
+      "footnote": "出典：財務統括部 月次決算早期化ロードマップ（FY25〜FY28） [CORE-32×CORE-90 60:40]",
+      "payload": {
+        "unit": "営業日",
+        "categories": [
+          "25上",
+          "25下",
+          "26上",
+          "26下",
+          "27上",
+          "27下",
+          "28上",
+          "28下"
+        ],
+        "series": [
+          {
+            "name": "決算確定日数",
+            "values": [
+              15.0,
+              14.0,
+              12.0,
+              9.0,
+              6.0,
+              4.0,
+              2.0,
+              1.0
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 0
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "ボトルネック：手作業の内部消去",
+            "points": [
+              "自動突合：グループ間取引を日次で自動照合",
+              "コード統一：勘定科目体系を全社で一本化"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "経営効果：迅速な資源再配分",
+            "points": [
+              "早期対策：月初の経営会議で前月確定値を議論",
+              "予測精度：AI着地見込と実績の乖離を即時検証"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "事業別売上高と営業利益率の8期推移（FY21〜FY28）",
+      "lead": "成長事業がFY28に475億円へ拡大して既存事業（145億円）の3倍超へ転換し、営業利益率18.5%を達成する。",
+      "footnote": "出典：経営企画部 中期事業損益計画（FY21実績〜FY28計画） [CORE-33]",
+      "takeaway": "ポートフォリオ方針：来期Q1より既存保守人員の3割を成長領域へ段階移管し、移行支援インセンティブを新設して事業転換を加速する。",
+      "payload": {
+        "subtitle": "連結売上内訳 × 営業利益率",
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY21",
+          "FY22",
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "成長事業",
+            "values": [
+              82.0,
+              112.0,
+              148.0,
+              194.0,
+              245.0,
+              310.0,
+              386.0,
+              475.0
+            ]
+          },
+          {
+            "name": "既存事業",
+            "values": [
+              218.0,
+              215.0,
+              212.0,
+              206.0,
+              185.0,
+              172.0,
+              154.0,
+              145.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "営業利益率",
+          "values": [
+            4.1,
+            5.0,
+            6.2,
+            7.8,
+            9.5,
+            12.4,
+            15.6,
+            18.5
+          ]
+        },
+        "data_label_mode": "line_endpoints",
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "国内拠点の売上成長と利益率改善を支える構造施策",
+      "lead": "国内拠点は成長事業がFY28に402億円へ伸長して既存事業（148億円）を逆転し、営業利益率19.2%を実現する。",
+      "footnote": "出典：営業統括部 国内事業中期計画 [CORE-33×CORE-90 60:40]",
+      "payload": {
+        "subtitle": "国内拠点：売上 × 利益率",
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "国内成長",
+            "values": [
+              148.0,
+              205.0,
+              268.0,
+              330.0,
+              402.0
+            ]
+          },
+          {
+            "name": "国内既存",
+            "values": [
+              192.0,
+              178.0,
+              168.0,
+              160.0,
+              148.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "利益率",
+          "values": [
+            8.4,
+            10.5,
+            13.2,
+            16.4,
+            19.2
+          ]
+        },
+        "data_label_mode": "line_endpoints",
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "成長牽引：クラウド主力化",
+            "points": [
+              "主力刷新：国内成長事業が5期で2.7倍の402億円へ拡大",
+              "単価改善：AI機能標準搭載により平均契約単価を底上げ"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "収益転換：既存領域の整理",
+            "points": [
+              "不採算縮小：低マージン案件を段階整理し148億円へ圧縮",
+              "高付加価値化：保守更新からクラウド移行へ重点転換"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "販売体制：直販比率の向上",
+            "points": [
+              "代理店整理：直接契約の拡大で中間マージンを大幅削減",
+              "利益率改善：直販主力化でFY28に営業利益率19.2%"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "DX基盤投資額の段階縮小と投資対効果（ROI）の上昇推移",
+      "lead": "DX基盤投資をFY26の18.5億円からFY29に9.5億円へ半減させつつ、効果発現によりROIを6.5%から28.5%へ引き上げる。",
+      "footnote": "出典：財務統括部 DX投資採算シミュレーション [CORE-33]",
+      "payload": {
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28",
+          "FY29"
+        ],
+        "bar_series": [
+          {
+            "name": "DX投資額",
+            "values": [
+              18.5,
+              14.2,
+              11.0,
+              9.5
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "ROI",
+          "values": [
+            6.5,
+            12.4,
+            21.0,
+            28.5
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "AI自動化導入業務数と平均処理時間短縮率の3段階推移",
+      "lead": "Phase 1からPhase 3にかけて導入業務数が12件から48件へ4倍拡大し、平均処理時間短縮率は42.8%に達する。",
+      "footnote": "出典：業務改革推進室 AI・RPA導入効果検証 [CORE-33]",
+      "takeaway": "横展開方針：全社共通業務への標準テンプレート適用を加速し、Phase 3の48業務・42.8%短縮を間接部門へ展開する。",
+      "payload": {
+        "unit": "件",
+        "secondary_unit": "%",
+        "categories": [
+          "Phase 1",
+          "Phase 2",
+          "Phase 3"
+        ],
+        "bar_series": [
+          {
+            "name": "導入業務数",
+            "values": [
+              12.0,
+              28.0,
+              48.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "時間短縮率",
+          "values": [
+            14.2,
+            28.5,
+            42.8
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "基幹システム移行件数と運用コスト削減率の5期推移",
+      "lead": "初年度FY25は設計期のため移行0件（削減率0.0%）だが、FY29には累計34件へ拡大し運用コスト削減率42.0%を達成する。",
+      "footnote": "出典：IT基盤部 基幹システム刷新ロードマップ [CORE-33]",
+      "payload": {
+        "unit": "件",
+        "secondary_unit": "%",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28",
+          "FY29"
+        ],
+        "bar_series": [
+          {
+            "name": "移行完了件数",
+            "values": [
+              0.0,
+              6.0,
+              14.0,
+              24.0,
+              34.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "運用コスト削減率",
+          "values": [
+            0.0,
+            10.4,
+            22.8,
+            33.2,
+            42.0
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "統合データ基盤の処理件数拡大と障害自動復旧率の改善",
+      "lead": "自己修復運用の段階導入により、月間処理件数は5四半期で2.5倍の300万件へ伸長し自動復旧率も86.0%へ向上する。",
+      "footnote": "出典：IT基盤部 統合データ基盤運用KPI [CORE-33×CORE-50 60:40]",
+      "takeaway": "次期計画：残存する手動監視ジョブの自動化をQ2'27（FY27上期）に完了し、自動復旧率90%水準の安定運用を確立する。",
+      "payload": {
+        "unit": "万件",
+        "secondary_unit": "%",
+        "categories": [
+          "Q1'26",
+          "Q2'26",
+          "Q3'26",
+          "Q4'26",
+          "Q1'27"
+        ],
+        "bar_series": [
+          {
+            "name": "処理件数",
+            "values": [
+              120.0,
+              158.0,
+              204.0,
+              256.0,
+              300.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "自動復旧率",
+          "values": [
+            28.0,
+            42.5,
+            58.0,
+            74.5,
+            86.0
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "統合データ基盤の自動運用構成図",
+        "brief": "異常検知センサーと自動復旧ワークフローの連携構成を図示",
+        "caption": "図：統合データ基盤の自動復旧構成"
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "クラウド売上拡大に伴う売上対比IT保守費率の構造改善",
+      "lead": "統合基盤の自動運用化により、全社売上が430億円から620億円（1.4倍）へ拡大する中でIT保守費率を8.6%から4.2%へ半減する。",
+      "footnote": "出典：財務統括部・IT基盤部 ITコスト構造計画 [CORE-33×CORE-90 50:50]",
+      "payload": {
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "全社売上",
+            "values": [
+              430.0,
+              482.0,
+              540.0,
+              620.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "IT保守費率",
+          "values": [
+            8.6,
+            7.4,
+            5.6,
+            4.2
+          ]
+        },
+        "data_label_mode": "line_endpoints",
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "固定費圧縮：旧系停止と自動化",
+            "points": [
+              "重複廃止：旧4系統の段階停止で定常保守コストを半減",
+              "運用無人化：AIOps導入で夜間定型監視の工数を大幅削減"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "規模効果：限界利益率の向上",
+            "points": [
+              "共通基盤化：売上620億円規模への拡大でも追加運用費を抑制",
+              "標準運用：部署別個別カスタマイズを廃し保守負荷を平準化"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "投資還流：創出原資の再配分",
+            "points": [
+              "原資捻出：保守費率4.4pt改善による余剰予算を成長枠へ",
+              "高度化推進：削減工数を生成AI業務支援の新規開発へ振り向け"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-33",
+      "title": "生成AI顧客対応導入による応答件数増加とNPS向上",
+      "lead": "回答支援AIの本格稼働で対応件数はFY26の24千件からFY28に43千件へ拡大し、顧客NPSは18.0ptから38.5ptへ向上する。",
+      "footnote": "出典：カスタマーサクセス部 品質レポート [CORE-33×CORE-90 50:50]",
+      "payload": {
+        "unit": "千件",
+        "secondary_unit": "pt",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "bar_series": [
+          {
+            "name": "応答件数",
+            "values": [
+              24.0,
+              34.0,
+              43.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "顧客NPS",
+          "values": [
+            18.0,
+            28.4,
+            38.5
+          ]
+        },
+        "data_label_mode": "line_all",
+        "line_decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "応対品質：一次解決率の向上",
+            "points": [
+              "即時回答：社内ナレッジ自動検索で平均待機時間を半減",
+              "均質化：ベテラン知見の標準提示で回答品質を統一"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "運用体制：高難度案件への集中",
+            "points": [
+              "役割分担：定型照会はAI、個別相談は専任担当が対応",
+              "継続学習：対応履歴を週次でモデルへフィードバック"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "海外拠点の施策推進による地域別売上成長と利益率改善",
+      "lead": "ASEAN網強化と欧米再編（左）でASEAN売上がFY29に3.1倍の56億円、海外利益率は16.4%へ向上（右）。",
+      "footnote": "出典：グローバル事業部 海外損益計画 [CORE-90×CORE-33 40:60]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "重点市場：ASEAN網の強化",
+            "points": [
+              "販売拡大：現地SI連携で導入期間4割短縮",
+              "標準化：多言語型で初期導入原価を圧縮"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "拠点統合：欧米の間接費最適化",
+            "points": [
+              "重複解消：共通窓口集約で固定費圧縮",
+              "選別受注：高付加価値集中で海外利益率改善"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "right_template_id": "CORE-33",
+      "right_payload": {
+        "unit": "億円",
+        "secondary_unit": "%",
+        "categories": [
+          "FY26",
+          "FY27",
+          "FY28",
+          "FY29"
+        ],
+        "bar_series": [
+          {
+            "name": "ASEAN",
+            "values": [
+              18.0,
+              24.0,
+              38.0,
+              56.0
+            ]
+          },
+          {
+            "name": "北米・欧州",
+            "values": [
+              28.0,
+              26.0,
+              32.0,
+              36.0
+            ]
+          }
+        ],
+        "line_series": {
+          "name": "海外利益率",
+          "values": [
+            6.5,
+            9.2,
+            12.8,
+            16.4
+          ]
+        },
+        "data_label_mode": "line_endpoints",
+        "line_decimal_places": 1
+      },
+      "split_ratio": "40:60"
+    },
+    {
+      "template_id": "CORE-34",
+      "title": "全社連結売上の総額拡大と事業別積上げ推移（FY23〜FY28）",
+      "lead": "連結売上はFY23の360億円からFY28の620億円へ+72%拡大。クラウド基盤とAI支援の2領域で増収分の全額を牽引する。",
+      "footnote": "出典：経営企画部 中期事業ポートフォリオ計画（連結総額 億円：23年360/24年400/25年430/26年482/27年540/28年620） [CORE-34]",
+      "takeaway": "資源配分：旧系保守の自然減を補って余りあるクラウド・AI領域へ開発要員の70%を計画的に再配置する。",
+      "notes": "口頭解説：スライド上では総額の伸びと4事業の積み上げ構造を一望できます。旧系保守がFY23の120億円からFY28の55億円へ縮小する一方、クラウド基盤は320億円、AI業務支援は155億円へ拡大します。\n算定前提：為替は1ドル=145円固定、M&Aによる非連続成長は織り込まないオーガニック計画値です。",
+      "payload": {
+        "subtitle": "事業領域別 連結売上高の積上げ推移",
+        "unit": "億円",
+        "categories": [
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              120.0,
+              152.0,
+              185.0,
+              224.0,
+              268.0,
+              320.0
+            ]
+          },
+          {
+            "name": "AI業務支援",
+            "values": [
+              28.0,
+              42.0,
+              60.0,
+              86.0,
+              118.0,
+              155.0
+            ]
+          },
+          {
+            "name": "データ連携",
+            "values": [
+              92.0,
+              96.0,
+              95.0,
+              98.0,
+              94.0,
+              90.0
+            ]
+          },
+          {
+            "name": "旧系保守他",
+            "values": [
+              120.0,
+              110.0,
+              90.0,
+              74.0,
+              60.0,
+              55.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-34",
+      "title": "拠点別の売上積上げ構造：国内中核と海外展開の並列比較",
+      "lead": "国内はクラウド基盤が主軸としてFY28に550億円へ伸長。海外もFY26のAI業務支援投入を起点に70億円規模へ急拡大する。",
+      "footnote": "出典：営業統括部・グローバル推進室（FY28目標計：国内550億円／海外70億円） [CORE-34×CORE-34 50:50]",
+      "takeaway": "展開方針：国内で確立した標準パッケージをFY26下期から海外主要拠点へ無改修で横展開する。",
+      "payload": {
+        "subtitle": "海外拠点 売上積上げ",
+        "unit": "億円",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              14.0,
+              22.0,
+              31.0,
+              42.0
+            ]
+          },
+          {
+            "name": "AI支援",
+            "values": [
+              0.0,
+              5.0,
+              11.0,
+              18.0
+            ]
+          },
+          {
+            "name": "保守運用",
+            "values": [
+              16.0,
+              14.0,
+              12.0,
+              10.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      },
+      "right_template_id": "CORE-34",
+      "right_payload": {
+        "subtitle": "国内拠点 売上積上げ",
+        "unit": "億円",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              171.0,
+              202.0,
+              237.0,
+              278.0
+            ]
+          },
+          {
+            "name": "AI業務支援",
+            "values": [
+              60.0,
+              81.0,
+              107.0,
+              137.0
+            ]
+          },
+          {
+            "name": "データ連携",
+            "values": [
+              95.0,
+              98.0,
+              94.0,
+              90.0
+            ]
+          },
+          {
+            "name": "旧系保守他",
+            "values": [
+              74.0,
+              60.0,
+              48.0,
+              45.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 0
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-34",
+      "title": "IT投資総額の内訳シフトと成長投資への資金再配分",
+      "lead": "IT総予算を90億円台で規律管理しつつ、成長投資（クラウド・AI）をFY25の3.9億円からFY28の6.9億円規模へ厚く配分する。",
+      "footnote": "出典：財務統括部 IT投資ポートフォリオ計画（月次平均支出・億円） [CORE-34×CORE-90 60:40]",
+      "notes": "補足：月次ベースのIT投資支出内訳。FY25のAI投資は実証段階のため0.5億円だが、FY26以降は本格展開で2.5億円へ増加する。",
+      "payload": {
+        "unit": "億円/月",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              3.4,
+              3.8,
+              4.1,
+              4.4
+            ]
+          },
+          {
+            "name": "AI支援",
+            "values": [
+              0.5,
+              1.1,
+              1.8,
+              2.5
+            ]
+          },
+          {
+            "name": "旧系保守",
+            "values": [
+              3.6,
+              2.6,
+              1.9,
+              1.1
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "総額規律と投資入替",
+            "points": [
+              "予算上限：月次支出を8億円前後で維持",
+              "構造転換：旧系保守費を3年で7割圧縮"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "AI領域の段階拡大",
+            "points": [
+              "先行検証：FY25は小規模実証で効果測定",
+              "全社展開：FY26以降に定常投資枠を拡大"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-34",
+      "title": "刷新前後の年間運用コスト構成（現行 vs. 移行完了後）",
+      "lead": "統合基盤への移行により年間運用コスト総額は34億円から20億円へ41%削減され、固定保守費の重荷を解消する。",
+      "footnote": "出典：ITインフラ統括部 運用コスト試算（FY25実績 vs. FY28計画） [CORE-34]",
+      "payload": {
+        "unit": "億円",
+        "categories": [
+          "現行",
+          "移行後"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              10.0,
+              14.0
+            ]
+          },
+          {
+            "name": "旧系保守運用",
+            "values": [
+              24.0,
+              6.0
+            ]
+          }
+        ],
+        "data_label_mode": "none"
+      }
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "全社IT予算ポートフォリオの構成比転換（FY23〜FY28）",
+      "lead": "クラウドとAIへの成長投資比率をFY23の28%からFY28の72%へ引き上げ、旧系保守偏重の予算構造を抜本転換する。",
+      "footnote": "出典：経営企画部（IT総予算 億円：23年82/24年86/25年90/26年90/27年93/28年96） [CORE-35]",
+      "takeaway": "予算統制：旧オンプレ保守の削減原資を自動的に成長投資枠へ振り替えるリングフェンス予算制度を導入する。",
+      "payload": {
+        "subtitle": "IT総予算の領域別構成比推移（100%正規化）",
+        "categories": [
+          "FY23",
+          "FY24",
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド基盤",
+            "values": [
+              18.0,
+              22.0,
+              27.0,
+              31.0,
+              36.0,
+              42.0
+            ]
+          },
+          {
+            "name": "AI業務支援",
+            "values": [
+              10.0,
+              13.0,
+              16.0,
+              20.0,
+              25.0,
+              30.0
+            ]
+          },
+          {
+            "name": "データ統制",
+            "values": [
+              12.0,
+              13.0,
+              14.0,
+              15.0,
+              15.0,
+              14.0
+            ]
+          },
+          {
+            "name": "旧系保守運用",
+            "values": [
+              60.0,
+              52.0,
+              43.0,
+              34.0,
+              24.0,
+              14.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "国内外拠点におけるクラウド・AI売上構成比の並列比較",
+      "lead": "国内拠点はFY28にクラウド比率54%へ到達。海外拠点も共通基盤導入で旧系依存から脱却し42%へ拡大する。",
+      "footnote": "出典：営業統括部（FY28目標売上：国内550億円／海外70億円） [CORE-35×CORE-35 50:50]",
+      "payload": {
+        "subtitle": "国内拠点 売上構成比",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              38.0,
+              44.0,
+              49.0,
+              54.0
+            ]
+          },
+          {
+            "name": "AI支援",
+            "values": [
+              14.0,
+              18.0,
+              23.0,
+              27.0
+            ]
+          },
+          {
+            "name": "データ系",
+            "values": [
+              24.0,
+              20.0,
+              16.0,
+              12.0
+            ]
+          },
+          {
+            "name": "旧系保守",
+            "values": [
+              24.0,
+              18.0,
+              12.0,
+              7.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      },
+      "right_template_id": "CORE-35",
+      "right_payload": {
+        "subtitle": "海外拠点 売上構成比",
+        "categories": [
+          "FY25",
+          "FY26",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "クラウド",
+            "values": [
+              22.0,
+              28.0,
+              35.0,
+              42.0
+            ]
+          },
+          {
+            "name": "AI支援",
+            "values": [
+              8.0,
+              12.0,
+              18.0,
+              24.0
+            ]
+          },
+          {
+            "name": "データ系",
+            "values": [
+              30.0,
+              28.0,
+              24.0,
+              20.0
+            ]
+          },
+          {
+            "name": "旧系保守",
+            "values": [
+              40.0,
+              32.0,
+              23.0,
+              14.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "事業部別の開発体制構成比：内製拡大と外注依存の解消",
+      "lead": "先行するIT基盤部は外注委託0.0%の完全内製化を達成。業務システム部の外注比率30.0%の圧縮を次期課題とする。",
+      "footnote": "出典：人事・PMO室 開発工数内訳（FY26下期、総工数：計180人月） [CORE-35]",
+      "payload": {
+        "categories": [
+          "全社平均",
+          "IT基盤部",
+          "AI推進室",
+          "業務シス部"
+        ],
+        "series": [
+          {
+            "name": "社内専任開発",
+            "values": [
+              52.4,
+              68.5,
+              61.2,
+              42.0
+            ]
+          },
+          {
+            "name": "横断PMO支援",
+            "values": [
+              29.6,
+              31.5,
+              28.8,
+              28.0
+            ]
+          },
+          {
+            "name": "外部ベンダー",
+            "values": [
+              18.0,
+              0.0,
+              10.0,
+              30.0
+            ]
+          }
+        ],
+        "highlight_series_index": 2,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "拠点別のデータ連携方式内訳（極小の手動CSV連携の残存状況）",
+      "lead": "主要拠点はイベントAPIと準即時連携が8割超を占める一方、一部特殊帳票で3〜4%の手動CSV連携が残存する。",
+      "footnote": "出典：IT基盤部 連携インターフェース棚卸（FY27計画、総数480本・手動3〜4%） [CORE-35]",
+      "payload": {
+        "categories": [
+          "首都圏",
+          "関西圏",
+          "中部圏",
+          "九州拠点",
+          "海外拠点"
+        ],
+        "series": [
+          {
+            "name": "イベントAPI",
+            "values": [
+              62.0,
+              55.0,
+              48.0,
+              42.0,
+              36.0
+            ]
+          },
+          {
+            "name": "準即時同期",
+            "values": [
+              22.0,
+              26.0,
+              30.0,
+              33.0,
+              36.0
+            ]
+          },
+          {
+            "name": "定時バッチ",
+            "values": [
+              13.0,
+              15.0,
+              18.0,
+              21.0,
+              25.0
+            ]
+          },
+          {
+            "name": "手動CSV",
+            "values": [
+              3.0,
+              4.0,
+              4.0,
+              4.0,
+              3.0
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "半期別のシステム運用工数における自動化処理カバー率の推移",
+      "lead": "AIOps監視の導入により自動復旧・自動処理の比率は26上期の24%から28下期の68%へ拡大し、有人対応を圧縮する。",
+      "footnote": "出典：IT基盤部 運用チケット内訳試算（月間総チケット約2,400件） [CORE-35]",
+      "payload": {
+        "categories": [
+          "26上期",
+          "26下期",
+          "27上期",
+          "27下期",
+          "28上期",
+          "28下期"
+        ],
+        "series": [
+          {
+            "name": "自動検知復旧",
+            "values": [
+              24.0,
+              32.0,
+              42.0,
+              52.0,
+              61.0,
+              68.0
+            ]
+          },
+          {
+            "name": "標準手順対応",
+            "values": [
+              36.0,
+              35.0,
+              32.0,
+              28.0,
+              24.0,
+              20.0
+            ]
+          },
+          {
+            "name": "個別調査改修",
+            "values": [
+              28.0,
+              23.0,
+              18.0,
+              14.0,
+              10.0,
+              8.0
+            ]
+          },
+          {
+            "name": "緊急障害対応",
+            "values": [
+              12.0,
+              10.0,
+              8.0,
+              6.0,
+              5.0,
+              4.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "顧客セグメント別の統合クラウド契約への移行構成比",
+      "lead": "大企業層では統合クラウド契約比率が72%に到達。中堅・中小層も標準パッケージ投入で過半への引き上げを図る。",
+      "footnote": "出典：営業推進部 契約形態別ARR内訳（FY26見込、総額482.5億円） [CORE-35]",
+      "payload": {
+        "categories": [
+          "大企業層",
+          "中堅企業層",
+          "中小企業層"
+        ],
+        "series": [
+          {
+            "name": "統合クラウド契約",
+            "values": [
+              72.0,
+              54.0,
+              38.0
+            ]
+          },
+          {
+            "name": "従来型個別契約",
+            "values": [
+              28.0,
+              46.0,
+              62.0
+            ]
+          }
+        ],
+        "data_label_mode": "none",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-35",
+      "title": "四半期別の手作業集計比率の圧縮と現場定着の推進施策",
+      "lead": "CRM先行移行に伴い、営業現場の手作業集計比率はQ1の38.5%からQ4の11.2%へと大幅に縮小する。",
+      "footnote": "出典：業務改革推進室 営業事務工数モニタリング（FY26 Q1〜Q4、計120名） [CORE-35×CORE-90 60:40]",
+      "payload": {
+        "subtitle": "営業事務工数の内訳推移",
+        "categories": [
+          "Q1",
+          "Q2",
+          "Q3",
+          "Q4"
+        ],
+        "series": [
+          {
+            "name": "顧客提案準備",
+            "values": [
+              41.5,
+              49.0,
+              58.5,
+              66.8
+            ]
+          },
+          {
+            "name": "定型審査処理",
+            "values": [
+              20.0,
+              21.5,
+              22.0,
+              22.0
+            ]
+          },
+          {
+            "name": "手作業集計",
+            "values": [
+              38.5,
+              29.5,
+              19.5,
+              11.2
+            ]
+          }
+        ],
+        "highlight_series_index": 2,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "転記廃止：SFAと会計の自動連携",
+            "points": [
+              "二重入力ゼロ：受注確定と同時に売上計上連携",
+              "帳票自動化：週次会議資料をBI画面へ統一"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "定着徹底：旧Excelシートの廃止",
+            "points": [
+              "権限統制：共有フォルダの旧集計表を更新凍結",
+              "伴走支援：各支社に推進リーダーを1名配置"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-40",
+      "title": "DX刷新施策ポートフォリオ：利益貢献度×実現容易性の4象限評価",
+      "lead": "利益貢献度・実現容易性ともに高い「最優先推進（P0：CRM統合と標準API化）」へ初年度リソースを集中的に投下する。",
+      "footnote": "出典：全社DX推進PMO 施策優先順位評価マトリクス（2026年11月） [CORE-40]",
+      "payload": {
+        "x_axis_label": "実現容易性・移行スピード",
+        "x_axis_low": "低（難）",
+        "x_axis_high": "高（易）",
+        "y_axis_label": "利益貢献インパクト",
+        "y_axis_low": "小",
+        "y_axis_high": "大",
+        "top_left": {
+          "title": "戦略的基盤投資",
+          "points": [
+            "共通データレイク：6基幹を束ねる全社基盤構築",
+            "需要予測AI：SCM欠品圧縮モデルの段階的学習",
+            "内製人材育成：社内アーキテクト30名の計画養成"
+          ],
+          "badge": "P1",
+          "is_highlighted": false
+        },
+        "top_right": {
+          "title": "最優先推進（先行枠）",
+          "points": [
+            "統合顧客ID：CRM先行移行で年11億円の効果創出",
+            "経営KPI即時化：日次ダッシュボードの全社展開",
+            "標準API連携：手作業集計1,200時間の即時削減"
+          ],
+          "badge": "P0",
+          "is_highlighted": true
+        },
+        "bottom_left": {
+          "title": "計画的縮退・凍結",
+          "points": [
+            "旧オンプレ4系統：並行検証後に順次停止・撤去",
+            "部門固有アドオン：例外改修を凍結し標準へ吸収",
+            "夜間手動バッチ：段階的に廃止し運用費40%圧縮"
+          ],
+          "badge": "P3",
+          "is_highlighted": false
+        },
+        "bottom_right": {
+          "title": "短期クイックウィン",
+          "points": [
+            "電子決裁統一：稟議リードタイムを70%短縮",
+            "重複ツール解約：未利用SaaSライセンスの整理",
+            "定型照会AI化：社内ヘルプデスク応答の自動化"
+          ],
+          "badge": "P2",
+          "is_highlighted": false
+        }
       }
     },
     {
       "template_id": "CORE-40",
-      "title": "AIエージェント適用領域のポジショニング",
-      "subtitle": "STRATEGIC POSITIONING MATRIX",
-      "lead_text": "業務インパクトと実装難易度の2軸により、優先的に投資すべき領域を類型化。",
+      "title": "既存6基幹システムのモダナイゼーション移行方式マトリクス",
+      "lead": "競争優位に直結する領域はAPI連携活用またはクラウド再構築を選択し、定型管理領域は標準統合で効率化する。",
+      "footnote": "出典：アーキテクチャ選定委員会 現行資産仕分け基準（FY26） [CORE-40]",
       "payload": {
-        "x_axis_label": "業務変革インパクト（大 ◀ ▶ 小）",
-        "y_axis_label": "システム実装難易度（低 ◀ ▶ 高）",
+        "x_axis_label": "現行システムの技術的負債・老朽度",
+        "x_axis_low": "軽微",
+        "x_axis_high": "深刻",
+        "y_axis_label": "競争優位への寄与度",
+        "y_axis_low": "守り",
+        "y_axis_high": "攻め",
         "top_left": {
-          "title": "戦略的集中領域",
-          "badge": "Phase 1",
-          "description": "定常レポーティング自動化・障害検知一次分析。高インパクトかつ早期実現可能。"
+          "title": "API連携で継続活用",
+          "points": [
+            "AI分析基盤：現行モデルを活かし共通レイクへ直結",
+            "EC受注フロント：標準API経由で顧客ID基盤と同期"
+          ],
+          "is_highlighted": true
         },
         "top_right": {
-          "title": "中長期変革領域",
-          "badge": "Phase 3",
-          "description": "全社投資判断アシスタント・契約書高度レビュー。難度高だが抜本的価値創出。"
+          "title": "クラウド再構築",
+          "points": [
+            "旧営業支援DB：統合CRM基盤として全面刷新",
+            "旧在庫引当系：イベント駆動SCM基盤へ再設計"
+          ],
+          "is_highlighted": false
         },
         "bottom_left": {
-          "title": "クイックウィン領域",
-          "badge": "即時着手",
-          "description": "社内FAQ回答・定型メールドラフト作成。低コストで現場の即効効果を創出。"
+          "title": "設定最適化・維持",
+          "points": [
+            "経費精算システム：SSO統合のみで現行契約を継続",
+            "勤怠管理ツール：権限マスタ連携のみ自動化し維持"
+          ],
+          "is_highlighted": false
         },
         "bottom_right": {
-          "title": "慎重検討領域",
-          "badge": "保留",
-          "description": "個別部門のニッチ業務。個別ROIが低いため共通化を前提に後回しとする。"
+          "title": "標準統合・廃棄",
+          "points": [
+            "旧連結集計バッチ：共通レイク集計へ吸収し廃止",
+            "拠点別ファイル鯖：クラウドストレージへ統合撤去"
+          ],
+          "is_highlighted": false
+        }
+      }
+    },
+    {
+      "template_id": "CORE-40",
+      "title": "全社データ資産のセキュリティ機密区分と利活用統制レベル",
+      "lead": "機密性と部門横断の共有頻度に応じて4象限のアクセス統制基準を定義し、安全性と分析スピードを両立させる。 [CORE-40]",
+      "payload": {
+        "x_axis_label": "部門横断でのデータ参照・共有頻度",
+        "x_axis_low": "部門閉域",
+        "x_axis_high": "全社横断",
+        "y_axis_label": "情報機密レベル",
+        "y_axis_low": "一般",
+        "y_axis_high": "極秘",
+        "top_left": {
+          "title": "厳格隔離・個別承認",
+          "points": [
+            "人事評価・報酬：役職限定かつ個別監査ログを強制"
+          ],
+          "is_highlighted": false
+        },
+        "top_right": {
+          "title": "仮名化・ロール制御",
+          "points": [
+            "統合顧客取引履歴：個人情報をマスキングし横断活用",
+            "製品別限界利益：事業部長ロール以上で即時参照可"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_left": {
+          "title": "部門オーナー管理",
+          "points": [
+            "設備稼働生ログ：工場・技術部門内で自由分析を許容"
+          ],
+          "is_highlighted": false
+        },
+        "bottom_right": {
+          "title": "全社標準オープン公開",
+          "points": [
+            "全社共通マスタ：製品・組織コードを全社員へ公開",
+            "定型KPIサマリー：承認不要でセルフBIから常時参照"
+          ],
+          "is_highlighted": false
         }
       }
     },
     {
       "template_id": "CORE-50",
-      "title": "システム全体構成図（配置ガイド）",
-      "subtitle": "TARGET ARCHITECTURE",
-      "lead_text": "下部にキャプションを自動配置し、中央に図解・スクリーンショットの手動貼付用枠を生成。",
+      "title": "目標システム構成：東西マルチリージョン統合データ・AI基盤",
+      "lead": "6基幹システムからイベント駆動APIで共通データレイクへ即時集約し、障害時もRTO1分未満の無停止運用を実現する。",
+      "footnote": "出典：IT基盤部 基本アーキテクチャ設計書（第2章 構成図貼付枠） [CORE-50]",
+      "takeaway": "設計要件：Q1末の基本設計審査までに東西フェイルオーバー実機検証を完了し、SLA 99.95%以上の構成を確定させる。",
       "payload": {
-        "placeholder_label": "クラウド・データレイクハウス構成図（Visio / Miro等から貼付）",
-        "caption": "各事業部データソースからEvent Hub経由でリアルタイムストリーミング集約"
+        "placeholder_label": "次世代統合クラウド・イベント駆動アーキテクチャ全体構成図",
+        "brief": "左側に6基幹システム、中央にCDC/APIゲートウェイと統合データレイク（東西冗長構成）、右側にセルフBI・業務AIエージェント・ゼロトラスト認証基盤の接続経路を図示",
+        "caption": "図1：FY28目標 統合データ・AI基盤リファレンス構成（東西アクティブ構成）"
+      }
+    },
+    {
+      "template_id": "CORE-50",
+      "title": "投資採算の詳細視覚化：3年累計効果と事業部別増減ブリッジ",
+      "lead": "初期投資8億円から累計+26億円に至る増減内訳（左）と、主要事業部別の純利益寄与ブリッジ（右）を標準Excelから貼付する。",
+      "footnote": "出典：財務統括部 投資採算標準Excelブック（Sheet2・3出力貼付枠） [CORE-50×CORE-50 50:50]",
+      "payload": {
+        "placeholder_label": "3年累計利益改善（+26.0億円）ウォーターフォール図",
+        "brief": "外部Excel作成：初期投資-8.0億→CRM+14.5億→SCM+9.5億→保守削減+10.0億→累計+26.0億",
+        "caption": "図2：3ヶ年累計利益改善の増減内訳"
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "FY28事業別営業利益ブリッジ（220→340億円）",
+        "brief": "外部Excel作成：FY25基準220億→クラウド+85億→AI支援+45億→旧系減-10億→FY28計画340億",
+        "caption": "図3：事業領域別の営業利益増減ブリッジ"
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-50",
+      "title": "経営ダッシュボード刷新イメージ：日次KPIモニタリング画面",
+      "lead": "従来3週間を要していた全社売上・在庫・解約予兆を1画面に集約し、経営会議でのリアルタイム意思決定を支援する。 [CORE-50]",
+      "payload": {
+        "placeholder_label": "新統合経営ダッシュボード（プロトタイプUIキャプチャ配置枠）"
+      }
+    },
+    {
+      "template_id": "CORE-30",
+      "title": "電子ワークフロー刷新による稟議期間短縮とモバイル承認画面",
+      "lead": "全社共通ワークフローの導入で平均承認日数を5.2日から1.5日へ70%短縮し、外出先からの即時決裁を可能にする。",
+      "footnote": "出典：業務改革推進室 電子決裁パイロット運用実績（FY26） [CORE-30×CORE-50 60:40]",
+      "payload": {
+        "unit": "営業日",
+        "categories": [
+          "購買稟議",
+          "契約審査",
+          "予算流用",
+          "権限申請"
+        ],
+        "series": [
+          {
+            "name": "刷新後日数",
+            "values": [
+              1.5,
+              1.8,
+              1.2,
+              0.5
+            ]
+          },
+          {
+            "name": "現行日数",
+            "values": [
+              5.2,
+              6.4,
+              4.8,
+              3.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "モバイル即時承認UI画面",
+        "brief": "スマホ承認画面とAIリスク要約表示のスクショを貼付",
+        "caption": "図4：モバイル決裁画面イメージ"
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-50",
+      "title": "ゼロトラスト認証基盤の構成概要とセキュリティ統制KPI",
+      "lead": "全社SSOと細粒度ロール制御へ一本化することで、不正アクセス遮断とアカウント棚卸工数の80%削減を同時に達成する。",
+      "footnote": "出典：情報セキュリティ統括室 認証統合設計書（FY26） [CORE-50×CORE-60 40:60]",
+      "payload": {
+        "placeholder_label": "統合ID・ゼロトラスト認証経路図",
+        "brief": "IdP・多要素認証・データレイク権限制御の経路を図示",
+        "caption": "図5：共通認証・監査証跡フロー"
+      },
+      "right_template_id": "CORE-60",
+      "right_payload": {
+        "metrics": [
+          {
+            "value": "100",
+            "unit": "%",
+            "label": "特権ID監査カバー率",
+            "trend": "現行比 +35pt",
+            "is_positive": true,
+            "note": "全クエリ記録：共通レイク経由へ一本化し監査漏れを完全解消"
+          },
+          {
+            "value": "24",
+            "unit": "h",
+            "label": "権限棚卸の月間工数",
+            "trend": "現行比 -80%",
+            "is_positive": true,
+            "note": "自動失効連携：人事異動マスタと即時同期し手動設定を撤廃"
+          }
+        ]
+      },
+      "split_ratio": "40:60"
+    },
+    {
+      "template_id": "CORE-50",
+      "title": "外部Excelブリッジ図配置（60%広幅）とコスト削減の要点整理",
+      "lead": "可読性確保のため外部Excelの段階増減チャートを左60%広幅ペインへ配置し、右40%狭幅ペインで削減根拠を要約する。",
+      "footnote": "出典：財務統括部 保守費削減シミュレーション（FY26→FY28） [CORE-50×CORE-90 60:40]",
+      "payload": {
+        "placeholder_label": "年間保守費削減（3.8→2.1億円）ブリッジ図",
+        "brief": "外部Excel作成：現行3.8億→旧DB廃止-0.9億→監視自動化-0.5億→契約統合-0.3億→刷新後2.1億",
+        "caption": "図6：年間保守費40%削減の内訳ブリッジ"
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "契約統合：重複保守の解消",
+            "points": [
+              "窓口一本化：ベンダー3社を統合し単価圧縮",
+              "余剰整理：未稼働ライセンスを即時解約"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "自動化：夜間監視の無人化",
+            "points": [
+              "AIOps導入：定型復旧の7割を自動処理化"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "中期DX計画の主要経営KPI見通し（FY26見込）",
+      "lead": "主力クラウドの伸長で連結売上482.5億円を達成する見込み。初年度は移行投資で一時減益となるが低解約率を維持する。",
+      "footnote": "出典：経営企画部・財務統括部 FY26通期見込サマリー（2026年11月） [CORE-60]",
+      "payload": {
+        "metrics": [
+          {
+            "value": "482.5",
+            "unit": "億円",
+            "label": "連結売上高（FY26見込）",
+            "trend": "前年比 +12.2%",
+            "is_positive": true,
+            "note": "主力事業牽引：統合クラウド契約の大口採用が進み期初計画を上回る進捗"
+          },
+          {
+            "value": "-2.8",
+            "unit": "億円",
+            "label": "初年度ネット投資負担",
+            "trend": "先行投資計上期",
+            "is_positive": false,
+            "note": "一時移行費用：共通レイク構築と並行稼働費の計上により初年度のみ減益要因"
+          },
+          {
+            "value": "1.2",
+            "unit": "%",
+            "label": "エンタープライズ解約率",
+            "trend": "前期比 横ばい維持",
+            "note": "安定基盤維持：システム移行期間中も専任CSM伴走により低解約率を堅持"
+          }
+        ]
       }
     },
     {
       "template_id": "CORE-60",
-      "title": "主要業績評価指標（KPI）サマリー",
-      "subtitle": "KEY PERFORMANCE INDICATORS",
-      "lead_text": "3カ年計画における定量目標の現在値と達成見込み水準。",
+      "title": "基盤刷新前後の運用KPI対比（現状 vs FY28目標）",
+      "lead": "現状の遅延・高コスト体質（左：赤強調）から、FY28には即日集計・保守費40%減の高効率体質（右）へ転換する。",
+      "footnote": "出典：全社DX推進PMO 業務改革KPI定義書（FY26現状 vs FY28目標） [CORE-60×CORE-60 50:50]",
       "payload": {
         "metrics": [
           {
-            "label": "年間創出時間",
-            "value": "45,000",
-            "unit": "時間/年",
-            "trend": "+22% 達成ペース",
-            "is_positive": true
+            "value": "15",
+            "unit": "日",
+            "label": "現状：経営集計日数",
+            "trend": "3週間遅延",
+            "is_positive": false,
+            "note": "手動転記依存：6基幹の個別出力と突合が遅延"
           },
           {
-            "label": "システム保守運用コスト",
-            "value": "18.5",
+            "value": "3.8",
             "unit": "億円",
-            "trend": "▲15% 削減目標",
-            "is_positive": true
+            "label": "現状：年間保守費",
+            "trend": "予算の70%",
+            "is_positive": false,
+            "note": "老朽化維持：オンプレ個別保守が予算を圧迫"
           },
           {
-            "label": "データ連携リードタイム",
-            "value": "1.2",
-            "unit": "秒",
-            "trend": "従来比 1/3600 短縮",
-            "is_positive": true
-          }
-        ]
-      }
-    },
-    {
-      "template_id": "CORE-70",
-      "title": "現行運用と次期プラットフォームの対比",
-      "subtitle": "BEFORE / AFTER COMPARISON",
-      "lead_text": "サイロ化された個別最適から、ガバナンスとアジリティを両立した全体最適基盤へ移行。",
-      "payload": {
-        "left_column": {
-          "header": "現行運用（As-Is）",
-          "sub_header": "個別最適・属人化の限界",
-          "points": [
-            "部門ごとに独立したDBが存在しデータ定義が不一致",
-            "週次バッチ処理による集計遅延（直近データの欠落）",
-            "ExcelVBAや手作業集計による属人化と引き継ぎ困難",
-            "権限管理が分散しセキュリティ監査証跡の追跡が困難"
-          ],
-          "is_highlighted": false
-        },
-        "right_column": {
-          "header": "次期基盤（To-Be）",
-          "sub_header": "全体最適・リアルタイムガバナンス",
-          "points": [
-            "一元化されたレイクハウスによるSSOT（信頼できる単一情報源）",
-            "ストリーミング連携によるミリ秒単位のリアルタイム同期",
-            "Python/FastAPI標準化パイプラインによる保守性向上",
-            "IAM統合認証とアクセスログの自動監査証跡保管"
-          ],
-          "is_highlighted": true
-        }
-      }
-    },
-    {
-      "template_id": "CORE-80",
-      "title": "年間売上高の増減要因ウォーターフォール分析",
-      "subtitle": "REVENUE BRIDGE ANALYSIS",
-      "lead_text": "国内既存事業の伸長と新規クラウド事業の急成長が寄与し、原材料・為替・構造改革コストを吸収して着地予測645億円を達成。",
-      "payload": {
-        "unit": "億円",
-        "steps": [
-          {
-            "label": "前期売上高",
-            "value": 500.0,
-            "is_total": true
-          },
-          {
-            "label": "国内既存事業伸長",
-            "value": 120.0,
-            "is_total": false
-          },
-          {
-            "label": "新規クラウド事業",
-            "value": 85.0,
-            "is_total": false
-          },
-          {
-            "label": "原材料調達コスト高騰",
-            "value": -45.0,
-            "is_total": false
-          },
-          {
-            "label": "為替変動影響",
-            "value": -25.0,
-            "is_total": false
-          },
-          {
-            "label": "構造改革人件費見直し",
-            "value": -30.0,
-            "is_total": false
-          },
-          {
-            "label": "業務効率化推進効果",
-            "value": 40.0,
-            "is_total": false
-          },
-          {
-            "label": "当期売上高着地予測",
-            "value": 645.0,
-            "is_total": true
-          }
-        ]
-      }
-    },
-    {
-      "template_id": "CORE-10",
-      "title": "異種ハイブリッド分割：仕様定義と構成図",
-      "subtitle": "HETEROGENEOUS SPLIT LAYOUT",
-      "lead_text": "同一スライド内で左側に表（CORE-10）、右側に図解配置枠（CORE-50）を配置する複合構成。",
-      "payload": {
-        "headers": ["コンポーネント", "プロトコル", "役割"],
-        "rows": [
-          ["Ingestion", "HTTPS/gRPC", "データ受領"],
-          ["Processing", "Python 3.12", "正規化・検証"],
-          ["Storage", "Parquet/Iceberg", "長期分散蓄積"],
-          ["Serving", "OpenAPI", "外部API提供"]
-        ]
-      },
-      "right_template_id": "CORE-50",
-      "right_payload": {
-        "placeholder_label": "右ペイン用：パイプライン詳細フロー図（PowerPoint上で貼付）",
-        "caption": "各処理レイヤーのレイテンシと暗号化境界"
-      },
-      "split_ratio": 0.5
-    },
-    {
-      "template_id": "CORE-80",
-      "title": "複合スプリット分割：損益ブリッジとKPIサマリー",
-      "subtitle": "FINANCIAL BRIDGE & PERFORMANCE KPIS",
-      "lead_text": "左ペインに主要増減ステップ（CORE-80）、右ペインに関連重要業績指標（CORE-60）を連動配置。",
-      "payload": {
-        "unit": "億円",
-        "steps": [
-          {
-            "label": "前期売上",
-            "value": 500.0,
-            "is_total": true
-          },
-          {
-            "label": "既存成長",
-            "value": 120.0,
-            "is_total": false
-          },
-          {
-            "label": "新規参入",
-            "value": 85.0,
-            "is_total": false
-          },
-          {
-            "label": "為替影響",
-            "value": -25.0,
-            "is_total": false
-          },
-          {
-            "label": "当期実績",
-            "value": 680.0,
-            "is_total": true
+            "value": "1,200",
+            "unit": "h",
+            "label": "現状：手作業集計",
+            "trend": "月間発生工数",
+            "note": "二重入力常態化：拠点別のExcel加工に消費"
           }
         ]
       },
@@ -322,22 +3934,442 @@
       "right_payload": {
         "metrics": [
           {
-            "label": "売上高達成率",
-            "value": "106.3",
-            "unit": "%",
-            "trend": "期初計画比 +6.3pt",
-            "is_positive": true
+            "value": "1",
+            "unit": "日",
+            "label": "目標：経営集計日数",
+            "trend": "15日→即日",
+            "is_positive": true,
+            "note": "共通レイク直結：全社KPIを日次で自動算出"
           },
           {
-            "label": "営業利益率",
-            "value": "18.2",
-            "unit": "%",
-            "trend": "前年同期比 +2.4pt",
-            "is_positive": true
+            "value": "2.1",
+            "unit": "億円",
+            "label": "目標：年間保守費",
+            "trend": "現行比-40%",
+            "is_positive": true,
+            "note": "旧4系統廃止：マネージド化で固定費を圧縮"
+          },
+          {
+            "value": "190",
+            "unit": "h",
+            "label": "目標：手作業集計",
+            "trend": "現行比-84%",
+            "is_positive": true,
+            "note": "API自動同期：例外監査のみに工数を限定"
           }
         ]
       },
-      "split_ratio": 0.55
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "投資採算サマリー：経営会議の意思決定アンカー指標",
+      "lead": "初期投資8.0億円に対する投資回収期間は1.4年、3年累計ROIは3.25倍と全社投資基準（回収2.5年以内）を大幅に上回る。 [CORE-60]",
+      "payload": {
+        "metrics": [
+          {
+            "value": "1.4y",
+            "label": "投資回収期間（Payback Period）",
+            "note": "早期黒字化：FY26下期のCRM先行稼働により2年目上期に累計投資を回収完了"
+          },
+          {
+            "value": "3.25x",
+            "label": "3ヶ年累計投資対効果（ROI倍率）",
+            "note": "高収益創出：初期投資8.0億円に対し3年累計で+26.0億円のネット利益改善を実現"
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-60",
+      "title": "CRM先行パイロットの定量成果と全社展開に向けた示唆",
+      "lead": "首都圏での先行検証により商談成約率+14pt・見積作成時間65%短縮を実証し、来期からの全拠点展開の確度を高めた。",
+      "footnote": "出典：営業推進部 CRM先行パイロット効果測定（FY26上期・n=85名） [CORE-60×CORE-90 60:40]",
+      "payload": {
+        "metrics": [
+          {
+            "value": "38.0",
+            "unit": "%",
+            "label": "大型案件の商談成約率",
+            "trend": "導入前+14pt",
+            "is_positive": true,
+            "note": "統合履歴活用：過去事例とROI試算の即時提示が奏功"
+          },
+          {
+            "value": "25",
+            "unit": "min",
+            "label": "1件あたり見積作成時間",
+            "trend": "導入前-65%",
+            "is_positive": true,
+            "note": "AI自動下書き：構成チェックと価格承認の自動化で短縮"
+          }
+        ]
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "成功要因：UI入力標準化",
+            "points": [
+              "入力半減：必須8項目へ厳選し現場定着",
+              "即時還元：営業自身の週報作成が自動化"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "横展開：全国拠点へ適用",
+            "points": [
+              "推進役派遣：首都圏リーダーが研修支援",
+              "指標連動：成約率と入力率を拠点KPI化"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-70",
+      "title": "基盤刷新による業務・IT構造の対比（As-Is / To-Be）",
+      "lead": "部門別の夜間バッチ・個別保守体制から、イベント駆動APIと共通データレイクを軸とする全社統合基盤へ転換する。",
+      "footnote": "出典：中期DX推進計画 現行・理想アーキテクチャ対比表（2026年11月） [CORE-70]",
+      "payload": {
+        "axis_header": "比較観点",
+        "left_header": "現状課題 (As-Is)",
+        "right_header": "刷新後の姿 (To-Be)",
+        "rows": [
+          {
+            "axis": "データ連携方式",
+            "left_text": "夜間バッチ：部門別処理により経営集計が3週間遅延",
+            "right_text": "イベントAPI：15分以内の準リアルタイム全社自動同期"
+          },
+          {
+            "axis": "年間運用保守費",
+            "left_text": "高コスト固定：老朽オンプレ維持に年3.8億円を消費",
+            "right_text": "40%コスト削減：マネージド統合により年2.1億円へ圧縮"
+          },
+          {
+            "axis": "データ統制・監査",
+            "left_text": "権限分散：事業部ごとに定義が乖離し監査追跡が困難",
+            "right_text": "一元ガバナンス：共通カタログと統合IDで即時監査対応"
+          },
+          {
+            "axis": "拡張スケーラビリティ",
+            "left_text": "帯域逼迫：月末ピーク時に遅延し新規施策追加を阻害",
+            "right_text": "弾力スケール：負荷連動の自動拡張で事業成長へ即応"
+          },
+          {
+            "axis": "業務AIの活用度",
+            "left_text": "個別試行止まり：マスタ分断により前処理が手作業化",
+            "right_text": "全社本番実装：整備済みレイク直結でAIを標準業務化"
+          }
+        ],
+        "comparison_mode": "before_after"
+      }
+    },
+    {
+      "template_id": "CORE-70",
+      "title": "アーキテクチャ選定：従来型個別改修案と統合ハイブリッド案の比較",
+      "lead": "初期費用の安さだけでB案を選ぶと保守高止まりが続くため、3年総コストと拡張性に優れるC案（右列）を採択する。",
+      "footnote": "出典：アーキテクチャ選定委員会 方式比較レビュー（2026年11月） [CORE-70]",
+      "payload": {
+        "axis_header": "評価軸",
+        "left_header": "B案：既存部分改修",
+        "right_header": "C案：統合クラウド（推奨）",
+        "rows": [
+          {
+            "axis": "マスタデータ構造",
+            "left_text": "分散残存：変換バッチが増殖し不整合リスクが継続",
+            "right_text": "完全統合：顧客・製品マスタを単一正本へ抜本統一"
+          },
+          {
+            "axis": "3年累計ネット効果",
+            "left_text": "+8.5億円：保守削減が限定的で投資回収に2.6年要す",
+            "right_text": "+26.0億円：保守40%減と増収効果で1.4年回収を達成"
+          },
+          {
+            "axis": "AI・分析の即応性",
+            "left_text": "都度抽出：分析のたびにIT部門の個別データ抽出が必要",
+            "right_text": "レイク直結：現場がセルフBIと業務AIから即座に活用"
+          },
+          {
+            "axis": "ベンダーロックイン",
+            "left_text": "固定化継続：旧仕様を知る特定外注先への依存が深刻化",
+            "right_text": "標準技術採用：オープン標準API化で社内内製へ移管"
+          }
+        ],
+        "comparison_mode": "highlight_right"
+      }
+    },
+    {
+      "template_id": "CORE-70",
+      "title": "推進体制の選定：社内PMO主導ハイブリッド体制と全面外注の比較",
+      "lead": "改修速度と社内ノウハウ蓄積の両面から、外注丸投げではなく社内PMO主導の内製ハイブリッド体制（左列）を採用する。",
+      "footnote": "出典：人事・PMO室 開発体制比較検討書（FY26） [CORE-70]",
+      "payload": {
+        "axis_header": "比較軸",
+        "left_header": "推奨：内製ハイブリッド",
+        "right_header": "比較：外部ベンダー一括",
+        "rows": [
+          {
+            "axis": "仕様変更の反映速度",
+            "left_text": "2週間スプリント：現場要望を即座に優先順位付け反映",
+            "right_text": "2〜3ヶ月遅延：都度の見積・変更契約手続きが発生"
+          },
+          {
+            "axis": "運用知見の蓄積",
+            "left_text": "社内資産化：アーキテクト30名が育ち継続改善が自走",
+            "right_text": "外部流出：保守フェーズも高額な外注費が半永久継続"
+          },
+          {
+            "axis": "3ヶ年総開発・保守費",
+            "left_text": "14.3億円：2年目以降の外注圧縮により総費用を抑制",
+            "right_text": "19.8億円：追加改修費と保守単価上昇でコスト膨張"
+          }
+        ],
+        "comparison_mode": "highlight_left"
+      }
+    },
+    {
+      "template_id": "CORE-70",
+      "title": "災害対策（DR）設計のトレードオフ：システム重要度別の使い分け",
+      "lead": "全システムを一律構成とせず、基幹受注系は東西マルチリージョン、社内管理系はマルチAZ構成と使い分け費用を最適化する。 [CORE-70]",
+      "payload": {
+        "left_header": "同一圏マルチAZ（管理系）",
+        "right_header": "東西マルチリージョン（基幹系）",
+        "rows": [
+          {
+            "axis": "目標復旧時間 (RTO)",
+            "left_text": "15分以内：同一都市圏内の待機系へ自動切替",
+            "right_text": "1分未満：東西常時稼働により災害時も無停止継続"
+          },
+          {
+            "axis": "インフラ運用コスト",
+            "left_text": "標準水準：リージョン間転送料が不要で高効率",
+            "right_text": "標準比1.4倍：常時同期費用を基幹受注系に限定許容"
+          }
+        ],
+        "comparison_mode": "neutral"
+      }
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "経営会議への最終提言：基盤刷新の成功に向けた3つの意思決定原則",
+      "lead": "3年累計+26億円の利益創出を確実に達成するため、「二重投資の遮断・段階移行・横断ガバナンス」の3原則を徹底する。",
+      "footnote": "出典：デジタル変革推進本部 最終提言サマリー（2026年11月25日） [CORE-90]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "二重投資の即時遮断と成長領域への集中",
+            "points": [
+              "既存改修の原則凍結：本日決裁で旧オンプレへの新規機能追加を停止し初期投資8.0億円へ資源を一本化",
+              "削減原資の自動還流：旧4系統の停止で生まれる年1.7億円の保守削減分をクラウド・AI拡充へ優先配分"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "高ROI領域（CRM）からの段階移行で1.4年回収",
+            "points": [
+              "ビッグバン回避：18ヶ月・5フェーズの段階カットオーバーにより業務停止リスクを極小化",
+              "早期成功モデル：年間効果11.0億円のCRM領域を初年度に本番稼働させ全社展開の推進力を確立"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "社長直轄PMOと部門KPI連動による現場定着",
+            "points": [
+              "15名横断PMO設置：IT部門任せとせず各事業部の業務責任者を兼務招集し例外業務の標準化を断行",
+              "評価指標への組込：セルフBI活用率と手作業削減時間を各事業部の年度KPIへ連動させ自走化を担保"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "時間軸別の実行アジェンダ：初年度の短期成果と中長期の自走体制",
+      "lead": "初年度は手作業撤廃とCRM先行稼働に集中し（左）、2年目以降は旧系全廃と社内内製化による高収益体質を定着させる（右）。",
+      "footnote": "出典：全社DX推進PMO 短期・中長期アクション整理（FY26〜FY28） [CORE-90×CORE-90 60:40]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "初年度（FY26）の短期必達ゴール",
+            "points": [
+              "共通レイク稼働：顧客・製品マスタの名寄せを完了し日次KPI集計を開始",
+              "CRM本番切替：首都圏の成功モデルを全国4拠点へ展開し成約率を向上"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "現場負荷を抑える移行支援策",
+            "points": [
+              "並行稼働の徹底：切替前後1ヶ月の自動突合で数値不整合リスクを排除",
+              "旧帳票の計画廃止：新ダッシュボード稼働と同時に旧Excel転記を終了"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "四半期ゲートによる予算規律",
+            "points": [
+              "段階資金解放：各期の定着KPI達成を次期投資枠解放の必須条件に設定",
+              "迅速要員シフト：遅延兆候は週次PMO会議で即座に専任要員を再配置"
+            ],
+            "is_highlighted": true
+          }
+        ]
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "旧4系統の完全停止",
+            "points": [
+              "保守圧縮：年3.8億から2.1億円へ削減",
+              "監視自動化：マネージド化で夜間無人運用"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "AI自律運用の全社拡大",
+            "points": [
+              "需要予測：SCM欠品と滞留在庫を半減",
+              "照会自動化：定型問い合わせの8割を即答"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "内製30名体制へ移管",
+            "points": [
+              "外注20%以下：コア設計を社内で完結",
+              "2週間改修：市場変化へ即応する開発定着"
+            ],
+            "is_highlighted": true
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "ネクストステップ：本日承認後に即時着手する2大初期アクション",
+      "lead": "経営会議での決裁後ただちにPMO発足通達と現行改修の凍結審査を開始し、来月第1週のキックオフへ接続する。 [CORE-90]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "今週中：横断PMO発足令とメンバー15名のアサイン確定",
+            "points": [
+              "体制発足：各事業部長より専任・兼務リーダーを指名し来週月曜に初回PMO委員会を開催"
+            ],
+            "is_highlighted": false
+          },
+          {
+            "heading": "来月末まで：現行6基幹の改修案件棚卸と凍結リスト確定",
+            "points": [
+              "予算組替：法対応を除く下期改修予定案件を凍結し共通基盤の初期設計枠へ予算を再配分"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "総括：投資決裁の結論と3ヶ年キャッシュ創出見通し",
+      "lead": "初期投資8.0億円の決裁により1.4年での早期回収と3年累計+26.0億円の利益改善を実現し、持続的成長基盤を確立する。",
+      "footnote": "出典：デジタル変革推進本部・財務統括部 経営会議決裁総括（2026年11月） [CORE-90×CORE-30 40:60]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "決裁結論：C案8億円採択",
+            "points": [
+              "高投資効率：ROI 3.25倍・1.4年回収を達成",
+              "競争力強化：意思決定を3週間から即日化"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "リスク統制：段階移行担保",
+            "points": [
+              "関門管理：四半期ゲートで投資規律を維持",
+              "無停止切替：並行突合と即時切戻しを完備"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "right_template_id": "CORE-30",
+      "right_payload": {
+        "subtitle": "累積ネットキャッシュ効果推移",
+        "unit": "億円",
+        "categories": [
+          "FY26上期",
+          "FY26下期",
+          "FY27",
+          "FY28"
+        ],
+        "series": [
+          {
+            "name": "累積ネット効果",
+            "values": [
+              -1.8,
+              -2.8,
+              11.5,
+              26.0
+            ]
+          }
+        ],
+        "highlight_category_index": 3,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "split_ratio": "40:60"
+    },
+    {
+      "template_id": "CORE-90",
+      "title": "両輪マネジメント：攻めの収益拡大と守りの移行統制の均等整理",
+      "lead": "トップライン成長を牽引する事業面の示唆（左）と、ダウンサイドリスクを抑える統制面の示唆（右）を対等に整理する。",
+      "footnote": "出典：経営企画部・リスク管理委員会 統合レビュー（2026年11月） [CORE-90×CORE-90 50:50]",
+      "payload": {
+        "blocks": [
+          {
+            "heading": "攻めの成長：顧客単価と継続率の同時改善",
+            "points": [
+              "統合提案の定着：クラウドとAI支援のセット導入で平均単価を1.3倍化",
+              "予兆対応の標準化：利用低下アラートへの早期介入で解約率1.2%を維持"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "横展開の加速：首都圏モデルの全国移植",
+            "points": [
+              "型化による短縮：実証済みの商談テンプレートで立ち上げ期間を半減"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "守りの統制：段階移行による業務無停止",
+            "points": [
+              "並行突合の義務化：1円単位の計数一致を確認後に旧系統を計画停止",
+              "切戻し手順の完備：万一の異常時は2時間以内に待機系へ即時復旧"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "予算規律の維持：例外改修の厳格審査",
+            "points": [
+              "二重投資の防止：法対応以外の既存改修を凍結し8億円枠を厳守"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "50:50"
     }
   ]
 }

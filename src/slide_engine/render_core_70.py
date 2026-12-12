@@ -1,192 +1,283 @@
-"""Renderer for Comparison slide (CORE-70).
-
-Renders two contrasting columns (Before/After, Pros/Cons, Current/Target)
-with distinct headers, bullets, and optional highlight accents. Automatically
-switches to vertical top/bottom stacking inside narrow split panes.
-"""
+"""Renderer for Comparison slide (CORE-70)."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Literal
 
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import (
     BoundingBox,
+    ColorKey,
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
-    clamp_length,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
 )
-from slide_engine.models import BasePayload, SafeText, ShortText, TemplateSpec
+from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
+type ComparisonMode = Literal["before_after", "highlight_right", "highlight_left", "neutral"]
+type HighlightSide = Literal["none", "left", "right"]
+type HeaderRole = Literal["accent", "muted", "neutral"]
 
-class ComparisonColumn(BasePayload):
-    """Column definition for Comparison slide."""
 
-    header: ShortText
-    sub_header: ShortText | None = None
-    points: list[SafeText] = Field(min_length=1, max_length=6)
-    is_highlighted: bool = False
+class ComparisonRow(StrictModel):
+    """Single horizontally aligned comparison row paired by evaluation axis."""
+
+    axis: SafeText = Field(description="比較観点ラベル")
+    left_text: SafeText = Field(description="比較左列（現状・案A等）の記述")
+    right_text: SafeText = Field(description="比較右列（理想・案B等）の記述")
 
 
 class Core70Payload(BasePayload):
     """Payload for Comparison / Before-After slide (CORE-70)."""
 
-    left_column: ComparisonColumn
-    right_column: ComparisonColumn
+    axis_header: SafeText | None = Field(default=None, description="左端の比較観点列ヘッダー見出し")
+    left_header: SafeText = Field(description="比較左列のメイン見出し")
+    right_header: SafeText = Field(description="比較右列のメイン見出し")
+    rows: ImmutableSeq[ComparisonRow] = Field(
+        min_length=2, max_length=5, description="観点別の対比行リスト (2〜5観点)"
+    )
+    comparison_mode: ComparisonMode = Field(
+        default="before_after",
+        description="対比表現モード (before_after: 右強調＋遷移矢印, highlight_right: 右強調・矢印なし, highlight_left: 左強調・矢印なし, neutral: 中立比較・矢印なし)",
+    )
 
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Enforce point count and character limits for split layout."""
-        max_pts = max(len(self.left_column.points), len(self.right_column.points))
-        if max_pts > 4:
-            raise ValueError(
-                f"{pane_name} comparison '{template_id}' in split layout exceeds legibility limit: "
-                f"{max_pts} points > 4 points maximum."
-            )
-        for col_name, col in [("Left", self.left_column), ("Right", self.right_column)]:
-            for p_idx, pt in enumerate(col.points):
-                if len(pt) > 80:
-                    raise ValueError(
-                        f"{pane_name} comparison '{template_id}' {col_name} column point {p_idx + 1} "
-                        f"in split layout exceeds character limit: {len(pt)} chars > 80 chars maximum."
-                    )
-
-
-_SAMPLE_CORE70: dict[str, Any] = {
-    "left_column": {
-        "header": "現状課題 (As-Is)",
-        "sub_header": "サイロ化された個別最適システム",
-        "points": [f"部門間でのデータ連携が手動バッチに依存し遅延が発生 (課題{i})" for i in range(1, 7)],
-        "is_highlighted": False,
-    },
-    "right_column": {
-        "header": "理想姿 (To-Be)",
-        "sub_header": "イベント駆動型リアルタイム統合基盤",
-        "points": [f"ゼロトラストセキュリティ下での全社リアルタイムAPI連携の実現 (施策{i})" for i in range(1, 7)],
-        "is_highlighted": True,
-    },
-}
-
-_SAMPLE_CORE70_SPLIT: dict[str, Any] = {
-    "left_column": {
-        "header": "現状課題 (As-Is)",
-        "sub_header": "サイロ化された個別最適",
-        "points": [f"部門間データ連携が手動バッチに依存 (課題{i})" for i in range(1, 5)],
-        "is_highlighted": False,
-    },
-    "right_column": {
-        "header": "理想姿 (To-Be)",
-        "sub_header": "リアルタイム統合基盤",
-        "points": [f"全社リアルタイムAPI連携の実現 (施策{i})" for i in range(1, 5)],
-        "is_highlighted": True,
-    },
-}
-
-_INVALID_SAMPLES_CORE70: list[dict[str, Any]] = [
-    {
-        "left_column": {"header": "H", "points": []},  # Violates min_length=1
-        "right_column": {"header": "H", "points": ["P"]},
-    }
-]
 
 SPEC = TemplateSpec(
     payload_type=Core70Payload,
-    supports_split=True,
+    supports_split=False,
     description="Comparison Box",
-    sample_payload=_SAMPLE_CORE70,
-    split_sample_payload=_SAMPLE_CORE70_SPLIT,
-    invalid_sample_payloads=_INVALID_SAMPLES_CORE70,
+    summary_ja="観点軸で水平アラインされた Before/After・As-Is/To-Be 対比表 (2〜5観点)",
+)
+
+AXIS_COL_WIDTH: Final[Length] = Inches(2.000)
+ARROW_GAP: Final[Length] = Inches(0.360)
+MAX_ROW_HEIGHT: Final[Length] = Inches(1.250)
+AXIS_MAX_LINES: Final[int] = 2
+CELL_MAX_LINES: Final[int] = 2
+
+_MODE_CONFIG: Final[Mapping[ComparisonMode, tuple[HighlightSide, bool]]] = MappingProxyType(
+    {
+        "before_after": ("right", True),
+        "highlight_right": ("right", False),
+        "highlight_left": ("left", False),
+        "neutral": ("none", False),
+    }
+)
+
+BOOKTABS_BORDER: Final[TableBorderSpec] = TableBorderSpec(
+    "border", SlideMaster.BORDER_WIDTH_THIN_PT
+)
+MUTED_HDR_BOTTOM: Final[TableBorderSpec] = TableBorderSpec("primary", SlideMaster.RULE_THICKNESS.pt)
+HEADER_SEP_WIDTH_PT: Final[float] = 2.25
+HEADER_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec("bg_white", HEADER_SEP_WIDTH_PT)
+HEADER_ROLE_TOKENS: Final[
+    Mapping[HeaderRole, tuple[ColorKey, ColorKey, TableBorderSpec | None]]
+] = MappingProxyType(
+    {
+        "accent": ("accent", "text_light", None),
+        "muted": ("bg_light", "text_dark", MUTED_HDR_BOTTOM),
+        "neutral": ("primary", "text_light", None),
+    }
+)
+CORNER_HEADER_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    border_bottom=BOOKTABS_BORDER,
+    border_right=HEADER_SEP_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+CORNER_EMPTY_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    border_right=HEADER_SEP_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+ARROW_HEADER_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+ARROW_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    pad_x=Length(0),
+    pad_y=SlideMaster.CARD_PADDING_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+AXIS_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color=None,
+    border_bottom=BOOKTABS_BORDER,
+    border_right=HEADER_SEP_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.CARD_PADDING_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
 )
 
 
-COL_GAP = Inches(0.250)
-COL_INNER_PAD = Inches(0.240)
-MIN_SIDE_BY_SIDE_WIDTH = Inches(4.200)
-
-
-def _render_comparison_column(
-    slide: Slide,
-    column: ComparisonColumn,
-    box: BoundingBox,
-) -> None:
-    """Render a single comparison column card with adaptive typography."""
-    bg_color = SlideMaster.COLORS["bg_white"] if column.is_highlighted else SlideMaster.COLORS["bg_light"]
-    border_color = SlideMaster.COLORS["accent"] if column.is_highlighted else SlideMaster.COLORS["border"]
-    border_width = 1.5 if column.is_highlighted else 1.0
-
-    ShapeBuilder.add_card(
-        slide,
-        box,
-        bg_color=bg_color,
-        border_color=border_color,
-        border_width_pt=border_width,
+def _side_cell_style(is_hl: bool, *, is_left: bool, show_arrow: bool) -> TableCellStyle:
+    """Build comparison body cell style aligned with header column separators."""
+    return TableCellStyle(
+        bg_color="accent_bg" if is_hl else None,
+        border_bottom=BOOKTABS_BORDER,
+        border_left=HEADER_SEP_BORDER if (is_left or not show_arrow) else None,
+        border_right=HEADER_SEP_BORDER if (is_left and not show_arrow) else None,
+        pad_x=SlideMaster.CARD_PADDING_X,
+        pad_y=SlideMaster.CARD_PADDING_Y,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
     )
 
-    inner_box = box.inset(COL_INNER_PAD, COL_INNER_PAD, max_ratio_x=0.08, max_ratio_y=0.08)
-    space_gap_pt = min(6.0, max(1.5, inner_box.height.pt * 0.02))
-    header_col_key = "accent" if column.is_highlighted else "primary"
 
-    points_count = max(1, len(column.points))
-    points_total_weight = 0.65
-    single_point_weight = points_total_weight / points_count
+def _header_role(highlight_side: HighlightSide, side: Literal["left", "right"]) -> HeaderRole:
+    if highlight_side == "none":
+        return "neutral"
+    return "accent" if highlight_side == side else "muted"
 
-    specs: list[ParagraphSpec] = [
-        ParagraphSpec(
-            text=column.header,
-            weight=0.18,
-            max_pt=15.0,
-            min_pt=8.0,
-            color_key=header_col_key,
-            bold=True,
-            space_after_pt=None if column.sub_header else (space_gap_pt * 1.2),
-        ),
-        ParagraphSpec(
-            text=column.sub_header,
-            weight=0.12,
-            max_pt=10.5,
-            min_pt=8.0,
-            color_key="text_muted",
-            space_after_pt=space_gap_pt * 1.2,
-        ),
-    ]
 
-    for point in column.points:
-        specs.append(
-            ParagraphSpec(
-                text=f"•  {point}",
-                weight=single_point_weight,
-                max_pt=11.0,
-                min_pt=8.0,
-                color_key="text_dark",
-                space_after_pt=space_gap_pt * 0.6,
-            )
+def _build_header_cells(
+    payload: Core70Payload, highlight_side: HighlightSide, *, show_arrow: bool
+) -> list[TableCell]:
+    """Build native TableCell definitions for the comparison header row."""
+    corner_cell = (
+        TableCell(
+            (
+                ParagraphSpec(
+                    payload.axis_header,
+                    SlideMaster.FONT_PT_BODY,
+                    "text_muted",
+                    bold=True,
+                    is_heading=True,
+                ),
+            ),
+            CORNER_HEADER_STYLE,
         )
+        if payload.axis_header is not None
+        else TableCell((), CORNER_EMPTY_STYLE)
+    )
+    cells: list[TableCell] = [corner_cell]
+    for side, text in (("left", payload.left_header), ("right", payload.right_header)):
+        role = _header_role(highlight_side, "left" if side == "left" else "right")
+        bg_color, text_color, border_bottom = HEADER_ROLE_TOKENS[role]
+        border_left = HEADER_SEP_BORDER if (side == "left" or not show_arrow) else None
+        border_right = HEADER_SEP_BORDER if (side == "left" and not show_arrow) else None
+        style = TableCellStyle(
+            bg_color=bg_color,
+            border_bottom=border_bottom,
+            border_left=border_left,
+            border_right=border_right,
+            pad_x=SlideMaster.CARD_PADDING_X,
+            pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+            vertical_anchor=MSO_ANCHOR.MIDDLE,
+        )
+        spec = ParagraphSpec(
+            text,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            text_color,
+            bold=True,
+            alignment=PP_ALIGN.CENTER,
+            is_heading=True,
+        )
+        cells.append(TableCell((spec,), style))
+        if side == "left" and show_arrow:
+            cells.append(TableCell((), ARROW_HEADER_STYLE))
+    return cells
 
-    ShapeBuilder.add_styled_paragraph_stack(slide, inner_box, specs)
+
+def _build_data_row(
+    row: ComparisonRow, highlight_side: HighlightSide, *, show_arrow: bool
+) -> list[TableCell]:
+    """Build a single comparison row of native TableCells with optional arrow column."""
+    axis_cell = TableCell(
+        (
+            ParagraphSpec(
+                row.axis,
+                SlideMaster.FONT_PT_BODY,
+                "primary",
+                bold=True,
+                max_lines=AXIS_MAX_LINES,
+                is_heading=True,
+            ),
+        ),
+        AXIS_CELL_STYLE,
+    )
+    left_cell = TableCell(
+        (
+            ParagraphSpec(
+                row.left_text,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                bold_lead_in=True,
+                max_lines=CELL_MAX_LINES,
+            ),
+        ),
+        _side_cell_style(highlight_side == "left", is_left=True, show_arrow=show_arrow),
+    )
+    right_cell = TableCell(
+        (
+            ParagraphSpec(
+                row.right_text,
+                SlideMaster.FONT_PT_BODY,
+                "text_dark",
+                bold_lead_in=True,
+                max_lines=CELL_MAX_LINES,
+            ),
+        ),
+        _side_cell_style(highlight_side == "right", is_left=False, show_arrow=show_arrow),
+    )
+    if show_arrow:
+        arrow_cell = TableCell(
+            (
+                ParagraphSpec(
+                    "▶",
+                    SlideMaster.FONT_PT_BODY,
+                    "text_muted",
+                    alignment=PP_ALIGN.CENTER,
+                    max_lines=1,
+                ),
+            ),
+            ARROW_CELL_STYLE,
+        )
+        return [axis_cell, left_cell, arrow_cell, right_cell]
+    return [axis_cell, left_cell, right_cell]
 
 
 def render_core_70(slide: Slide, payload: Core70Payload, box: BoundingBox) -> None:
-    """Render dual-column or vertically stacked comparison boxes.
+    """Render horizontally aligned comparison rows as a native OpenXML table."""
+    highlight_side, show_arrow = _MODE_CONFIG[payload.comparison_mode]
+    num_rows = len(payload.rows)
+    total_h = Length(int(SlideMaster.HEADER_BAND_HEIGHT) + int(MAX_ROW_HEIGHT) * num_rows)
+    table_box = box.center_vertical(total_h)
+    header_h = SlideMaster.HEADER_BAND_HEIGHT
+    _, data_box = table_box.split_vertical_top(header_h, Length(0))
+    row_heights = (
+        header_h,
+        *(b.height for b in data_box.split_vertical_weights((1,) * num_rows, Length(0))),
+    )
 
-    Args:
-        slide: Target slide.
-        payload: Core70Payload instance.
-        box: Content BoundingBox.
-    """
-    gap = clamp_length(COL_GAP, max_val=min(box.width, box.height) * 0.05)
-    if box.width >= MIN_SIDE_BY_SIDE_WIDTH:
-        col_width = Length(int((box.width - gap) / 2))
-        first_box = BoundingBox(box.left, box.top, col_width, box.height)
-        second_box = BoundingBox(Length(box.left + col_width + gap), box.top, col_width, box.height)
-    else:
-        row_height = Length(int((box.height - gap) / 2))
-        first_box = BoundingBox(box.left, box.top, box.width, row_height)
-        second_box = BoundingBox(box.left, Length(box.top + row_height + gap), box.width, row_height)
-
-    _render_comparison_column(slide, payload.left_column, first_box)
-    _render_comparison_column(slide, payload.right_column, second_box)
+    fixed_w = Length(int(AXIS_COL_WIDTH) + (int(ARROW_GAP) if show_arrow else 0))
+    _, sides_box = table_box.split_horizontal_left(fixed_w, Length(0))
+    left_w, right_w = (b.width for b in sides_box.split_horizontal_weights((1, 1), Length(0)))
+    col_widths: tuple[Length, ...] = (
+        (AXIS_COL_WIDTH, left_w, ARROW_GAP, right_w)
+        if show_arrow
+        else (AXIS_COL_WIDTH, left_w, right_w)
+    )
+    table_rows = [
+        _build_header_cells(payload, highlight_side, show_arrow=show_arrow),
+        *[_build_data_row(row, highlight_side, show_arrow=show_arrow) for row in payload.rows],
+    ]
+    ShapeBuilder.add_table(
+        slide, table_box, table_rows, col_widths=col_widths, row_heights=row_heights
+    )

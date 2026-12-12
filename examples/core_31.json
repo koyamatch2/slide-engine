@@ -1,0 +1,314 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-31",
+      "title": "主要6業務プロセスにおける自動化率の現状と刷新後目標",
+      "lead": "全6業務で自動化率を倍増以上へ引き上げ、特に経営実績集計は85.0%まで自動化し月間1,200時間を創出する。",
+      "footnote": "出典：業務改革推進室 業務棚卸・自動化目標試算（FY26→FY28） [CORE-31]",
+      "takeaway": "優先着手：手作業負荷が最大の経営実績集計と顧客名寄せから標準API化を先行し、初年度に半数の工数を削減する。",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "経営実績・予実集計",
+          "顧客マスタ名寄せ",
+          "見積・契約承認処理",
+          "在庫引当・補充発注",
+          "月次連結決算突合",
+          "監査証跡レポート作成"
+        ],
+        "series": [
+          {
+            "name": "FY28刷新後目標",
+            "values": [
+              85.0,
+              80.0,
+              76.5,
+              72.0,
+              68.5,
+              65.0
+            ]
+          },
+          {
+            "name": "FY26現行水準",
+            "values": [
+              22.0,
+              28.5,
+              35.0,
+              38.0,
+              31.0,
+              25.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "部門別のセルフBI活用率とAI業務適用率の定着目標比較",
+      "lead": "先行導入する営業本部とSCM本部で活用率80%超を目標とし、全社平均を大きく牽引するベンチマークとする。",
+      "footnote": "出典：全社DX推進PMO 部門別定着KPI目標（FY27末時点） [CORE-31×CORE-31 50:50]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "営業本部",
+          "SCM本部",
+          "財務統括",
+          "人事総務",
+          "生産技術"
+        ],
+        "series": [
+          {
+            "name": "BI活用目標",
+            "values": [
+              88.0,
+              82.5,
+              79.0,
+              72.0,
+              68.5
+            ]
+          },
+          {
+            "name": "現行活用率",
+            "values": [
+              34.0,
+              29.5,
+              38.0,
+              22.0,
+              19.5
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-31",
+      "right_payload": {
+        "unit": "%",
+        "categories": [
+          "営業本部",
+          "SCM本部",
+          "財務統括",
+          "人事総務",
+          "生産技術"
+        ],
+        "series": [
+          {
+            "name": "AI適用目標",
+            "values": [
+              78.0,
+              70.5,
+              65.0,
+              60.0,
+              54.0
+            ]
+          },
+          {
+            "name": "現行適用率",
+            "values": [
+              18.0,
+              12.0,
+              15.0,
+              10.5,
+              8.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 1
+      },
+      "split_ratio": "50:50"
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "システム領域別の年間運用コスト増減率試算（FY26比）",
+      "lead": "旧4系統の廃止により最大48.5%のコスト削減を実現。AI基盤のみ機能拡充に伴い+12.0%の計画増となる。",
+      "footnote": "出典：IT基盤部・財務統括部 保守運用費見直し試算（FY28時点） [CORE-31]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "AI推論基盤",
+          "共通認証系",
+          "財務会計系",
+          "在庫管理系",
+          "旧営業DB系"
+        ],
+        "series": [
+          {
+            "name": "運用費増減率",
+            "values": [
+              12.0,
+              -18.5,
+              -32.0,
+              -41.0,
+              -48.5
+            ]
+          }
+        ],
+        "highlight_category_index": 4,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "全国4拠点における基幹API応答SLA達成率の検証結果",
+      "lead": "先行検証環境において全4拠点とも目標基準を上回る99%台後半のSLA達成率を記録し、本番移行基準をクリアした。",
+      "footnote": "出典：IT基盤部 性能負荷試験レポート（FY26 Q1検証） [CORE-31]",
+      "payload": {
+        "unit": "%",
+        "categories": [
+          "首都圏拠点",
+          "関西圏拠点",
+          "中部圏拠点",
+          "九州・他拠点"
+        ],
+        "series": [
+          {
+            "name": "新基盤実測値",
+            "values": [
+              99.98,
+              99.95,
+              99.92,
+              99.9
+            ]
+          },
+          {
+            "name": "移行承認基準",
+            "values": [
+              99.5,
+              99.5,
+              99.5,
+              99.5
+            ]
+          }
+        ],
+        "data_label_mode": "all",
+        "decimal_places": 2
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "顧客ID統合パイロット拠点と未統合拠点の成約率比較（%）",
+      "lead": "先行パイロット導入チームは成約率38%と未導入群（24%）を14pt上回り、全社展開の定量根拠を実証した。 [CORE-31]",
+      "payload": {
+        "categories": [
+          "ID統合済チーム",
+          "未統合チーム"
+        ],
+        "series": [
+          {
+            "name": "商談成約率",
+            "values": [
+              38.0,
+              24.0
+            ]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "highlight_only",
+        "decimal_places": 0
+      }
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "領域別の月間手作業集計時間と自動化による削減アクション",
+      "lead": "営業・在庫の2領域で月間手作業の7割を占めており、共通レイク直結により合計920時間の削減を見込む。",
+      "footnote": "出典：業務改革推進室 月間手作業工数調査（全社計1,200時間） [CORE-31×CORE-90 60:40]",
+      "payload": {
+        "unit": "時間",
+        "categories": [
+          "営業実績集計",
+          "在庫受払突合",
+          "連結管理会計",
+          "購買実績照合"
+        ],
+        "series": [
+          {
+            "name": "現行手作業",
+            "values": [
+              480.0,
+              360.0,
+              220.0,
+              140.0
+            ]
+          },
+          {
+            "name": "刷新後残存",
+            "values": [
+              60.0,
+              50.0,
+              45.0,
+              35.0
+            ]
+          }
+        ],
+        "highlight_series_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 0
+      },
+      "right_template_id": "CORE-90",
+      "right_payload": {
+        "blocks": [
+          {
+            "heading": "営業・在庫：日次API自動連携",
+            "points": [
+              "Excel撤廃：各拠点の手入力転記を全廃",
+              "即時集計：商談・在庫を15分周期で同期"
+            ],
+            "is_highlighted": true
+          },
+          {
+            "heading": "創出工数：顧客提案へ再配分",
+            "points": [
+              "訪問拡大：営業1人あたり週3時間を創出",
+              "分析高度化：企画部門は施策立案へ集中"
+            ],
+            "is_highlighted": false
+          }
+        ]
+      },
+      "split_ratio": "60:40"
+    },
+    {
+      "template_id": "CORE-31",
+      "title": "基幹システム別のデータ連携遅延時間とボトルネック箇所",
+      "lead": "旧営業DBの夜間バッチ待ちが最大のボトルネックとなっており、CDCリアルタイム複製への置換で解消する。",
+      "footnote": "出典：IT基盤部 現行バッチ処理時間計測（2026年11月） [CORE-31×CORE-50 50:50]",
+      "payload": {
+        "unit": "時間",
+        "categories": [
+          "旧営業支援DB",
+          "旧在庫バッチ",
+          "財務仕訳連携",
+          "調達マスタ系"
+        ],
+        "series": [
+          {
+            "name": "平均遅延時間",
+            "values": [
+              18.5,
+              14.0,
+              8.5,
+              4.0
+            ]
+          }
+        ],
+        "highlight_category_index": 0,
+        "data_label_mode": "all",
+        "decimal_places": 1
+      },
+      "right_template_id": "CORE-50",
+      "right_payload": {
+        "placeholder_label": "現行夜間バッチの連鎖遅延フロー図",
+        "brief": "旧営業DBのロック待ちから翌朝集計遅延に至る経路を図示",
+        "caption": "図：夜間バッチ競合箇所とAPI置換ポイント"
+      },
+      "split_ratio": "50:50"
+    }
+  ]
+}

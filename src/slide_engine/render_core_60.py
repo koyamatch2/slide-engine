@@ -1,179 +1,195 @@
-"""Renderer for KPI Summary Cards slide (CORE-60).
-
-Renders high-impact metric cards with primary numbers, units,
-descriptive labels, and positive/negative trend badges. Automatically
-switches to a 2x2 or vertical stack layout inside narrow split panes.
-"""
+"""Renderer for KPI Summary Cards slide (CORE-60)."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
-from pptx.util import Inches
-from pydantic import Field, StringConstraints
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.util import Length
+from pydantic import Field
 
-from slide_engine.core_base import BoundingBox, FontEngine, ShapeBuilder, SlideMaster
-from slide_engine.models import BasePayload, ShortText, TemplateSpec
+from slide_engine.core_base import (
+    BoundingBox,
+    ColorKey,
+    ParagraphSpec,
+    ShapeBuilder,
+    SlideMaster,
+    TableBorderSpec,
+    TableCell,
+    TableCellStyle,
+)
+from slide_engine.models import (
+    AsciiText,
+    BasePayload,
+    ImmutableSeq,
+    SafeText,
+    StrictModel,
+    TemplateSpec,
+    UnitText,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
-MetricValue = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)]
-MetricUnit = Annotated[str, StringConstraints(strip_whitespace=True, max_length=15)]
-MetricTrend = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
 
-
-class KpiMetric(BasePayload):
+class KpiMetric(StrictModel):
     """Metric item for KPI summary card."""
 
-    value: MetricValue
-    unit: MetricUnit | None = None
-    label: ShortText
-    trend: MetricTrend | None = None
-    is_positive: bool | None = None
+    value: AsciiText = Field(
+        description="KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)",
+    )
+    unit: UnitText | None = Field(
+        default=None,
+        description="数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)",
+        json_schema_extra={"quota": 4},
+    )
+    label: SafeText = Field(
+        description="KPI指標名ラベル (2行以内)",
+    )
+    trend: SafeText | None = Field(
+        default=None,
+        description="トレンド比較ラベル (前年比等)",
+    )
+    is_positive: bool | None = Field(
+        default=None,
+        description="トレンド極性（True: 好転/青緑, False: 悪化/赤・左バー強調, None: 中立/灰）",
+    )
+    note: SafeText = Field(
+        description="要因・補足コメント (必須・3行以内・左揃え・要点：根拠形式で冒頭太字可)",
+    )
 
 
 class Core60Payload(BasePayload):
     """Payload for KPI Summary Cards slide (CORE-60)."""
 
-    metrics: list[KpiMetric] = Field(min_length=2, max_length=4)
-
-
-_SAMPLE_CORE60: dict[str, Any] = {
-    "metrics": [
-        {
-            "label": f"重要業績評価指標 {i}",
-            "value": f"{i * 128.5}",
-            "unit": "億円",
-            "trend": f"前年同期比 +{i * 6.4}% 達成",
-            "is_positive": True,
-        }
-        for i in range(1, 5)
-    ]
-}
-
-_INVALID_SAMPLES_CORE60: list[dict[str, Any]] = [
-    {"metrics": [{"label": "A", "value": "1"}]},  # Violates min_length=2
-    {"metrics": [{"label": "A", "value": "1" * 30}, {"label": "B", "value": "2"}]},  # Value exceeds limit
-]
-
-SPEC = TemplateSpec(
-    payload_type=Core60Payload,
-    supports_split=True,
-    description="KPI Summary Cards",
-    sample_payload=_SAMPLE_CORE60,
-    invalid_sample_payloads=_INVALID_SAMPLES_CORE60,
-)
-
-
-CARD_GAP = Inches(0.200)
-CARD_INNER_PAD = Inches(0.220)
-MIN_KPI_COL_WIDTH = Inches(1.850)
-
-
-def _resolve_trend_color(is_positive: bool | None) -> str:
-    """Resolve trend badge color key based on polarity."""
-    if is_positive is True:
-        return "secondary"
-    if is_positive is False:
-        return "accent"
-    return "text_muted"
-
-
-def _render_kpi_card(
-    slide: Slide,
-    metric: KpiMetric,
-    card_box: BoundingBox,
-) -> None:
-    """Render an individual KPI card with dynamically scaled typography."""
-    ShapeBuilder.add_card(
-        slide,
-        card_box,
-        bg_color=SlideMaster.COLORS["bg_white"],
-        border_color=SlideMaster.COLORS["border"],
-        border_width_pt=1.0,
+    metrics: ImmutableSeq[KpiMetric] = Field(
+        min_length=2,
+        max_length=3,
+        description="KPIカードリスト (2〜3枚・縦積み横長カード)",
     )
 
-    inner_box = card_box.inset(CARD_INNER_PAD, CARD_INNER_PAD, max_ratio_x=0.08, max_ratio_y=0.10)
-    tb = ShapeBuilder.add_textbox(slide, inner_box)
-    tf = tb.text_frame
-
-    label_avail_h = inner_box.scale_height(0.22)
-    val_avail_h = inner_box.scale_height(0.45)
-    trend_avail_h = inner_box.scale_height(0.22)
-    space_gap_pt = min(10.0, max(2.0, inner_box.height.pt * 0.04))
-
-    # Metric Label
-    ShapeBuilder.add_styled_paragraph(
-        tf,
-        metric.label.upper(),
-        inner_box.width,
-        label_avail_h,
-        max_pt=11.0,
-        min_pt=8.0,
-        color_key="text_muted",
-        bold=True,
-        space_after_pt=space_gap_pt,
-        is_first=True,
-    )
-
-    # Big Number Value + Unit
-    full_val_text = f"{metric.value} {metric.unit}" if metric.unit else metric.value
-    val_font_len = FontEngine.calculate_font_size(
-        full_val_text,
-        inner_box.width,
-        val_avail_h,
-        max_pt=38.0,
-        min_pt=10.0,
-    )
-
-    p_val = tf.add_paragraph()
-    p_val.text = metric.value
-    p_val.font.name = SlideMaster.FONT_FAMILY_SECONDARY
-    p_val.font.size = val_font_len
-    p_val.font.bold = True
-    p_val.font.color.rgb = SlideMaster.COLORS["primary"]
-
-    if metric.unit:
-        unit_pt = max(9.0, min(16.0, val_font_len.pt * 0.45))
-        run_unit = p_val.add_run()
-        run_unit.text = f" {metric.unit}"
-        run_unit.font.name = SlideMaster.FONT_FAMILY_PRIMARY
-        run_unit.font.size = FontEngine.pt(unit_pt)
-        run_unit.font.bold = True
-        run_unit.font.color.rgb = SlideMaster.COLORS["secondary"]
-
-    p_val.space_after = FontEngine.pt(space_gap_pt * 0.8)
-
-    # Trend Indicator
-    if metric.trend:
-        ShapeBuilder.add_styled_paragraph(
-            tf,
-            metric.trend,
-            inner_box.width,
-            trend_avail_h,
-            max_pt=10.5,
-            min_pt=8.0,
-            color_key=_resolve_trend_color(metric.is_positive),
-            bold=True,
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when trend polarity is specified while trend label is omitted."""
+        _ = is_split
+        return tuple(
+            f"metrics[{idx}] sets is_positive while trend is None."
+            for idx, metric in enumerate(self.metrics)
+            if metric.trend is None and metric.is_positive is not None
         )
 
 
-def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
-    """Render KPI cards dynamically using single-row or grid layout.
+SPEC = TemplateSpec(
+    payload_type=Core60Payload,
+    description="KPI Summary Cards",
+    summary_ja="重要指標ビッグナンバー縦積み横長カード (2〜3枚／左バー異常値強調・単位統合・要因解説必須)",
+)
 
-    Args:
-        slide: Target slide.
-        payload: Core60Payload instance.
-        box: Content BoundingBox.
-    """
-    grid = box.adaptive_grid(
-        num_items=len(payload.metrics),
-        min_col_width=MIN_KPI_COL_WIDTH,
-        gap_x=CARD_GAP,
-        gap_y=CARD_GAP,
-        balance_rows=True,
+WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 2)
+SPLIT_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (2, 3)
+LABEL_MAX_LINES: Final[int] = 2
+NOTE_MAX_LINES: Final[int] = 3
+
+DIVIDER_BORDER: Final[TableBorderSpec] = TableBorderSpec("border", SlideMaster.BORDER_WIDTH_THIN_PT)
+QUANT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="bg_light",
+    border_right=DIVIDER_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+NOTE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
+    bg_color="bg_light",
+    border_left=DIVIDER_BORDER,
+    pad_x=SlideMaster.CARD_PADDING_X,
+    pad_y=SlideMaster.HEADER_BAND_PAD_Y,
+    vertical_anchor=MSO_ANCHOR.MIDDLE,
+)
+TREND_COLOR_MAP: Final[Mapping[bool | None, ColorKey]] = MappingProxyType(
+    {
+        True: "status_positive",
+        False: "status_negative",
+        None: "text_muted",
+    }
+)
+
+
+def _build_quant_specs(metric: KpiMetric, *, is_split: bool) -> list[ParagraphSpec]:
+    """Build left-aligned typography stack for metric label(+unit), value, and trend."""
+    heading_text = f"{metric.label}（{metric.unit}）" if metric.unit else metric.label
+    value_pt = SlideMaster.FONT_PT_KPI_SPLIT if is_split else SlideMaster.FONT_PT_COVER_TITLE
+    return [
+        ParagraphSpec(
+            heading_text,
+            SlideMaster.FONT_PT_BODY,
+            "primary",
+            bold=True,
+            alignment=PP_ALIGN.LEFT,
+            space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT,
+            max_lines=LABEL_MAX_LINES,
+            is_heading=True,
+        ),
+        ParagraphSpec(
+            metric.value,
+            value_pt,
+            "text_dark",
+            bold=True,
+            alignment=PP_ALIGN.LEFT,
+            space_after_pt=SlideMaster.SPACE_AFTER_COMPACT_PT if metric.trend else None,
+            max_lines=1,
+            is_heading=True,
+        ),
+        ParagraphSpec(
+            metric.trend,
+            SlideMaster.FONT_PT_LABEL,
+            TREND_COLOR_MAP[metric.is_positive],
+            bold=True,
+            alignment=PP_ALIGN.LEFT,
+            max_lines=1,
+        ),
+    ]
+
+
+def _render_kpi_card(
+    slide: Slide, metric: KpiMetric, card_box: BoundingBox, *, is_split: bool
+) -> None:
+    """Render a horizontal KPI card as a single 1x3 native table with left accent column."""
+    accent_color: ColorKey = "status_negative" if metric.is_positive is False else "primary"
+    accent_style = TableCellStyle(
+        bg_color=accent_color,
+        pad_x=Length(0),
+        pad_y=Length(0),
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    note_spec = ParagraphSpec(
+        metric.note,
+        SlideMaster.FONT_PT_BODY,
+        "text_dark",
+        bold_lead_in=True,
+        alignment=PP_ALIGN.LEFT,
+        max_lines=NOTE_MAX_LINES,
+    )
+    accent_box, body_box = card_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    weights = SPLIT_QUANT_NOTE_WEIGHTS if is_split else WIDE_QUANT_NOTE_WEIGHTS
+    body_col_widths = tuple(b.width for b in body_box.split_horizontal_weights(weights, Length(0)))
+    row_cells = (
+        TableCell((), accent_style),
+        TableCell(_build_quant_specs(metric, is_split=is_split), QUANT_CELL_STYLE),
+        TableCell((note_spec,), NOTE_CELL_STYLE),
+    )
+    ShapeBuilder.add_table(
+        slide,
+        card_box,
+        (row_cells,),
+        col_widths=(accent_box.width, *body_col_widths),
+        row_heights=(card_box.height,),
     )
 
-    for metric, card_box in zip(payload.metrics, grid, strict=False):
-        _render_kpi_card(slide, metric, card_box)
+
+def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
+    """Render vertically stacked horizontal KPI cards with full-height alignment."""
+    is_split = box.width < SlideMaster.CONTENT_BOX.width
+    grid = box.sub_grid(len(payload.metrics), 1, Length(0), SlideMaster.GRID_GAP)
+    for metric, card_box in zip(payload.metrics, grid, strict=True):
+        _render_kpi_card(slide, metric, card_box, is_split=is_split)

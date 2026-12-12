@@ -1,5 +1,6 @@
 .git
 .github
+.githooks
 .pytest_cache
 .ruff_cache
 .mypy_cache
@@ -15,6 +16,8 @@ dist
 build
 *.egg-info
 .DS_Store
-Rule.md
-TEMPLATE_DEV_GUIDE.md
+AGENTS.md
 tests/
+artifacts/*
+!artifacts/ai_slide_rules.json
+requirements-dev.lock

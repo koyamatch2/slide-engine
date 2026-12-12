@@ -1,7 +1,7 @@
 """Command Line Interface entry point for Slide Engine.
 
 Handles standard input/output streaming, arguments parsing,
-and proper operating system exit codes.
+and proper operating system exit codes (0: Success, 1: Validation Error, 2: Engine Failure, 3: I/O Error).
 """
 
 from __future__ import annotations
@@ -10,94 +10,116 @@ import argparse
 import io
 import json
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NoReturn
 
-from slide_engine.controller import generate_presentation
-from slide_engine.models import PresentationDeck
+from slide_engine.controller import (
+    CliUsageError,
+    PresentationDeck,
+    StrictArgumentParser,
+    format_deck_load_error,
+    format_engine_error,
+    generate_presentation,
+    load_deck_bounded,
+)
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
 
-
-def _load_deck(input_file: str | None) -> PresentationDeck:
-    """Read and validate the PresentationDeck from file or stdin."""
-    try:
-        if input_file:
-            with open(input_file, encoding="utf-8") as f:
-                json_str = f.read()
-        else:
-            json_str = sys.stdin.read()
-        return PresentationDeck.model_validate_json(json_str)
-    except Exception as exc:
-        sys.stderr.write(f"Schema Validation Error: {exc}\n")
-        sys.exit(1)
+__all__ = ["main"]
 
 
-def _save_presentation(prs: PresentationType, output_file: str | None) -> None:
-    """Save the Presentation to a file or stream to stdout buffer."""
-    try:
-        if output_file:
-            prs.save(output_file)
-        else:
-            buffer = io.BytesIO()
-            prs.save(buffer)
-            buffer.seek(0)
-            sys.stdout.buffer.write(buffer.read())
-            sys.stdout.buffer.flush()
-    except Exception as exc:
-        sys.stderr.write(f"Output I/O Error: {exc}\n")
-        sys.exit(3)
+def _emit_telemetry(payload: dict[str, Any]) -> None:
+    """Emit a single-line JSON telemetry event to stderr."""
+    sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stderr.flush()
 
 
-def main() -> None:
-    """Execute slide-engine CLI pipeline."""
-    parser = argparse.ArgumentParser(
-        description="Slide Engine - Production automated PowerPoint generation CLI",
+def _parse_args() -> argparse.Namespace:
+    """Parse CLI arguments using strict error routing."""
+    parser = StrictArgumentParser(
+        description="Slide Engine - Production automated PowerPoint generation CLI"
     )
     parser.add_argument(
-        "-i", "--input",
+        "-i",
+        "--input",
         dest="input_file",
-        help="Path to input JSON specification file (defaults to STDIN)",
+        type=Path,
+        help="Input JSON file path (defaults to STDIN)",
     )
     parser.add_argument(
-        "-o", "--output",
+        "-o",
+        "--output",
         dest="output_file",
-        help="Path to output .pptx file (defaults to STDOUT)",
+        type=Path,
+        help="Output .pptx file path (defaults to STDOUT)",
     )
-    parser.add_argument(
-        "--fail-on-fallback",
-        action="store_true",
-        help="Exit with non-zero exit code if any slide triggers fallback (CORE-00)",
-    )
+    return parser.parse_args()
 
-    args = parser.parse_args()
 
-    # 1. Read input JSON payload
-    deck = _load_deck(args.input_file)
+def _load_deck(input_file: Path | None) -> PresentationDeck:
+    """Read bounded bytes and validate the PresentationDeck from file or stdin."""
+    return load_deck_bounded(input_file if input_file is not None else sys.stdin.buffer)
 
-    # 2. Generate presentation
+
+def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
+    """Save the Presentation to a file or stream to stdout buffer."""
+    if output_file is not None:
+        with output_file.open("wb") as fh:
+            prs.save(fh)
+        return
+    buffer = io.BytesIO()
+    prs.save(buffer)
+    sys.stdout.buffer.write(buffer.getvalue())
+    sys.stdout.buffer.flush()
+
+
+def _run() -> int:
+    """Run CLI pipeline and return deterministic exit code with single-line JSON telemetry."""
+    try:
+        args = _parse_args()
+    except CliUsageError as exc:
+        _emit_telemetry({"event": "cli_usage_error", "message": str(exc)})
+        return 1
+
+    try:
+        deck = _load_deck(args.input_file)
+    except Exception as exc:
+        code, payload = format_deck_load_error(exc, include_stage=True, include_traceback=True)
+        _emit_telemetry(payload)
+        return code
+
     try:
         prs, summary = generate_presentation(deck)
     except Exception as exc:
-        sys.stderr.write(f"Fatal Engine Failure: {exc}\n")
-        sys.exit(2)
+        code, payload = format_engine_error(exc, include_traceback=True)
+        _emit_telemetry(payload)
+        return code
 
-    # Emit telemetry to STDERR conforming to Observability rules
-    sys.stderr.write(json.dumps(summary) + "\n")
-    sys.stderr.flush()
-
-    # Validate strict generation constraint
-    if args.fail_on_fallback and summary.get("fallback_slides", 0) > 0:
-        fallback_count = summary["fallback_slides"]
-        sys.stderr.write(
-            f"Strict Generation Failure: {fallback_count} slide(s) fell back to error placeholder.\n"
+    try:
+        _save_presentation(prs, args.output_file)
+    except OSError as exc:
+        _emit_telemetry(
+            {
+                "event": "io_error",
+                "stage": "output",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            }
         )
-        sys.exit(4)
+        return 3
+    except Exception as exc:
+        code, payload = format_engine_error(exc, include_traceback=True)
+        _emit_telemetry(payload)
+        return code
 
-    # 3. Output PowerPoint binary
-    _save_presentation(prs, args.output_file)
-    sys.exit(0)
+    _emit_telemetry(dict(summary))
+    return 0
 
+
+def main() -> NoReturn:
+    """Execute slide-engine CLI pipeline and exit with standardized status code."""
+    raise SystemExit(_run())
 
 
 if __name__ == "__main__":

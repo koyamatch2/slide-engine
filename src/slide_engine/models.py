@@ -1,236 +1,196 @@
-"""Data contract layer defining Pydantic V2 schemas and strict boundary validation.
-
-Enforces text truncation limits, resource ceilings, and dynamically discovers
-template schemas and specifications from plugin render modules.
-"""
+"""Plugin data contract layer defining Pydantic V2 schemas, boundary types, and template specs."""
 
 from __future__ import annotations
 
-import glob
-import importlib
-import os
-from typing import Annotated, Any, Literal
+import re
+from collections.abc import Sequence
+from typing import Annotated, Any, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    WithJsonSchema,
+    model_validator,
+)
+from pydantic import FiniteFloat as _PydanticFiniteFloat
 
-# Maximum limits to prevent denial of service and memory exhaustion
-MAX_SLIDES_PER_DECK = 100
-MAX_SHORT_TEXT_LEN = 80
-MAX_SAFE_TEXT_LEN = 150
-
-# String type constraints
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SHORT_TEXT_LEN)]
-SafeText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_SAFE_TEXT_LEN)]
-ThemeName = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=MAX_SHORT_TEXT_LEN,
-        pattern=r"^[a-zA-Z0-9_-]+$",
-    ),
+__all__ = [
+    "ASCII_PRINTABLE_PATTERN",
+    "MAX_NOTES_LEN",
+    "MAX_TEXT_LEN",
+    "UNIT_TEXT_PATTERN",
+    "AsciiText",
+    "BasePayload",
+    "FiniteFloat",
+    "ImmutableSeq",
+    "NotesText",
+    "SafeText",
+    "SlideLayoutType",
+    "StrictIntLiteral",
+    "StrictModel",
+    "TemplateSpec",
+    "UnitText",
 ]
 
-
-class BasePayload(BaseModel):
-    """Base model enforcing strict configuration for all template payloads."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, validate_assignment=True)
-
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Validate payload density when rendered in a split pane. Default: no restriction."""
-        return
+ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
+UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
+_TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
+_INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+)
 
 
-# ----------------------------------------------------------------------
-# Template Specification Structure
-# ----------------------------------------------------------------------
+MAX_TEXT_LEN: Final[int] = 1000
+MAX_NOTES_LEN: Final[int] = 4000
+_MAX_RAW_LEN_MULTIPLIER: Final[int] = 2
+_NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
+_NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
 
 
-class TemplateSpec(BasePayload):
-    """Metadata specification for each template plugin."""
+def _clean_text_lines(value: str, *, max_raw_len: int) -> list[str]:
+    if len(value) > max_raw_len:
+        raise ValueError(f"Raw text exceeds maximum allowed length of {max_raw_len} characters.")
+    if _INVALID_XML_CHAR_RE.search(value):
+        raise ValueError("Text contains characters forbidden in XML 1.0.")
+    return [
+        stripped for line in value.splitlines() if (stripped := _TAB_RUN_RE.sub(" ", line).strip())
+    ]
+
+
+def _normalize_line_breaks(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    parts = _clean_text_lines(value, max_raw_len=MAX_TEXT_LEN * _MAX_RAW_LEN_MULTIPLIER)
+    if not parts:
+        return ""
+    merged = [parts[0]]
+    for part in parts[1:]:
+        prev_ch, next_ch = merged[-1][-1], part[0]
+        if (
+            prev_ch.isascii()
+            and next_ch.isascii()
+            and prev_ch not in _NO_SPACE_AFTER_ASCII
+            and next_ch not in _NO_SPACE_BEFORE_ASCII
+        ):
+            merged.append(" ")
+        merged.append(part)
+    return "".join(merged)
+
+
+def _normalize_notes(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    return "\n".join(_clean_text_lines(value, max_raw_len=MAX_NOTES_LEN * _MAX_RAW_LEN_MULTIPLIER))
+
+
+def _reject_bool(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("Boolean is not allowed for numeric literal field.")
+    return value
+
+
+def _coerce_strict_int_to_float(value: Any) -> Any:
+    if type(value) is not int:
+        return value
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise ValueError("Integer exceeds finite float range.") from exc
+
+
+type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
+type SafeText = Annotated[
+    str,
+    BeforeValidator(_normalize_line_breaks),
+    StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
+]
+type NotesText = Annotated[
+    str,
+    BeforeValidator(_normalize_notes),
+    StringConstraints(min_length=1, max_length=MAX_NOTES_LEN),
+]
+type AsciiText = Annotated[
+    SafeText,
+    StringConstraints(pattern=ASCII_PRINTABLE_PATTERN),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_TEXT_LEN,
+            "pattern": ASCII_PRINTABLE_PATTERN,
+        }
+    ),
+]
+type UnitText = Annotated[
+    SafeText,
+    StringConstraints(pattern=UNIT_TEXT_PATTERN),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_TEXT_LEN,
+            "pattern": UNIT_TEXT_PATTERN,
+        }
+    ),
+]
+type FiniteFloat = Annotated[
+    _PydanticFiniteFloat,
+    Field(strict=True),
+    BeforeValidator(_coerce_strict_int_to_float),
+]
+type StrictIntLiteral[T] = Annotated[T, BeforeValidator(_reject_bool)]
+type SlideLayoutType = Literal["cover", "section", "body"]
+
+
+class StrictModel(BaseModel):
+    """Immutable strict base model forbidding extra fields, coercion, and non-finite floats."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False, strict=True)
+
+
+class BasePayload(StrictModel):
+    """Base contract for all template plugin payload schemas."""
+
+    def validate_split_payload(self) -> None:
+        """Enforce optional split-pane constraints when rendered in a horizontal split."""
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Return non-fatal aesthetic/density lint messages for pre-flight auditing."""
+        _ = is_split
+        return ()
+
+
+class TemplateSpec(StrictModel):
+    """Declarative specification for a template plugin."""
 
     payload_type: type[BasePayload]
-    supports_split: bool
-    description: str
-    sample_payload: dict[str, Any]
-    split_sample_payload: dict[str, Any] | None = None
-    invalid_sample_payloads: list[dict[str, Any]] = Field(default_factory=list)
-    renders_header: bool = True
-    layout_type: Literal["cover", "agenda", "body", "blank"] = "body"
-    is_fallback: bool = False
+    description: SafeText
+    summary_ja: SafeText
+    supports_split: bool = True
+    supports_narrow_pane: bool = False
+    supports_takeaway: bool = False
+    uses_chart_rules: bool = False
+    layout_type: SlideLayoutType = "body"
+    prompt_rules: ImmutableSeq[SafeText] = ()
 
     @property
-    def effective_split_payload(self) -> dict[str, Any]:
-        """Return split-optimized payload, or default sample_payload if none specified."""
-        return self.split_sample_payload if self.split_sample_payload is not None else self.sample_payload
-
-    def create_fallback_payload(
-        self,
-        error_title: str,
-        error_message: str,
-        raw_dump: str,
-    ) -> BasePayload:
-        """Create a fallback payload instance if this template is configured as a fallback."""
-        if not self.is_fallback:
-            raise TypeError(f"Template '{self.description}' is not configured as a fallback template.")
-        return self.payload_type.model_validate({
-            "error_title": error_title,
-            "error_message": error_message,
-            "raw_payload_dump": raw_dump,
-        })
-
-
-# ----------------------------------------------------------------------
-# Slide and Deck Definitions
-# ----------------------------------------------------------------------
-
-
-def _validate_single_pane(template_id: str, payload_data: Any, is_right: bool = False) -> BasePayload:
-    """Validate a single template payload against the registry.
-
-    Args:
-        template_id: Template identifier (e.g., 'CORE-10').
-        payload_data: Raw payload data (dict or model).
-        is_right: Whether this is validating the right-hand split pane.
-
-    Returns:
-        Validated BasePayload instance.
-    """
-    spec = TEMPLATE_REGISTRY.get(template_id)
-    if not spec:
-        raise ValueError(f"Unknown template_id: '{template_id}'.")
-
-    if is_right and not spec.supports_split:
-        raise ValueError(f"Template '{template_id}' does not support horizontal split.")
-
-    if isinstance(payload_data, spec.payload_type):
-        return payload_data
-    return spec.payload_type.model_validate(payload_data)
-
-
-class SlideDefinition(BaseModel):
-    """Complete specification for a single presentation slide."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    template_id: str
-    title: ShortText = Field(default="")
-    subtitle: ShortText | None = None
-    lead_text: SafeText | None = None
-    payload: BasePayload
-
-    # Horizontal split layout options
-    right_template_id: str | None = None
-    right_payload: BasePayload | None = None
-    split_ratio: float = Field(default=0.5, ge=0.25, le=0.75)
-
-    @model_validator(mode="before")
-    @classmethod
-    def prepare_panes(cls, data: Any) -> Any:
-        """Validate and construct pane payloads before model instantiation."""
-        if not isinstance(data, dict):
-            return data
-
-        data_dict = dict(data)
-        tid = data_dict.get("template_id")
-        if not isinstance(tid, str):
-            return data_dict
-
-        # 1. Validate primary payload
-        raw_payload = data_dict.get("payload")
-        data_dict["payload"] = _validate_single_pane(tid, raw_payload, is_right=False)
-
-        # 2. Handle split pane
-        raw_right_payload = data_dict.get("right_payload")
-        right_tid = data_dict.get("right_template_id")
-
-        if raw_right_payload is None and right_tid is None:
-            return data_dict
-        if raw_right_payload is None or right_tid is None:
-            raise ValueError(
-                "Both 'right_template_id' and 'right_payload' must be provided together for split layout."
-            )
-
-        data_dict["right_template_id"] = right_tid
-        data_dict["right_payload"] = _validate_single_pane(right_tid, raw_right_payload, is_right=True)
-        return data_dict
+    def renders_header(self) -> bool:
+        """Return whether this template renders the standard header chrome."""
+        return self.layout_type == "body"
 
     @model_validator(mode="after")
-    def validate_split_constraints(self) -> SlideDefinition:
-        """Validate split layout rules and density constraints with zero __setattr__ bypass."""
-        if self.right_payload is None:
-            return self
-
-        left_spec = TEMPLATE_REGISTRY.get(self.template_id)
-        if left_spec and not left_spec.supports_split:
-            raise ValueError(f"Primary template '{self.template_id}' does not support horizontal split.")
-
-        if not self.right_template_id:
-            raise ValueError("right_template_id must be specified when right_payload is present.")
-
-        self.payload.validate_split_density("Left", self.template_id)
-        self.right_payload.validate_split_density("Right", self.right_template_id)
+    def _validate_spec_contracts(self) -> Self:
+        """Enforce structural consistency on declared plugin metadata."""
+        if self.payload_type is BasePayload or not self.payload_type.model_fields:
+            raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
+        if self.supports_split and not self.renders_header:
+            raise ValueError("supports_split requires layout_type='body'.")
+        if self.supports_narrow_pane and not self.supports_split:
+            raise ValueError("supports_narrow_pane requires supports_split=True.")
+        if self.supports_takeaway and not self.renders_header:
+            raise ValueError("supports_takeaway requires layout_type='body'.")
         return self
-
-
-class PresentationDeck(BaseModel):
-    """Root model for an entire presentation deck."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    theme_name: ThemeName = Field(default="corporate_blue")
-    slides: list[SlideDefinition] = Field(min_length=1, max_length=MAX_SLIDES_PER_DECK)
-
-
-# ----------------------------------------------------------------------
-# Dynamic Discovery and Module Initialization (At Bottom to Avoid Cycles)
-# ----------------------------------------------------------------------
-
-_LOADED_TEMPLATE_MODULES: dict[str, Any] = {}
-
-
-def get_loaded_template_modules() -> dict[str, Any]:
-    """Return cached dictionary of loaded template modules."""
-    return _LOADED_TEMPLATE_MODULES
-
-
-def discover_template_specs() -> dict[str, TemplateSpec]:
-    """Dynamically discover and register TemplateSpec instances from render_core_*.py modules.
-
-    Scans the package directory for 'render_core_*.py' files and retrieves their
-    top-level 'SPEC' attribute conforming to TemplateSpec.
-
-    Returns:
-        Mapping of template_id (e.g. 'CORE-10') to TemplateSpec.
-
-    Raises:
-        RuntimeError: If any template module fails to import.
-        ValueError: If any template module does not export a valid TemplateSpec.
-    """
-    registry: dict[str, TemplateSpec] = {}
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    pattern = os.path.join(current_dir, "render_core_*.py")
-
-    for file_path in sorted(glob.glob(pattern)):
-        module_name = os.path.splitext(os.path.basename(file_path))[0]
-        suffix = module_name.replace("render_core_", "")
-        template_id = f"CORE-{suffix.upper()}"
-
-        try:
-            mod = importlib.import_module(f"slide_engine.{module_name}")
-        except Exception as exc:
-            raise RuntimeError(f"Failed to import template module '{module_name}': {exc}") from exc
-
-        spec = getattr(mod, "SPEC", None)
-        if not isinstance(spec, TemplateSpec):
-            raise ValueError(f"Module '{module_name}' must export a valid 'SPEC: TemplateSpec' attribute.")
-
-        _LOADED_TEMPLATE_MODULES[template_id] = mod
-        registry[template_id] = spec
-
-    return registry
-
-
-# Initial discovery of all available template specifications
-TEMPLATE_REGISTRY: dict[str, TemplateSpec] = discover_template_specs()

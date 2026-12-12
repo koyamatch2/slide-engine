@@ -1,0 +1,394 @@
+{
+  "slides": [
+    {
+      "template_id": "CORE-25",
+      "title": "3ヶ年統合ロードマップ（FY26上期〜FY28下期）",
+      "lead": "FY26下期からの共通クラウド基盤構築と業務アプリ段階移行をクリティカルパスとし、5領域を同期推進する。",
+      "footnote": "出典：中期DX推進計画 マスタースケジュール（2026年11月） [CORE-25]",
+      "payload": {
+        "track_header": "領域 / 部門",
+        "highlight_legend": "重点施策・クリティカルパス",
+        "periods": [
+          "FY26上期",
+          "FY26下期",
+          "FY27上期",
+          "FY27下期",
+          "FY28上期",
+          "FY28下期"
+        ],
+        "tracks": [
+          {
+            "name": "共通データ基盤",
+            "subtitle": "IT基盤部",
+            "items": [
+              {
+                "label": "要件・設計",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "統合レイク構築・移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": true
+              },
+              {
+                "label": "自律運用最適化",
+                "start_period": 5,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "データ統制整備",
+            "subtitle": "データ推進室",
+            "items": [
+              {
+                "label": "標準規約策定",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "全社カタログ展開",
+                "start_period": 3,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "基幹業務アプリ",
+            "subtitle": "業務システム部",
+            "items": [
+              {
+                "label": "現行棚卸",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "標準API連携開発",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "段階カットオーバー",
+                "start_period": 4,
+                "end_period": 6,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "業務AI活用基盤",
+            "subtitle": "AI推進室",
+            "items": [
+              {
+                "label": "CRM領域PoC",
+                "start_period": 2,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "業務AI全社展開",
+                "start_period": 3,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "人材育成・PMO",
+            "subtitle": "人事・PMO室",
+            "items": [
+              {
+                "label": "PMO発足",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "育成計画策定",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "内製化研修展開",
+                "start_period": 4,
+                "end_period": 5,
+                "is_highlighted": false
+              },
+              {
+                "label": "自走定着",
+                "start_period": 6,
+                "end_period": 6,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "基本設計承認",
+            "period": 2
+          },
+          {
+            "label": "先行移行判定",
+            "period": 4
+          },
+          {
+            "label": "旧系完全停止",
+            "period": 6
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "FY26年度 四半期実行計画：CRM先行移行と関門スケジュール",
+      "lead": "初年度はQ1の設計確定後、Q2〜Q4でCRM基盤の先行構築と本番稼働を完遂し、早期の成功モデルを確立する。",
+      "footnote": "出典：全社DX推進PMO 初年度詳細工程表（FY26） [CORE-25]",
+      "payload": {
+        "periods": [
+          "FY26 Q1",
+          "FY26 Q2",
+          "FY26 Q3",
+          "FY26 Q4"
+        ],
+        "tracks": [
+          {
+            "name": "CRM先行刷新",
+            "subtitle": "営業システム課",
+            "items": [
+              {
+                "label": "要件定義",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "CRM基盤構築・移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "営業業務標準化",
+            "items": [
+              {
+                "label": "商談定義統一",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "新フロー運用展開",
+                "start_period": 3,
+                "end_period": 4,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "現場定着支援",
+            "items": [
+              {
+                "label": "手順書作成",
+                "start_period": 2,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "全国4拠点研修",
+                "start_period": 3,
+                "end_period": 4,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "投資枠決裁",
+            "period": 1
+          },
+          {
+            "label": "設計確定",
+            "period": 2
+          },
+          {
+            "label": "CRM本番稼働",
+            "period": 4
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "初期90日スプリント計画：横断PMO立ち上げと凍結徹底",
+      "lead": "決裁後3ヶ月間でPMO体制発足と既存オンプレ改修の棚卸凍結を完了させ、第2四半期からの本格開発に備える。 [CORE-25]",
+      "payload": {
+        "periods": [
+          "1ヶ月目",
+          "2ヶ月目",
+          "3ヶ月目"
+        ],
+        "tracks": [
+          {
+            "name": "横断PMO運営",
+            "items": [
+              {
+                "label": "要員招集・規程",
+                "start_period": 1,
+                "end_period": 1,
+                "is_highlighted": false
+              },
+              {
+                "label": "6基幹棚卸・凍結",
+                "start_period": 2,
+                "end_period": 3,
+                "is_highlighted": true
+              }
+            ]
+          },
+          {
+            "name": "技術検証チーム",
+            "items": [
+              {
+                "label": "検証環境構築",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "接続PoC完了",
+                "start_period": 3,
+                "end_period": 3,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "template_id": "CORE-25",
+      "title": "旧オンプレミス資産の段階的並行稼働・計画停止スケジュール",
+      "lead": "新基盤の本番安定化を確認しながら5半期かけて旧4系統を順次停止し、保守契約の違約金と業務リスクを回避する。",
+      "footnote": "出典：IT基盤部 レガシー資産縮退計画（FY26下期〜FY28下期） [CORE-25]",
+      "payload": {
+        "track_header": "旧システム群",
+        "periods": [
+          "26下期",
+          "27上期",
+          "27下期",
+          "28上期",
+          "28下期"
+        ],
+        "tracks": [
+          {
+            "name": "旧営業支援DB",
+            "subtitle": "第1弾停止",
+            "items": [
+              {
+                "label": "並行稼働",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "完全停止・保管",
+                "start_period": 3,
+                "end_period": 3,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "旧在庫管理系",
+            "subtitle": "第2弾停止",
+            "items": [
+              {
+                "label": "現行維持",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "並行検証",
+                "start_period": 3,
+                "end_period": 3,
+                "is_highlighted": false
+              },
+              {
+                "label": "完全停止",
+                "start_period": 4,
+                "end_period": 4,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "旧連結集計系",
+            "subtitle": "第3弾停止",
+            "items": [
+              {
+                "label": "現行維持",
+                "start_period": 1,
+                "end_period": 2,
+                "is_highlighted": false
+              },
+              {
+                "label": "決算並行突合",
+                "start_period": 3,
+                "end_period": 4,
+                "is_highlighted": false
+              },
+              {
+                "label": "完全停止",
+                "start_period": 5,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          },
+          {
+            "name": "旧認証サーバ",
+            "subtitle": "最終統合",
+            "items": [
+              {
+                "label": "SSO段階移行",
+                "start_period": 2,
+                "end_period": 4,
+                "is_highlighted": false
+              },
+              {
+                "label": "物理撤去",
+                "start_period": 5,
+                "end_period": 5,
+                "is_highlighted": false
+              }
+            ]
+          }
+        ],
+        "milestones": [
+          {
+            "label": "CRM旧系停止",
+            "period": 3
+          },
+          {
+            "label": "オンプレ全廃",
+            "period": 5
+          }
+        ]
+      }
+    }
+  ]
+}

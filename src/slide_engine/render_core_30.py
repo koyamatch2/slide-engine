@@ -1,129 +1,172 @@
-"""Renderer for Native Chart slide (CORE-30).
-
-Renders native OpenXML charts (column, bar, line, pie) directly onto the slide
-canvas, ensuring embedded Excel sheet data integrity and client-side editability.
-"""
+"""Renderer for Native Clustered Column Chart slide (CORE-30)."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.chart import XL_CHART_TYPE
-from pydantic import Field, model_validator
+from pydantic import Field, NonNegativeInt, model_validator
 
-from slide_engine.core_base import BoundingBox, ShapeBuilder, SlideMaster
-from slide_engine.models import BasePayload, ShortText, TemplateSpec
+from slide_engine.core_base import BoundingBox
+from slide_engine.core_charts import (
+    MAX_CHART_SERIES,
+    ChartStyle,
+    DataLabelMode,
+    DecimalPlaces,
+    add_chart,
+    validate_chart_inputs,
+)
+from slide_engine.models import (
+    BasePayload,
+    FiniteFloat,
+    ImmutableSeq,
+    SafeText,
+    StrictIntLiteral,
+    StrictModel,
+    TemplateSpec,
+    UnitText,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
 
 
-class ChartSeries(BasePayload):
-    """Data series for native charts."""
+MIN_CATEGORIES: Final[int] = 2
+MAX_CATEGORIES: Final[int] = 6
+MAX_SPLIT_CATEGORIES: Final[int] = 4
+MAX_ALL_LABELS_POINTS: Final[int] = 12
+MAX_SPLIT_ALL_LABELS_POINTS: Final[int] = 8
 
-    name: ShortText
-    values: list[float] = Field(min_length=1, max_length=20)
+
+class ChartSeries(StrictModel):
+    """Data series for native clustered column charts."""
+
+    name: SafeText = Field(description="凡例・系列名")
+    values: ImmutableSeq[FiniteFloat] = Field(
+        min_length=MIN_CATEGORIES, max_length=MAX_CATEGORIES, description="系列データ数値リスト"
+    )
 
 
 class Core30Payload(BasePayload):
-    """Payload for Native OpenXML Chart slide (CORE-30)."""
+    """Payload for Native Clustered Column Chart slide (CORE-30)."""
 
-    chart_type: Literal["column", "bar", "line", "pie"]
-    categories: list[ShortText] = Field(min_length=1, max_length=20)
-    series: list[ChartSeries] = Field(min_length=1, max_length=6)
+    subtitle: SafeText | None = Field(
+        default=None,
+        description="チャート上部の小見出し (左右並列比較時の識別ラベル: 国内市場・海外市場等)",
+    )
+    unit: UnitText | None = Field(
+        default=None,
+        description="チャート共通単位表記 (億円, 件等・括弧不可)",
+    )
+    categories: ImmutableSeq[SafeText] = Field(
+        min_length=MIN_CATEGORIES,
+        max_length=MAX_CATEGORIES,
+        description=f"X軸カテゴリラベル (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}・分割時{MIN_CATEGORIES}〜{MAX_SPLIT_CATEGORIES})",
+    )
+    series: ImmutableSeq[ChartSeries] = Field(
+        min_length=1,
+        max_length=MAX_CHART_SERIES,
+        description=f"データ系列リスト (1〜{MAX_CHART_SERIES}系列)",
+    )
+    highlight_series_index: NonNegativeInt | None = Field(
+        default=None,
+        description="強調表示する系列インデックス (0始まり・複数系列時のみ・highlight_category_indexと排他)",
+    )
+    highlight_category_index: NonNegativeInt | None = Field(
+        default=None,
+        description="単一系列で強調表示するカテゴリインデックス (0始まり・highlight_series_indexと排他)",
+    )
+    data_label_mode: DataLabelMode = Field(
+        description=(
+            f"データラベル表示モード (all: 全表示 [複数系列時は単体{MAX_ALL_LABELS_POINTS}点以下・"
+            f"分割{MAX_SPLIT_ALL_LABELS_POINTS}点以下のみ可], highlight_only: 強調対象のみ, none: 非表示)"
+        ),
+    )
+    decimal_places: StrictIntLiteral[DecimalPlaces] | None = Field(
+        default=None,
+        description="データラベルの固定小数桁数 (0: 整数, 1: 小数第1位, 2: 小数第2位, 省略時は最大小数第2位まで自動桁揃え)",
+    )
+
+    def build_chart_style(self) -> ChartStyle:
+        """Construct validated ChartStyle tokens for this payload."""
+        return ChartStyle(
+            data_label_mode=self.data_label_mode,
+            highlight_series_index=self.highlight_series_index,
+            highlight_category_index=self.highlight_category_index,
+            decimal_places=self.decimal_places,
+            unit=self.unit,
+            subtitle=self.subtitle,
+        )
+
+    def validate_split_payload(self) -> None:
+        """Restrict category count in split panes."""
+        if len(self.categories) > MAX_SPLIT_CATEGORIES:
+            raise ValueError(
+                f"Split-pane chart allows at most {MAX_SPLIT_CATEGORIES} categories, "
+                f"got {len(self.categories)}."
+            )
+
+    def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
+        """Warn when multi-series all-point labels exceed readable density."""
+        max_points = MAX_SPLIT_ALL_LABELS_POINTS if is_split else MAX_ALL_LABELS_POINTS
+        total_points = len(self.categories) * len(self.series)
+        if self.data_label_mode == "all" and len(self.series) > 1 and total_points > max_points:
+            return (
+                f"data_label_mode='all' on multi-series charts recommends at most "
+                f"{max_points} total points, got {total_points}.",
+            )
+        return ()
 
     @model_validator(mode="after")
-    def validate_series_length(self) -> Core30Payload:
-        """Validate that all series have exactly the same length as categories."""
-        expected_len = len(self.categories)
-        for s in self.series:
-            if len(s.values) != expected_len:
-                msg = (
-                    f"Series '{s.name}' length ({len(s.values)}) does not match "
-                    f"categories length ({expected_len})."
-                )
-                raise ValueError(msg)
+    def validate_chart_integrity(self) -> Self:
+        """Validate template-specific bounds and shared chart contracts."""
+        validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            self.categories,
+            [(s.name, s.values) for s in self.series],
+            self.build_chart_style(),
+        )
         return self
 
-    def validate_split_density(self, pane_name: str, template_id: str) -> None:
-        """Enforce category and series limits for split layout."""
-        if len(self.categories) > 8:
-            raise ValueError(
-                f"{pane_name} chart '{template_id}' in split layout exceeds legibility limit: "
-                f"{len(self.categories)} categories > 8 categories maximum."
-            )
-        if len(self.series) > 3:
-            raise ValueError(
-                f"{pane_name} chart '{template_id}' in split layout exceeds legibility limit: "
-                f"{len(self.series)} series > 3 series maximum."
-            )
-
-
-_SAMPLE_CORE30: dict[str, Any] = {
-    "chart_type": "column",
-    "categories": [f"M{q}" for q in range(1, 21)],
-    "series": [
-        {"name": f"事業部 {s}", "values": [float(s * 10 + q) for q in range(1, 21)]}
-        for s in range(1, 7)
-    ],
-}
-
-_SAMPLE_CORE30_SPLIT: dict[str, Any] = {
-    "chart_type": "column",
-    "categories": [f"Q{q}" for q in range(1, 9)],
-    "series": [
-        {"name": f"事業部 {s}", "values": [float(s * 10 + q) for q in range(1, 9)]}
-        for s in range(1, 4)
-    ],
-}
-
-_INVALID_SAMPLES_CORE30: list[dict[str, Any]] = [
-    {
-        "chart_type": "column",
-        "categories": ["Q1", "Q2", "Q3"],
-        "series": [{"name": "Revenue", "values": [10.0, 20.0]}],
-    }
-]
 
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
-    supports_split=True,
-    description="Native Chart",
-    sample_payload=_SAMPLE_CORE30,
-    split_sample_payload=_SAMPLE_CORE30_SPLIT,
-    invalid_sample_payloads=_INVALID_SAMPLES_CORE30,
+    supports_takeaway=True,
+    uses_chart_rules=True,
+    description="Native Clustered Column Chart",
+    summary_ja=(
+        f"OpenXML 集合縦棒グラフ (単体{MIN_CATEGORIES}〜{MAX_CATEGORIES}カテゴリ / "
+        f"分割時{MIN_CATEGORIES}〜{MAX_SPLIT_CATEGORIES}カテゴリ・1〜{MAX_CHART_SERIES}系列・系列または単一系列カテゴリ強調)"
+    ),
+    prompt_rules=(
+        (
+            "**チャート種別の選択:** 長い項目名の比較は横棒グラフ、"
+            "総額の規模推移と内訳の絶対額寄与を同時に示す場合は実数積み上げ縦棒、"
+            f"{MAX_CATEGORIES + 1}期間以上の連続推移やトレンド強調は折れ線グラフを選択せよ"
+            f"（{MAX_CATEGORIES + 1}項目以上の離散比較は上位項目＋「その他」へ"
+            f"{MAX_CATEGORIES}項目以内に集約せよ）。"
+        ),
+        (
+            "**ラベル密度の制限:** "
+            f"複数系列で `data_label_mode='all'` を指定できるのは単体 {MAX_ALL_LABELS_POINTS} 点以下・"
+            f"分割 {MAX_SPLIT_ALL_LABELS_POINTS} 点以下の場合のみ（超過時は `highlight_only` または `none` を選択せよ）。"
+        ),
+        (
+            "**左右並列比較と2カテゴリ比較:** 左右分割で複数チャートを並列比較する際は各ペインに "
+            "`subtitle`（例: `国内市場`・`海外市場`）を付与して比較対象を識別し、"
+            "2カテゴリ比較は極太化を避けるため左右分割ペインでの活用を推奨せよ。"
+        ),
+    ),
 )
 
 
-CHART_TYPE_MAP: dict[str, XL_CHART_TYPE] = {
-    "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
-    "bar": XL_CHART_TYPE.BAR_CLUSTERED,
-    "line": XL_CHART_TYPE.LINE_MARKERS,
-    "pie": XL_CHART_TYPE.PIE,
-}
-
-
 def render_core_30(slide: Slide, payload: Core30Payload, box: BoundingBox) -> None:
-    """Render a native OpenXML chart within the bounding box.
-
-    Args:
-        slide: Target slide.
-        payload: Core30Payload instance.
-        box: Content BoundingBox.
-    """
-    series_items = [(s.name, s.values) for s in payload.series]
-    chart_data = ShapeBuilder.build_chart_data(payload.categories, series_items)
-
-    xl_chart_type = CHART_TYPE_MAP.get(payload.chart_type, XL_CHART_TYPE.COLUMN_CLUSTERED)
-
-    color_keys = ["primary", "secondary", "accent", "border", "fallback_text"]
-    series_colors = [SlideMaster.COLORS[k] for k in color_keys]
-
-    ShapeBuilder.add_styled_chart(
+    """Render a native OpenXML clustered column chart with optional unit header."""
+    add_chart(
         slide=slide,
-        chart_type=xl_chart_type,
+        chart_type=XL_CHART_TYPE.COLUMN_CLUSTERED,
         box=box,
-        chart_data=chart_data,
-        font_family=SlideMaster.FONT_FAMILY_PRIMARY,
-        series_colors=series_colors,
+        categories=payload.categories,
+        series=[(s.name, s.values) for s in payload.series],
+        style=payload.build_chart_style(),
     )
