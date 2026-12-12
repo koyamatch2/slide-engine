@@ -82,6 +82,7 @@ class Core60Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core60Payload,
+    supports_split=True,
     description="KPI Summary Cards",
     summary_ja="重要指標ビッグナンバー縦積み横長カード (2〜3枚／左バー異常値強調・単位統合・要因解説必須)",
 )

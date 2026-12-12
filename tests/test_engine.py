@@ -19,10 +19,10 @@ import anyio
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 from pptx import Presentation
-from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Length
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 import slide_engine
 from slide_engine import audit, controller, devtools, mcp_server
@@ -50,6 +50,7 @@ from slide_engine.core_base import (
 from slide_engine.core_charts import (
     ChartStyle,
     ComboChartStyle,
+    add_chart,
     add_combo_chart,
     validate_chart_inputs,
     validate_combo_chart_inputs,
@@ -59,6 +60,7 @@ from slide_engine.models import (
     MAX_TEXT_LEN,
     BasePayload,
     FiniteFloat,
+    ImmutableSeq,
     NotesText,
     SafeText,
     TemplateSpec,
@@ -593,21 +595,82 @@ def test_slide_definition_split_payload_eligibility_truth_table() -> None:
             expected = _split_eligible(spec, cand)
             saw_ineligible |= not expected
             cand_raw = cand.model_dump(mode="json")
-            for l_pay, r_pay in ((cand_raw, partner), (partner, cand_raw)):
-                assert (
-                    _slide_validates(
+            for pane_label, l_pay, r_pay in (
+                ("Left", cand_raw, partner),
+                ("Right", partner, cand_raw),
+            ):
+                raw_slide: dict[str, Any] = {
+                    "template_id": tid,
+                    "title": "主題",
+                    "lead": "結論",
+                    "payload": l_pay,
+                    "right_template_id": tid,
+                    "right_payload": r_pay,
+                }
+                if expected:
+                    SlideDefinition.model_validate(raw_slide)
+                else:
+                    with pytest.raises(ValidationError) as exc_info:
+                        SlideDefinition.model_validate(raw_slide)
+                    assert f"{pane_label} pane ({tid}):" in str(exc_info.value)
+    assert saw_ineligible
+
+
+def test_controller_validation_error_formatting_and_size_limit_contract() -> None:
+    """Verify inner payload errors hide URLs/inputs, bad template IDs avoid extra_forbidden cascades, and max_bytes matches."""
+    split_tid = next(
+        tid
+        for tid in sorted(TEMPLATE_REGISTRY, key=natural_sort_key)
+        if TEMPLATE_REGISTRY[tid].supports_split
+    )
+    sample_pay = TEMPLATE_SAMPLES[split_tid].effective_secondary_payload.model_dump(mode="json")
+
+    bad_payload = {**sample_pay, "unexpected_sentinel_field": "RAW_SECRET_DUMP_VALUE"}
+    with pytest.raises(ValidationError) as inner_exc:
+        PresentationDeck.model_validate_json(
+            json.dumps(
+                {
+                    "slides": [
                         {
-                            "template_id": tid,
+                            "template_id": split_tid,
                             "title": "主題",
                             "lead": "結論",
-                            "payload": l_pay,
-                            "right_template_id": tid,
-                            "right_payload": r_pay,
+                            "payload": bad_payload,
                         }
-                    )
-                    is expected
-                ), tid
-    assert saw_ineligible
+                    ]
+                }
+            )
+        )
+    code, err_payload = controller.format_deck_load_error(inner_exc.value)
+    serialized = json.dumps(err_payload, ensure_ascii=False)
+    assert code == 1
+    assert "unexpected_sentinel_field" in serialized
+    assert "errors.pydantic.dev" not in serialized
+    assert "RAW_SECRET_DUMP_VALUE" not in serialized
+    assert "input_value" not in serialized
+
+    cascade_cases = (
+        {"template_id": "CORE-999999", "title": "主題", "lead": "結論", "payload": sample_pay},
+        {
+            "template_id": split_tid,
+            "title": "主題",
+            "lead": "結論",
+            "payload": sample_pay,
+            "right_payload": sample_pay,
+        },
+    )
+    for raw_slide in cascade_cases:
+        with pytest.raises(ValidationError) as cascade_exc:
+            SlideDefinition.model_validate(raw_slide)
+        assert all(err["type"] != "extra_forbidden" for err in cascade_exc.value.errors())
+
+    with pytest.raises(controller.InputSizeError) as size_exc:
+        controller.load_deck_bounded(io.BytesIO(b"x" * 64), max_bytes=32)
+    assert size_exc.value.max_bytes == 32
+    size_code, size_payload = controller.format_deck_load_error(size_exc.value)
+    assert size_code == 1
+    assert size_payload["event"] == "input_size_error"
+    assert size_payload["max_bytes"] == 32
 
 
 # ======================================================================
@@ -621,6 +684,9 @@ def test_xml_and_numeric_safety_invariants() -> None:
     for bad in (
         "\u2028\x85",
         "\t\t",
+        "\u200b",
+        "\ufeff",
+        " \u200b\u2060\ufeff ",
         "A" * (MAX_TEXT_LEN + 1),
         " " * (MAX_TEXT_LEN * 2) + "a",
         "\x00",
@@ -631,11 +697,13 @@ def test_xml_and_numeric_safety_invariants() -> None:
             safe.validate_python(bad)
     assert safe.validate_python("Hello,\nworld") == "Hello, world"
     assert safe.validate_python("foo-\nbar") == "foo-bar"
+    assert safe.validate_python("A\u200b\ufeffB") == "AB"
 
     notes: TypeAdapter[str] = TypeAdapter(NotesText)
     for bad_note in (
         "\u2028\x85",
         " \n\t ",
+        "\u200b\ufeff",
         "N" * (MAX_NOTES_LEN + 1),
         " " * (MAX_NOTES_LEN * 2) + "a",
         "\x00",
@@ -644,6 +712,31 @@ def test_xml_and_numeric_safety_invariants() -> None:
     ):
         with pytest.raises(ValidationError):
             notes.validate_python(bad_note)
+    assert notes.validate_python("\n\nPara 1\n\n\n  Para 2  \n\n") == "Para 1\n\nPara 2"
+
+    seq: TypeAdapter[Sequence[int]] = TypeAdapter(ImmutableSeq[int])
+    assert seq.validate_python([1, 2]) == (1, 2)
+    assert seq.validate_python((1, 2)) == (1, 2)
+    assert seq.validate_json("[1, 2]") == (1, 2)
+    slides_schema = PresentationDeck.model_json_schema()["properties"]["slides"]
+    assert "minItems" in slides_schema and "maxItems" in slides_schema
+    for bad_seq in ({1, 2}, "12"):
+        with pytest.raises(ValidationError):
+            seq.validate_python(bad_seq)
+
+    sample_payload_type = next(iter(TEMPLATE_REGISTRY.values())).payload_type
+    default_spec = TemplateSpec(
+        payload_type=sample_payload_type, description="Test", summary_ja="テスト"
+    )
+    assert default_spec.supports_split is False
+    with pytest.raises(ValidationError):
+        TemplateSpec(
+            payload_type=sample_payload_type,
+            description="Bad Chart Cover",
+            summary_ja="不正チャート表紙",
+            layout_type="cover",
+            uses_chart_rules=True,
+        )
 
     ff: TypeAdapter[float] = TypeAdapter(FiniteFloat)
     for bad_num in (True, False, float("nan"), float("inf"), 10**400):
@@ -698,6 +791,99 @@ def test_core_charts_numeric_and_category_boundaries() -> None:
     _assert_pptx_ooxml_invariants(prs, "core_charts:tiny_combo")
 
 
+def test_core_charts_edge_cases_and_atomicity() -> None:
+    """Verify stacked formats/axes, non-positive ticks, tiny line spans, XML guards, and header atomicity."""
+    with pytest.raises(ValueError, match="XML 1.0"):
+        validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            ["A\x00B"],
+            [("S1", [1.0])],
+            ChartStyle(data_label_mode="none"),
+        )
+    with pytest.raises(ValueError, match="> 0"):
+        validate_chart_inputs(
+            XL_CHART_TYPE.COLUMN_STACKED_100,
+            ["Q1", "Q2"],
+            [("S1", [0.0, 1.0]), ("S2", [0.0, 1.0])],
+            ChartStyle(data_label_mode="all"),
+        )
+    validate_chart_inputs(
+        XL_CHART_TYPE.COLUMN_STACKED,
+        ["Q1", "Q2"],
+        [("S1", [0.0, 1.0]), ("S2", [0.0, 2.0])],
+        ChartStyle(data_label_mode="all"),
+    )
+
+    prs = create_presentation()
+    s_100 = add_clean_slide(prs)
+    add_chart(
+        s_100,
+        XL_CHART_TYPE.COLUMN_STACKED_100,
+        SlideMaster.CONTENT_BOX,
+        ["Q1", "Q2"],
+        [("A", [1.0, 95.0]), ("B", [99.0, 5.0])],
+        ChartStyle(data_label_mode="highlight_only", highlight_series_index=0, decimal_places=0),
+    )
+    chart_100 = next(cast(Any, s).chart for s in s_100.shapes if s.has_chart)
+    assert chart_100.value_axis.visible is True
+    assert chart_100.value_axis.minimum_scale == 0.0 and chart_100.value_axis.maximum_scale == 1.0
+    assert chart_100.series[0].data_labels.number_format == '[>=0.05]0%;""'
+
+    s_neg = add_clean_slide(prs)
+    add_chart(
+        s_neg,
+        XL_CHART_TYPE.COLUMN_CLUSTERED,
+        SlideMaster.CONTENT_BOX,
+        ["Q1", "Q2", "Q3"],
+        [("S1", [-10.0, 0.0, -5.0])],
+        ChartStyle(data_label_mode="none"),
+    )
+    chart_neg = next(cast(Any, s).chart for s in s_neg.shapes if s.has_chart)
+    assert chart_neg.category_axis.tick_label_position == XL_TICK_LABEL_POSITION.HIGH
+
+    s_tiny = add_clean_slide(prs)
+    add_chart(
+        s_tiny,
+        XL_CHART_TYPE.LINE_MARKERS,
+        SlideMaster.CONTENT_BOX,
+        ["Q1", "Q2"],
+        [("S1", [0.001, 0.005])],
+        ChartStyle(data_label_mode="none"),
+    )
+    chart_tiny = next(cast(Any, s).chart for s in s_tiny.shapes if s.has_chart)
+    assert chart_tiny.value_axis.tick_labels.number_format == "General"
+
+    s_atomic = add_clean_slide(prs)
+    observed: list[BoundingBox] = []
+    short_box = BoundingBox(
+        SlideMaster.CONTENT_BOX.left,
+        SlideMaster.CONTENT_BOX.top,
+        SlideMaster.CONTENT_BOX.width,
+        Length(SlideMaster.UNIT_HEADER_HEIGHT + 100),
+    )
+    with (
+        observe_layout(lambda b, _s: observed.append(b)),
+        pytest.raises(ValueError, match="Expected int >= 1"),
+    ):
+        add_chart(
+            s_atomic,
+            XL_CHART_TYPE.COLUMN_CLUSTERED,
+            short_box,
+            ["Q1"],
+            [("S1", [1.0])],
+            ChartStyle(subtitle="Sub", unit="億円"),
+        )
+    assert len(s_atomic.shapes) == 0 and not observed
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    with zipfile.ZipFile(buf) as zf:
+        chart1_xml = zf.read("ppt/charts/chart1.xml").decode("utf-8")
+    assert "<c:formatCode>0%</c:formatCode>" in chart1_xml
+    assert '<c:formatCode>[&gt;=0.05]0%;""</c:formatCode>' not in chart1_xml
+    _assert_pptx_ooxml_invariants(prs, "core_charts:edge_cases")
+
+
 def test_core_base_fail_fast_and_observer_atomicity() -> None:
     """Verify core_base public API fail-fast bounds, type guards, and atomic table observation."""
     tiny = BoundingBox(Length(0), Length(0), Length(10), Length(10))
@@ -725,16 +911,24 @@ def test_core_base_fail_fast_and_observer_atomicity() -> None:
 
     bad_calls: tuple[Callable[[], object], ...] = (
         lambda: ParagraphSpec(cast(Any, 123)),
+        lambda: ParagraphSpec("A\x00B"),
         lambda: ParagraphSpec("A", bold=cast(Any, 1)),
         lambda: TableCellStyle(border_top=cast(Any, "border")),
         lambda: TableCell(specs=cast(Any, "raw")),
         lambda: TableCell(style=cast(Any, "style")),
         lambda: notify_layout(cast(Any, "box"), (ParagraphSpec("A"),)),
         lambda: ShapeBuilder.add_textbox(slide, tiny, cast(Any, "raw")),
+        lambda: ShapeBuilder.set_speaker_notes(slide, "A\x0bB"),
+        lambda: ShapeBuilder.set_speaker_notes(slide, "\u200b \t\n"),
     )
     for call in bad_calls:
         with pytest.raises(ValueError):
             call()
+
+    ShapeBuilder.set_speaker_notes(slide, "\n\nPara 1\n\n\n  Para 2\u200b  \nLine 3\n\n")
+    notes_tf = slide.notes_slide.notes_text_frame
+    assert notes_tf is not None and notes_tf.text == "Para 1\n\nPara 2\nLine 3"
+    assert [p.space_after is not None for p in notes_tf.paragraphs] == [False, False, True, False]
 
 
 # ======================================================================
@@ -1007,6 +1201,37 @@ def test_audit_sdk_algebraic_invariants() -> None:
     assert slide_engine.audit_deck(noted_deck) == slide_engine.audit_deck(plain_deck)
 
 
+def test_audit_sdk_boundary_contracts() -> None:
+    """Verify audit SDK Fail-Fast contracts (measure_text, quota>=2) and slight-over fill_ratio."""
+    with pytest.raises(ValueError, match="Expected str"):
+        audit.measure_text(cast(Any, ["a", "b"]), "char")
+    with pytest.raises(ValueError, match="Unsupported width unit"):
+        audit.measure_text("abc", cast(Any, "px"))
+
+    class _QuotaOneModel(BaseModel):
+        tag: str = Field(json_schema_extra={"quota": 1})
+
+    class _QuotaTwoModel(BaseModel):
+        tag: str = Field(json_schema_extra={"quota": 2})
+
+    with pytest.raises(ValueError, match="Invalid quota"):
+        audit.extract_field_metadata(_QuotaOneModel)
+    assert audit.extract_field_metadata(_QuotaTwoModel)["tag"].quota == 2
+
+    hdr_slide = next(
+        s.primary_slide for t, s in TEMPLATE_SAMPLES.items() if TEMPLATE_REGISTRY[t].renders_header
+    )
+    lead_rec = audit.observe_header_limits(create_presentation())["lead"].rec_chars
+    slight_over_lead = "あ" * (lead_rec - 1) + "AA"  # (lead_rec - 1) + 1.2 = lead_rec + 0.2 em
+    res = slide_engine.audit_deck(
+        PresentationDeck(slides=(hdr_slide.model_copy(update={"lead": slight_over_lead}),))
+    )
+    lead_cap = next(f for f in res.fields if f.pane == "frame" and f.field_path == "lead")
+    assert lead_cap.status == "over"
+    assert lead_cap.headroom < 0.0
+    assert lead_cap.fill_ratio >= 1.01
+
+
 # ======================================================================
 # 6. CLI, Audit CLI & Official MCP Server Stream / Exit-Code Contracts
 # ======================================================================
@@ -1182,6 +1407,7 @@ def test_devtools_audit_cli_stream_and_exit_codes(
 def test_mcp_catalog_and_progressive_contracts() -> None:
     """Verify catalog bijection, cache isolation, contract caps, and conditional chart rules."""
     catalog = mcp_server.get_slide_catalog()
+    assert catalog["status"] == "ok"
     assert "templates" not in catalog and "deck_schema" not in catalog
     assert {entry["template_id"] for entry in catalog["catalog"]} == set(TEMPLATE_REGISTRY)
     catalog["catalog"].clear()
@@ -1268,7 +1494,18 @@ def test_mcp_audit_and_render_tier1_and_tier2_gates(tmp_path: Path) -> None:
     gated = mcp_server.audit_and_render(over_deck, output_path="deck.pptx", output_dir=tmp_path)
     assert gated["status"] == "over_budget" and gated["rendered"] is False
     assert gated["over_budget_fields"][0]["over_by"] > 0 and "fields" not in gated
+    assert (
+        "over_budget_fields" in gated["next_action"]
+        and "lint_issues" not in gated["next_action"]
+        and "allow_tier2_warnings" in gated["next_action"]
+    )
     assert not out_file.exists()
+
+    dry_over = mcp_server.audit_and_render(over_deck)
+    assert (
+        "over_budget_fields" in dry_over["next_action"]
+        and "allow_tier2_warnings" not in dry_over["next_action"]
+    )
 
     forced = mcp_server.audit_and_render(
         over_deck,
@@ -1288,7 +1525,12 @@ def test_mcp_audit_and_render_tier1_and_tier2_gates(tmp_path: Path) -> None:
         lint_deck, output_path="lint.pptx", output_dir=tmp_path
     )
     assert lint_gated["status"] == "lint_warning" and lint_gated["rendered"] is False
-    assert lint_gated["lint_issue_count"] >= 1 and not lint_out.exists()
+    assert (
+        lint_gated["lint_issue_count"] >= 1
+        and "lint_issues" in lint_gated["next_action"]
+        and "over_budget_fields" not in lint_gated["next_action"]
+        and not lint_out.exists()
+    )
 
 
 def test_mcp_audit_and_render_expansion_candidates() -> None:
@@ -1333,16 +1575,20 @@ def test_mcp_server_session_roundtrip_and_cli_errors(
     async def _roundtrip() -> None:
         async with create_connected_server_and_client_session(server) as session:
             listed = await session.list_tools()
-            assert {t.name for t in listed.tools} == {
+            tools_by_name = {t.name: t for t in listed.tools}
+            assert set(tools_by_name) == {
                 "get_slide_catalog",
                 "get_template_contracts",
                 "audit_and_render",
             }
+            render_ann = tools_by_name["audit_and_render"].annotations
+            assert render_ann is not None and render_ann.destructiveHint is True
             assert all(
                 not str(t.inputSchema.get("title", "")).startswith("_") for t in listed.tools
             )
             cat_res = await session.call_tool("get_slide_catalog", {})
             assert not cat_res.isError and cat_res.structuredContent is not None
+            assert cat_res.structuredContent["status"] == "ok"
             con_res = await session.call_tool(
                 "get_template_contracts", {"template_ids": [first_tid]}
             )

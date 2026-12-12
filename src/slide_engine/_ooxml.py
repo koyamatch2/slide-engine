@@ -11,6 +11,7 @@ from xml.sax.saxutils import quoteattr
 
 from pptx.chart.axis import ValueAxis
 from pptx.chart.data import ChartData
+from pptx.chart.datalabel import DataLabel, DataLabels
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_AXIS_CROSSES
 from pptx.enum.shapes import MSO_SHAPE
@@ -22,7 +23,6 @@ from pptx.util import Centipoints, Length, Pt
 if TYPE_CHECKING:
     from pptx.chart.axis import CategoryAxis
     from pptx.chart.chart import Chart
-    from pptx.chart.datalabel import DataLabel, DataLabels
     from pptx.chart.plot import BarPlot, _BasePlot
     from pptx.chart.series import _BaseSeries
     from pptx.dml.fill import FillFormat
@@ -66,6 +66,7 @@ _OOXML_BULLET_SIZE_PCT: Final[str] = "100000"
 _OOXML_LANG: Final[str] = "ja-JP"
 _MIN_BAR_OVERLAP: Final[int] = -100
 _MAX_BAR_OVERLAP: Final[int] = 100
+_MIN_COMBO_SERIES: Final[int] = 2
 _SLIDE_NUM_NAMESPACE: Final[uuid.UUID] = uuid.UUID("b6f15528-f159-4107-2d45-c7b5e268a3e5")
 _P_PR_BULLET_TAGS: Final[tuple[str, ...]] = (
     "a:buClrTx",
@@ -150,6 +151,10 @@ def _require_int_range(
     max_value: int | None = None,
 ) -> int:
     """Validate that value is an int (excluding bool) within [min_value, max_value]."""
+    if max_value is not None and max_value < min_value:
+        raise ValueError(
+            f"Invalid range for {name}: min_value={min_value} > max_value={max_value}."
+        )
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{name} must be an integer, got {value!r}.")
     if value < min_value or (max_value is not None and value > max_value):
@@ -358,12 +363,18 @@ def _rebind_primary_axes(bar_chart: Any, cat_ax_1: Any, val_ax_1: Any) -> None:
 def split_combo_bar_line_chart(chart: Chart, bar_series_count: int) -> tuple[ValueAxis, ValueAxis]:
     """Split trailing series into a secondary-axis <c:lineChart> with a 4-axis ECMA-376 pair."""
     plot_area: Any = chart._chartSpace.plotArea
-    if not plot_area.xCharts or plot_area.xCharts[0].tag != qn("c:barChart"):
-        raise ValueError("Combo split requires a primary <c:barChart> in plotArea.")
-    if not plot_area.catAx_lst or not plot_area.valAx_lst:
-        raise ValueError("Combo split requires primary <c:catAx> and <c:valAx> elements.")
+    if len(plot_area.xCharts) != 1 or plot_area.xCharts[0].tag != qn("c:barChart"):
+        raise ValueError("Combo split requires a single primary <c:barChart> in plotArea.")
+    if len(plot_area.catAx_lst) != 1 or len(plot_area.valAx_lst) != 1:
+        raise ValueError(
+            "Combo split requires a single primary <c:catAx> and <c:valAx> in plotArea."
+        )
     bar_chart: Any = plot_area.xCharts[0]
     total_series = len(bar_chart.sers)
+    if total_series < _MIN_COMBO_SERIES:
+        raise ValueError(
+            f"Combo split requires at least {_MIN_COMBO_SERIES} series, got {total_series}."
+        )
     _require_int_range(
         bar_series_count, "bar_series_count", min_value=1, max_value=total_series - 1
     )
@@ -464,11 +475,12 @@ def configure_d_lbl_xml(
     show_val: bool | None = None,
 ) -> None:
     """Apply schema-ordered c:numFmt, solid borderless c:spPr, and c:showVal on c:dLbl/c:dLbls."""
-    el: Any = (
-        d_lbl_obj._get_or_add_dLbl()
-        if hasattr(d_lbl_obj, "_get_or_add_dLbl")
-        else d_lbl_obj._element
-    )
+    if isinstance(d_lbl_obj, DataLabel):
+        el: Any = d_lbl_obj._get_or_add_dLbl()  # type: ignore[no-untyped-call]
+    elif isinstance(d_lbl_obj, DataLabels):
+        el = d_lbl_obj._element
+    else:
+        raise ValueError(f"Expected DataLabel or DataLabels, got {type(d_lbl_obj).__name__}.")
     updates: list[tuple[str, str]] = []
     if number_format is not None:
         updates.append(

@@ -131,6 +131,7 @@ class Core30Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core30Payload,
+    supports_split=True,
     supports_takeaway=True,
     uses_chart_rules=True,
     description="Native Clustered Column Chart",

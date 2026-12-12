@@ -59,6 +59,7 @@ __all__ = [
 MAX_CONTRACT_TEMPLATES: Final[int] = 10
 
 _BUNDLED_RULES_NAME: Final[str] = "_rules_bundle.json"
+_EXPECTED_SCHEMA_VERSION: Final[int] = 2
 _CATALOG_KEYS: Final[tuple[str, ...]] = (
     "schema_version",
     "width_model",
@@ -95,10 +96,50 @@ _EXPANSION_GUIDANCE: Final[str] = (
 )
 
 
+def _verify_template_bundle_entry(tid: str, spec: Any, tmpl: Any) -> None:
+    """Verify a single template entry in the bundled rules matches live metadata."""
+    if not isinstance(tmpl, dict) or tmpl.get("uses_chart_rules") is not spec.uses_chart_rules:
+        raise RuntimeError(f"Rules bundle chart flag out of sync for '{tid}'.")
+    limits = tmpl.get("limits")
+    expected_modes = list(modes_for_spec(spec))
+    if not isinstance(limits, dict) or list(limits) != expected_modes:
+        raise RuntimeError(f"Rules bundle layout modes out of sync for '{tid}'.")
+    expected_fields = {p for p, m in extract_field_metadata(spec.payload_type).items() if m.is_text}
+    for mode in expected_modes:
+        mode_limits = limits.get(mode)
+        if not isinstance(mode_limits, dict) or set(mode_limits) != expected_fields:
+            raise RuntimeError(f"Rules bundle fields out of sync for '{tid}' ({mode}).")
+        for field_path, entry in mode_limits.items():
+            rec_chars = entry.get("rec_chars") if isinstance(entry, dict) else None
+            if type(rec_chars) is not int or rec_chars < 1:
+                raise RuntimeError(
+                    f"Rules bundle rec_chars invalid for '{tid}' ({mode}.{field_path})."
+                )
+
+
 def _verify_rules_bundle(data: Any) -> None:
-    """Verify bundled rules JSON matches live template IDs, layout modes, and text fields."""
-    if not isinstance(data, dict) or not isinstance(data.get("templates"), dict):
+    """Verify bundled rules JSON matches expected schema, keys, and live template registry."""
+    if not isinstance(data, dict):
         raise RuntimeError("Invalid rules bundle structure.")
+    if (
+        type(data.get("schema_version")) is not int
+        or data["schema_version"] != _EXPECTED_SCHEMA_VERSION
+    ):
+        raise RuntimeError(
+            f"Unsupported rules bundle schema_version: {data.get('schema_version')!r}."
+        )
+    required_top = (*_CATALOG_KEYS, "deck_schema", "chart_prompt_rules", "templates")
+    missing_top = [key for key in required_top if key not in data]
+    if missing_top:
+        raise RuntimeError(f"Rules bundle missing required keys: {', '.join(missing_top)}.")
+    if (
+        not isinstance(data["deck_schema"], dict)
+        or not isinstance(data["common_frame"], dict)
+        or not isinstance(data["catalog"], list)
+        or not isinstance(data["chart_prompt_rules"], list)
+        or not isinstance(data["templates"], dict)
+    ):
+        raise RuntimeError("Invalid rules bundle top-level section types.")
     registry = get_template_registry()
     templates = data["templates"]
     if set(templates) != set(registry):
@@ -108,20 +149,7 @@ def _verify_rules_bundle(data: Any) -> None:
             f"extra={sorted(set(templates) - set(registry))}."
         )
     for tid, spec in registry.items():
-        tmpl = templates[tid]
-        if not isinstance(tmpl, dict) or tmpl.get("uses_chart_rules") is not spec.uses_chart_rules:
-            raise RuntimeError(f"Rules bundle chart flag out of sync for '{tid}'.")
-        limits = tmpl.get("limits")
-        expected_modes = list(modes_for_spec(spec))
-        if not isinstance(limits, dict) or list(limits) != expected_modes:
-            raise RuntimeError(f"Rules bundle layout modes out of sync for '{tid}'.")
-        expected_fields = {
-            p for p, m in extract_field_metadata(spec.payload_type).items() if m.is_text
-        }
-        for mode in expected_modes:
-            mode_limits = limits.get(mode)
-            if not isinstance(mode_limits, dict) or set(mode_limits) != expected_fields:
-                raise RuntimeError(f"Rules bundle fields out of sync for '{tid}' ({mode}).")
+        _verify_template_bundle_entry(tid, spec, templates[tid])
 
 
 @cache
@@ -167,7 +195,10 @@ def get_slide_catalog() -> dict[str, Any]:
     except Exception as exc:
         _code, err = format_engine_error(exc)
         return {**err, "status": "error"}
-    payload: dict[str, Any] = {key: copy.deepcopy(rules[key]) for key in _CATALOG_KEYS}
+    payload: dict[str, Any] = {
+        "status": "ok",
+        **{key: copy.deepcopy(rules[key]) for key in _CATALOG_KEYS},
+    }
     payload["workflow_hint"] = _SERVER_INSTRUCTIONS
     return payload
 
@@ -280,8 +311,8 @@ def _resolve_output_path(
     return resolved, None
 
 
-def _encode_deck_bytes(deck: Mapping[str, Any] | str) -> bytes:
-    """Serialize deck input (JSON object or JSON string) to bounded strict UTF-8 bytes."""
+def _encode_deck_bytes(deck: dict[str, Any] | str) -> bytes:
+    """Serialize deck input (JSON object dict or JSON string) to bounded strict UTF-8 bytes."""
     if isinstance(deck, str):
         if len(deck) > MAX_INPUT_BYTES:
             raise InputSizeError(f"Input exceeds maximum allowed size of {MAX_INPUT_BYTES} bytes.")
@@ -289,11 +320,13 @@ def _encode_deck_bytes(deck: Mapping[str, Any] | str) -> bytes:
         if len(raw) > MAX_INPUT_BYTES:
             raise InputSizeError(f"Input exceeds maximum allowed size of {MAX_INPUT_BYTES} bytes.")
         return raw
+    if not isinstance(deck, dict):
+        raise TypeError("Deck input must be a JSON object (dict) or JSON string.")
     return json.dumps(deck, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
 def _parse_deck_input(
-    deck: Mapping[str, Any] | str,
+    deck: dict[str, Any] | str,
 ) -> tuple[PresentationDeck | None, dict[str, Any] | None]:
     """Validate deck input through the exact bounded production loader."""
     try:
@@ -418,8 +451,29 @@ def _build_audit_report(
     return report
 
 
+def _build_next_action(result: DeckAuditResult, *, gated_output: bool) -> str:
+    """Build targeted remediation guidance matching actual Tier 2 findings."""
+    actions: list[str] = []
+    if result.over_budget_count > 0:
+        actions.append("shorten over_budget_fields by at least over_by")
+    if result.lint_issue_count > 0:
+        actions.append("resolve lint_issues")
+    body = " and ".join(actions)
+    lead = (
+        f"{body[0].upper()}{body[1:]}, then retry."
+        if body
+        else "Resolve Tier 2 warnings, then retry."
+    )
+    if gated_output:
+        return (
+            f"{lead} "
+            "Set allow_tier2_warnings=true only if you intentionally want to render with Tier 2 warnings."
+        )
+    return lead
+
+
 def audit_and_render(
-    deck: Mapping[str, Any] | str,
+    deck: dict[str, Any] | str,
     output_path: str | None = None,
     *,
     allow_tier2_warnings: bool = False,
@@ -450,12 +504,11 @@ def audit_and_render(
         validated_deck, result, static_floors, include_all_fields=include_all_fields
     )
     if resolved_output is None:
+        if not result.is_ok:
+            report["next_action"] = _build_next_action(result, gated_output=False)
         return report
     if not result.is_ok and not allow_tier2_warnings:
-        report["next_action"] = (
-            "Shorten over_budget_fields by at least over_by and resolve lint_issues, then retry. "
-            "Set allow_tier2_warnings=true only if you intentionally want to render with Tier 2 warnings."
-        )
+        report["next_action"] = _build_next_action(result, gated_output=True)
         return report
 
     try:
@@ -524,7 +577,7 @@ def create_mcp_server(*, output_dir: Path | None = None) -> FastMCP:
     )
     render_ann = ToolAnnotations(
         readOnlyHint=False,
-        destructiveHint=False,
+        destructiveHint=True,
         idempotentHint=True,
         openWorldHint=False,
     )

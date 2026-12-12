@@ -370,6 +370,7 @@ class ParagraphSpec:
     def __post_init__(self) -> None:
         if self.text is not None:
             _check_type(self.text, str, "text")
+            validate_xml_text(self.text)
         _check_color(self.color_key)
         _require(
             not isinstance(self.font_pt, bool) and self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
@@ -461,6 +462,8 @@ def _split_lead_in(text: str) -> tuple[str, str] | None:
     return head + sep, rest
 
 
+_TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
+_INVISIBLE_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\u00ad\u200b\u2060\ufeff]")
 _ZERO_LEN: Final[Length] = Length(0)
 
 
@@ -853,11 +856,15 @@ class ShapeBuilder:
         """Write styled speaker notes paragraphs to slide's native notesSlide without layout observation."""
         _require(isinstance(notes, str), "Speaker notes must be a string.")
         validate_xml_text(notes)
-        lines = [
-            stripped
-            for line in notes.splitlines()
-            if (stripped := re.sub(r"\t+", " ", line).strip())
-        ]
+        lines: list[str] = []
+        for raw_line in notes.splitlines():
+            cleaned = _TAB_RUN_RE.sub(" ", _INVISIBLE_CHAR_RE.sub("", raw_line)).strip()
+            if cleaned:
+                lines.append(cleaned)
+            elif lines and lines[-1]:
+                lines.append("")
+        if lines and not lines[-1]:
+            lines.pop()
         _require(bool(lines), "Speaker notes must be a non-empty string.")
         tf = reset_notes_text_frame(slide)
         last_idx = len(lines) - 1
@@ -867,7 +874,11 @@ class ShapeBuilder:
                 SlideMaster.FONT_PT_BODY,
                 "text_dark",
                 bold_lead_in=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_BODY_PT if idx < last_idx else None,
+                space_after_pt=(
+                    SlideMaster.SPACE_AFTER_BODY_PT
+                    if line and idx < last_idx and lines[idx + 1]
+                    else None
+                ),
             )
             for idx, line in enumerate(lines)
         )
@@ -899,44 +910,37 @@ def render_standard_frame(
     """Render header, page number, optional footer, and optional takeaway band; return body box."""
     for val in (title, lead, *(x for x in (footnote, takeaway) if x is not None)):
         _require(isinstance(val, str) and bool(val.strip()), f"Invalid frame text: {val!r}.")
-        validate_xml_text(val)
-    ShapeBuilder.add_textbox(
-        slide,
-        SlideMaster.HEADER_BOX,
-        (
-            ParagraphSpec(
-                title,
-                SlideMaster.FONT_PT_SLIDE_TITLE,
-                "primary",
-                bold=True,
-                space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
-                is_heading=True,
-            ),
-            ParagraphSpec(lead, SlideMaster.FONT_PT_LEAD, max_lines=2),
+    header_specs = (
+        ParagraphSpec(
+            title,
+            SlideMaster.FONT_PT_SLIDE_TITLE,
+            "primary",
+            bold=True,
+            space_after_pt=SlideMaster.SPACE_AFTER_TITLE_PT,
+            is_heading=True,
         ),
-        vertical_anchor=MSO_ANCHOR.TOP,
+        ParagraphSpec(lead, SlideMaster.FONT_PT_LEAD, max_lines=2),
     )
-    if footnote is not None:
-        ShapeBuilder.add_textbox(
-            slide,
-            SlideMaster.FOOTNOTE_BOX,
-            ParagraphSpec(footnote, SlideMaster.FONT_PT_CAPTION, "text_muted", max_lines=1),
-        )
+    footnote_spec = (
+        None
+        if footnote is None
+        else ParagraphSpec(footnote, SlideMaster.FONT_PT_CAPTION, "text_muted", max_lines=1)
+    )
+    takeaway_spec = (
+        None if takeaway is None else ParagraphSpec(takeaway, bold_lead_in=True, max_lines=2)
+    )
+    ShapeBuilder.add_textbox(
+        slide, SlideMaster.HEADER_BOX, header_specs, vertical_anchor=MSO_ANCHOR.TOP
+    )
+    if footnote_spec is not None:
+        ShapeBuilder.add_textbox(slide, SlideMaster.FOOTNOTE_BOX, footnote_spec)
     ShapeBuilder.add_slide_number(slide, SlideMaster.PAGE_NUMBER_BOX)
-    if takeaway is None:
+    if takeaway_spec is None:
         return SlideMaster.CONTENT_BOX
     ShapeBuilder.add_table(
         slide,
         SlideMaster.TAKEAWAY_BOX,
-        (
-            (
-                _TAKEAWAY_ACCENT_CELL,
-                TableCell(
-                    (ParagraphSpec(takeaway, bold_lead_in=True, max_lines=2),),
-                    _TAKEAWAY_TEXT_STYLE,
-                ),
-            ),
-        ),
+        ((_TAKEAWAY_ACCENT_CELL, TableCell((takeaway_spec,), _TAKEAWAY_TEXT_STYLE)),),
         col_widths=_TAKEAWAY_COL_WIDTHS,
         row_heights=(SlideMaster.TAKEAWAY_BOX.height,),
     )

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from slide_engine.audit import (
     BODY_SAFETY,
     HEADING_SAFETY,
+    WIDE_EAW_CLASSES,
     ZERO_WIDTH_CATEGORIES,
     DeckAuditResult,
     FieldCapacity,
@@ -72,7 +73,7 @@ _SPEC_SUMMARY_START: Final[str] = "<!-- BEGIN_SPEC_SUMMARY -->"
 _SPEC_SUMMARY_END: Final[str] = "<!-- END_SPEC_SUMMARY -->"
 _CATALOG_START: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
 _CATALOG_END: Final[str] = "<!-- END_TEMPLATE_CATALOG -->"
-_SEED_ROTATE_STEP: Final[int] = 7
+_SEED_ROTATE_STEP: Final[int] = 11
 _FIELD_INDEX_RE: Final[re.Pattern[str]] = re.compile(r"\[\d+\]")
 
 _JA_SEED: Final[str] = (
@@ -271,8 +272,6 @@ def _validate_sample_worst_case(tid: str, spec: TemplateSpec, sample_set: Templa
                     variant.validate_split_payload()
                 except ValueError:
                     continue
-            if variant.lint_payload(is_split=mode != "single"):
-                continue
             cand_limits = calculate_template_limits(
                 tid, variant, mode, require_all_fields=False, prs=prs
             )
@@ -443,12 +442,16 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     return tuple(all_limits)
 
 
+def _escape_md_cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+
+
 def _catalog_rows(registry: Mapping[str, TemplateSpec]) -> list[str]:
     return [
-        f"| `{tid}` | {registry[tid].description} | "
+        f"| `{tid}` | {_escape_md_cell(registry[tid].description)} | "
         f"{'対応 (40%可)' if registry[tid].supports_narrow_pane else ('対応' if registry[tid].supports_split else '不可')} | "
         f"{'対応' if registry[tid].supports_takeaway else '不可'} | "
-        f"{registry[tid].summary_ja} |"
+        f"{_escape_md_cell(registry[tid].summary_ja)} |"
         for tid in sorted(registry, key=natural_sort_key)
     ]
 
@@ -544,6 +547,10 @@ def _generate_rules_markdown(
         if prompt_entries
         else []
     )
+    split_ratio_spec = "／".join(
+        f"`{ratio}`（既定）" if i == 0 else f"`{ratio}`"
+        for i, ratio in enumerate(SPLIT_RATIO_WEIGHTS)
+    )
     layout_labels: dict[LayoutMode, str] = {
         "single": "単体全幅 (100%)",
         "split_wide": "左右分割・広 (60%)",
@@ -562,13 +569,13 @@ def _generate_rules_markdown(
         f"   - **`footnote`（出典・注釈フッター / {f_lim.font_pt:g}pt・任意）:** 上限 **{f_lim.rec_chars}** 字（**1行厳守**）。下端固定フッター領域に描画されるため、出典・前提条件・注記を1行以内で簡潔に記載せよ。",
         f"   - **`takeaway`（下段示唆・次アクション帯 / {tk_lim.font_pt:g}pt・任意 / {takeaway_note}）:** 上限 **{tk_lim.rec_chars}** 字（**2行以内**）。上部 `lead` の単なる言い換えは禁止とし、図表から導かれる次アクション・示唆・意思決定事項を「要点見出し：具体的行動」形式で記載せよ（左右分割時は両ペインとも対応時のみ使用可）。",
         f"   - **`notes`（発表者ノート / 任意・全テンプレート対応・最大 {MAX_NOTES_LEN:,} 字・改行可）:** スライド面には描画されず PowerPoint の発表者ノート領域へ出力される。スライド面は上限文字数の 7〜8 割で結論を鋭く言い切り、口頭スクリプト・算定前提・補足数値は `notes` に全量格納せよ（改行で段落分割、「見出し：本文」形式で冒頭太字強調）。",
-        "   - **`split_ratio`（左右分割比率・左右分割時のみ任意）:** 単体スライドでは指定禁止（省略必須）。左右分割時（`right_template_id`・`right_payload` 併用時）のみ `50:50`（既定）／`60:40`／`40:60` を指定可（40% 狭幅ペインは狭幅対応テンプレートのみ）。",
+        f"   - **`split_ratio`（左右分割比率・左右分割時のみ任意）:** 単体スライドでは指定禁止（省略必須）。左右分割時（`right_template_id`・`right_payload` 併用時）のみ {split_ratio_spec} を指定可（40% 狭幅ペインは狭幅対応テンプレートのみ）。",
         f"   - **デッキ章構造（Deck Grammar：`cover` → `section` → `body`）:** 長尺提案書では表紙（`layout_type='cover'`）の後に全体目次・章扉{section_note}（`layout_type='section'`）で章の骨格を与え、各章の本編スライド群（`layout_type='body'`）を配置せよ。",
         "2. **上限文字数（厳守）とホワイトスペース確保:**",
         (
             f"   各フィールドには見出し安全率{HEADING_SAFETY:.0%}、"
             f"本文/セル安全率{BODY_SAFETY:.0%}を適用した枠溢れ防止の厳守上限文字数が定義されている。"
-            "上限値（`rec_chars`）は全角換算（`em`：全角・`→※①` 等 = 1.0、半角英数記号 = 0.6、ASCII 専用項目は半角文字数 `char`）で計測される。"
+            f"上限値（`rec_chars`）は全角換算（`em`：全角・`→※①` 等 = 1.0、半角英数記号 = {SlideMaster.FONT_WIDTH_RATIO_SECONDARY:g}、ASCII 専用項目は半角文字数 `char`）で計測される。"
             "テキストは必ずこの上限文字数以内に収め、可読性と余白（ホワイトスペース）確保のため原則として上限の 7〜8 割程度を目安に簡潔に要約・執筆せよ。"
             f"標準フレーム（ヘッダー・フッター）配置時の実効ボディ領域（幅 {body_box.width.inches:.3f} in × 高 {body_box.height.inches:.3f} in、`takeaway` 併用時は高 {SlideMaster.TAKEAWAY_CONTENT_BOX.height.inches:.3f} in）に基づき安全に逆算されている。"
         ),
@@ -599,7 +606,7 @@ def _generate_rules_markdown(
             f"| `{lim.template_id}` | `{lim.field_path}` | "
             f"{'ヘッダー対応スライド共通' if lim.template_id == 'CORE-COMMON' else layout_labels[lim.layout_mode]} | "
             f"**{lim.rec_chars}** {'半角字' if lim.unit == 'char' else '字'} | {lim.font_pt:.1f} pt | "
-            f"{'見出し' if lim.is_heading else '本文/セル'} | {lim.notes} |"
+            f"{'見出し' if lim.is_heading else '本文/セル'} | {_escape_md_cell(lim.notes)} |"
             for lim in all_limits
         ],
         "",
@@ -611,7 +618,7 @@ def _build_sample_deck(
     registry: Mapping[str, TemplateSpec], samples: Mapping[str, TemplateSamples]
 ) -> PresentationDeck:
     ordered = sorted(registry, key=natural_sort_key)
-    return PresentationDeck(slides=[s for tid in ordered for s in samples[tid].deck.slides])
+    return PresentationDeck(slides=tuple(s for tid in ordered for s in samples[tid].deck.slides))
 
 
 def _validate_deck_limits(
@@ -759,7 +766,7 @@ def _build_visual_audit_deck() -> PresentationDeck:
             if s.takeaway is not None:
                 updates["takeaway"] = tk_audit
         audit_slides.append(s.model_copy(update=updates))
-    return PresentationDeck(slides=audit_slides)
+    return PresentationDeck(slides=tuple(audit_slides))
 
 
 def _fmt_literals(tp: Any) -> str:
@@ -782,7 +789,7 @@ _CHART_PROMPT_RULES: Final[tuple[str, ...]] = (
 )
 
 _WRITING_PRINCIPLES: Final[tuple[str, ...]] = (
-    "各フィールドの rec_chars 以内に収め、可読性と余白確保のため原則 7〜8 割程度を目安に要約する（rec_chars は全角換算: 半角英数記号は約 0.6 字、`→※①` 等は全角扱い、ASCII 専用項目は半角文字数）。",
+    f"各フィールドの rec_chars 以内に収め、可読性と余白確保のため原則 7〜8 割程度を目安に要約する（rec_chars は全角換算: 半角英数記号は約 {SlideMaster.FONT_WIDTH_RATIO_SECONDARY:g} 字、`→※①` 等は全角扱い、ASCII 専用項目は半角文字数）。",
     "日本語スライドでは冗長な助詞・語尾を省き、端的な体言止めまたは短い名詞句で執筆する（1箇条書きは原則 45〜50 字以内）。",
     "箇条書き・比較本文・takeaway は原則「要点見出し：具体的事実・根拠」（全角コロン `：` 区切り）で冒頭太字強調を活用する（比率・時刻は半角 `:` を使用）。",
     f"スライド面の文字列フィールドは単一行扱い（埋め込み改行 `\\n` は自動除去）のため段落分割や箇条書きには配列要素を使用する。一方、`SlideDefinition.notes`（発表者ノート、任意・最大 {MAX_NOTES_LEN:,} 字）は複数段落（`\\n`）を保持するため、スライド面を短文化しつつ口頭スクリプト・前提条件・詳細数値を全量格納する。",
@@ -801,16 +808,38 @@ def _strip_schema_key(node: Any, forbidden_key: str) -> Any:
     return node
 
 
+def _schema_has_ref(node: Any, ref: str) -> bool:
+    if isinstance(node, dict):
+        return node.get("$ref") == ref or any(_schema_has_ref(v, ref) for v in node.values())
+    if isinstance(node, list):
+        return any(_schema_has_ref(v, ref) for v in node)
+    return False
+
+
 def _build_deck_schema(ordered_tids: Sequence[str]) -> dict[str, Any]:
     """Build self-contained outer PresentationDeck/SlideDefinition JSON Schema."""
     schema = PresentationDeck.model_json_schema()
     defs = schema.get("$defs")
-    if isinstance(defs, dict):
-        defs["TemplateId"] = {"type": "string", "enum": list(ordered_tids)}
-        defs["BasePayload"] = {
-            "type": "object",
-            "description": "テンプレート固有ペイロード (templates[template_id].payload_schema 準拠)",
-        }
+    if not isinstance(defs, dict):
+        raise RuntimeError("PresentationDeck JSON Schema missing '$defs' object.")
+    slide_def = defs.get("SlideDefinition")
+    slide_props = slide_def.get("properties") if isinstance(slide_def, dict) else None
+    if not isinstance(slide_props, dict):
+        raise RuntimeError("PresentationDeck JSON Schema missing 'SlideDefinition.properties'.")
+    for def_name, prop_names in (
+        ("TemplateId", ("template_id", "right_template_id")),
+        ("BasePayload", ("payload", "right_payload")),
+    ):
+        ref = f"#/$defs/{def_name}"
+        if def_name not in defs or not all(
+            _schema_has_ref(slide_props.get(p), ref) for p in prop_names
+        ):
+            raise RuntimeError(f"PresentationDeck JSON Schema missing expected '{ref}' reference.")
+    defs["TemplateId"] = {"type": "string", "enum": list(ordered_tids)}
+    defs["BasePayload"] = {
+        "type": "object",
+        "description": "テンプレート固有ペイロード (templates[template_id].payload_schema 準拠)",
+    }
     return schema
 
 
@@ -843,7 +872,7 @@ def _generate_rules_json(
         "width_model": {
             "full_width_em": 1.0,
             "half_width_em": SlideMaster.FONT_WIDTH_RATIO_SECONDARY,
-            "full_width_eaw": ["A", "F", "W"],
+            "full_width_eaw": sorted(WIDE_EAW_CLASSES),
             "zero_width_categories": sorted(ZERO_WIDTH_CATEGORIES),
             "normalization": "NFC",
             "ascii_only_unit": "char",
@@ -1002,7 +1031,7 @@ def _fill_deck_to_observed(
             if (cap := cap_map.get((idx, "frame", fld))) is not None:
                 updates[fld] = _next_fill(cap)
         slides.append(s.model_copy(update=updates))
-    return PresentationDeck(slides=slides)
+    return PresentationDeck(slides=tuple(slides))
 
 
 def _verify_audit_fixed_point(
@@ -1035,7 +1064,9 @@ def _verify_audit_fixed_point(
             f"fields={len(exact_audit.fields)}/{len(sample_audit.fields)}."
         )
     over_audit = audit_deck(_fill_deck_to_observed(sample_deck, sample_audit, overflow=True))
-    missed = [f for f in over_audit.fields if f.status != "over" or f.headroom >= 0]
+    missed = [
+        f for f in over_audit.fields if f.status != "over" or f.headroom >= 0 or f.fill_ratio <= 1.0
+    ]
     if len(over_audit.fields) != len(sample_audit.fields) or missed:
         raise ValueError(
             f"Overflow +1 perturbation missed {len(missed)} field(s): "

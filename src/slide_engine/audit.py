@@ -49,6 +49,7 @@ from slide_engine.models import (
 __all__ = [
     "BODY_SAFETY",
     "HEADING_SAFETY",
+    "WIDE_EAW_CLASSES",
     "ZERO_WIDTH_CATEGORIES",
     "DeckAuditResult",
     "FieldCapacity",
@@ -75,6 +76,7 @@ type WidthUnit = Literal["em", "char"]
 
 HEADING_SAFETY: Final[float] = 0.90
 BODY_SAFETY: Final[float] = 0.80
+WIDE_EAW_CLASSES: Final[frozenset[str]] = frozenset({"W", "F", "A"})
 ZERO_WIDTH_CATEGORIES: Final[frozenset[str]] = frozenset({"Mn", "Me", "Cf"})
 
 _FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(
@@ -83,8 +85,9 @@ _FIELD_MARKER_RE: Final[re.Pattern[str]] = re.compile(
 _HEIGHT_TOL_PT: Final[float] = 1e-6
 _WIDTH_TOL: Final[float] = 1e-6
 _MIN_OVER_DISPLAY: Final[float] = 0.1
+_MIN_OVER_FILL_RATIO: Final[float] = 1.01
+_MIN_QUOTA: Final[int] = math.ceil(1 / min(HEADING_SAFETY, BODY_SAFETY))
 _MIN_WRAP_DEDUCT_CAPACITY: Final[int] = 2
-_WIDE_EAW_CLASSES: Final[frozenset[str]] = frozenset({"W", "F", "A"})
 
 _MODE_SPLITS: Final[Mapping[LayoutMode, tuple[tuple[int, int], int] | None]] = MappingProxyType(
     {
@@ -228,7 +231,7 @@ def text_width_em(text: str) -> float:
         if unicodedata.category(ch) in ZERO_WIDTH_CATEGORIES
         else (
             1.0
-            if unicodedata.east_asian_width(ch) in _WIDE_EAW_CLASSES
+            if unicodedata.east_asian_width(ch) in WIDE_EAW_CLASSES
             else SlideMaster.FONT_WIDTH_RATIO_SECONDARY
         )
         for ch in normalized
@@ -237,7 +240,13 @@ def text_width_em(text: str) -> float:
 
 def measure_text(text: str, unit: WidthUnit = "em") -> float:
     """Measure text consumption in either em units or raw ASCII character count."""
-    return float(len(text)) if unit == "char" else text_width_em(text)
+    if not isinstance(text, str):
+        raise ValueError(f"Expected str, got {type(text).__name__}.")
+    if unit == "em":
+        return text_width_em(text)
+    if unit == "char":
+        return float(len(text))
+    raise ValueError(f"Unsupported width unit: {unit!r} (expected 'em' or 'char').")
 
 
 def exceeds_limit(used: float, rec_chars: int) -> bool:
@@ -292,9 +301,11 @@ def extract_field_metadata(model_cls: type[BaseModel], prefix: str = "") -> Mapp
             raise ValueError(f"Non-text field '{path}' cannot declare 'quota'.")
         raw_q = extra.get("quota")
         if raw_q is not None and (
-            isinstance(raw_q, bool) or not isinstance(raw_q, int) or raw_q < 1
+            isinstance(raw_q, bool) or not isinstance(raw_q, int) or raw_q < _MIN_QUOTA
         ):
-            raise ValueError(f"Invalid quota for '{path}': {raw_q!r} (require int >= 1).")
+            raise ValueError(
+                f"Invalid quota for '{path}': {raw_q!r} (require int >= {_MIN_QUOTA})."
+            )
         has_ascii = ann_ascii or any(
             getattr(m, "pattern", None) == ASCII_PRINTABLE_PATTERN for m in finfo.metadata
         )
@@ -314,7 +325,7 @@ def walk_payload_strings(
     schema_path: str = "",
     indexed_path: str = "",
 ) -> Any:
-    """Recursively traverse payload models/mappings/sequences and transform text leaves."""
+    """Recursively traverse payload models/sequences and transform text leaves."""
     match data:
         case str():
             return fn(schema_path, indexed_path, data) if metas[schema_path].is_text else data
@@ -326,13 +337,6 @@ def walk_payload_strings(
                 for f in type(data).model_fields
             }
             return data.model_copy(update=updates)
-        case Mapping():
-            s_pfx = f"{schema_path}." if schema_path else ""
-            i_pfx = f"{indexed_path}." if indexed_path else ""
-            return {
-                k: walk_payload_strings(v, metas, fn, f"{s_pfx}{k}", f"{i_pfx}{k}")
-                for k, v in data.items()
-            }
         case list() | tuple():
             items = (
                 walk_payload_strings(item, metas, fn, schema_path, f"{indexed_path}[{idx}]")
@@ -373,12 +377,12 @@ def _compute_spec_max_chars(
 ) -> int:
     char_w = spec.font_pt * SlideMaster.FONT_WIDTH_RATIO_SECONDARY if ascii_only else spec.font_pt
     eff_w = box.width.pt - (SlideMaster.BULLET_HANGING_INDENT_PT if spec.is_bullet else 0.0)
-    if (chars_per_line := math.floor(eff_w / char_w)) < 1:
+    if (chars_per_line := math.floor(eff_w / char_w + _WIDTH_TOL)) < 1:
         raise ValueError(f"Box width ({eff_w:.1f}pt) cannot fit 1 char at {spec.font_pt}pt.")
     line_h = spec.font_pt * SlideMaster.LINE_HEIGHT_MULTIPLIER
     if spec.effective_max_lines is not None:
         max_lines = spec.effective_max_lines
-    elif (max_lines := math.floor(body_h_pt / line_h)) < 1:
+    elif (max_lines := math.floor((body_h_pt + _HEIGHT_TOL_PT) / line_h)) < 1:
         raise ValueError(
             f"Remaining body height ({body_h_pt:.1f}pt) cannot fit 1 line ({line_h:.1f}pt)."
         )
@@ -590,9 +594,11 @@ def _make_capacity(
     is_over = exceeds_limit(raw_used, lim.rec_chars)
     used = round(raw_used, 1)
     headroom = round(lim.rec_chars - raw_used, 1) + 0.0
+    fill_ratio = round(raw_used / lim.rec_chars, 2)
     if is_over:
         used = max(used, round(lim.rec_chars + _MIN_OVER_DISPLAY, 1))
         headroom = min(headroom, -_MIN_OVER_DISPLAY)
+        fill_ratio = max(fill_ratio, _MIN_OVER_FILL_RATIO)
     return FieldCapacity(
         slide_index=slide_index,
         pane=pane,
@@ -603,7 +609,7 @@ def _make_capacity(
         used=used,
         rec_chars=lim.rec_chars,
         headroom=headroom,
-        fill_ratio=round(raw_used / lim.rec_chars, 2),
+        fill_ratio=fill_ratio,
         status="over" if is_over else "ok",
     )
 

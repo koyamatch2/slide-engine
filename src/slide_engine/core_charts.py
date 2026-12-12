@@ -35,6 +35,7 @@ from slide_engine._ooxml import (
     set_line_style,
     set_solid_fill,
     split_combo_bar_line_chart,
+    validate_xml_text,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -185,11 +186,13 @@ _CHART_AXIS_COMMA_THRESHOLD: Final[float] = 1000.0
 _CHART_AXIS_MIN_INT_SPAN: Final[float] = 10.0
 _CHART_AXIS_MIN_DEC1_SPAN: Final[float] = 0.5
 _CHART_AXIS_MIN_DEC2_SPAN: Final[float] = 1.0
+_CHART_AXIS_MIN_FIXED_SPAN: Final[float] = 0.05
 _MAX_AUTO_DECIMALS: Final[int] = max(_CHART_GENERAL_FORMATS)
 _MAX_MAJOR_UNIT_DECIMALS: Final[int] = 4
 _STACKED_LABEL_MIN_RATIO: Final[float] = 0.05
 _STACKED_TOTAL_EPSILON: Final[float] = 1e-9
 _POSITIVE_LABEL_CONDITION: Final[str] = ">0"
+_STACKED_100_LABEL_CONDITION: Final[str] = f">={_STACKED_LABEL_MIN_RATIO:g}"
 _NICE_STEP_REL_TOLERANCE: Final[Decimal] = Decimal("1e-12")
 
 
@@ -197,12 +200,7 @@ def _hide_unless(condition: str, fmt: str) -> str:
     return f'[{condition}]{fmt};""'
 
 
-_CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType(
-    {
-        0: _hide_unless(f">={_STACKED_LABEL_MIN_RATIO:g}", "0%"),
-        1: _hide_unless(f">={_STACKED_LABEL_MIN_RATIO:g}", "0.0%"),
-    }
-)
+_CHART_PERCENT_FORMATS: Final[Mapping[int, str]] = MappingProxyType({0: "0%", 1: "0.0%"})
 
 # ======================================================================
 # Combo-Specific Constants
@@ -261,6 +259,7 @@ def _validate_optional_text(owner: str, field_name: str, value: str | None) -> N
             isinstance(value, str) and bool(value.strip()),
             f"{owner} {field_name} must be a non-empty string when specified, got {value!r}.",
         )
+        validate_xml_text(value)
 
 
 def _validate_unit_text(owner: str, field_name: str, value: str) -> None:
@@ -268,6 +267,7 @@ def _validate_unit_text(owner: str, field_name: str, value: str) -> None:
         isinstance(value, str) and bool(value.strip()),
         f"{owner} {field_name} must be a non-empty string, got {value!r}.",
     )
+    validate_xml_text(value)
     _require(
         not any(ch in _UNIT_FORBIDDEN_PARENS for ch in value),
         f"{owner} {field_name} must not contain parentheses '()' or '（）', got {value!r}.",
@@ -391,6 +391,8 @@ def _resolve_axis_number_format(label_decimals: int, eff_min: float, eff_max: fl
     span = eff_max - eff_min
     if span >= _CHART_AXIS_MIN_INT_SPAN:
         return _CHART_INT_NUMBER_FORMAT
+    if 0.0 < span < _CHART_AXIS_MIN_FIXED_SPAN:
+        return _CHART_AUTO_NUMBER_FORMAT
     if label_decimals == _MAX_AUTO_DECIMALS:
         return _CHART_GENERAL_FORMATS[_MAX_AUTO_DECIMALS if span < _CHART_AXIS_MIN_DEC2_SPAN else 1]
     if label_decimals == 1:
@@ -453,7 +455,7 @@ def _style_category_axis(
     if has_negative:
         cat_axis.tick_label_position = (
             XL_TICK_LABEL_POSITION.HIGH
-            if profile.zero_baseline and max_val < 0.0
+            if profile.zero_baseline and not has_positive
             else XL_TICK_LABEL_POSITION.LOW
         )
     if profile.horizontal_bar:
@@ -498,16 +500,17 @@ def _style_value_axis(
             val_axis.minimum_scale = 0.0
         elif max_val <= 0.0:
             val_axis.maximum_scale = 0.0
-    if (profile.is_stacked_100 and style.data_label_mode != "none") or (
-        profile.zero_baseline and not profile.is_stacked and style.data_label_mode == "all"
+    if profile.is_stacked_100:
+        val_axis.minimum_scale = 0.0
+        val_axis.maximum_scale = 1.0
+    if style.data_label_mode == "all" and (
+        profile.is_stacked_100 or (profile.zero_baseline and not profile.is_stacked)
     ):
         val_axis.tick_labels.number_format = axis_number_format
         val_axis.has_major_gridlines = False
         val_axis.visible = False
         return
     if profile.is_stacked_100:
-        val_axis.minimum_scale = 0.0
-        val_axis.maximum_scale = 1.0
         val_axis.major_unit = _CHART_PERCENT_MAJOR_UNIT
     _style_value_axis_ticks_and_grid(val_axis, axis_number_format, show_gridlines=True)
 
@@ -788,7 +791,10 @@ def _notify_chart_labels(
 
 
 def _validate_stacked_values(
-    chart_type: XL_CHART_TYPE, series: Sequence[tuple[str, Sequence[float]]]
+    chart_type: XL_CHART_TYPE,
+    series: Sequence[tuple[str, Sequence[float]]],
+    *,
+    require_positive_total: bool,
 ) -> None:
     _require(
         len(series) >= _MIN_STACKED_SERIES,
@@ -798,13 +804,17 @@ def _validate_stacked_values(
         all(v >= 0.0 for _, values in series for v in values),
         f"{chart_type.name} values must be >= 0.",
     )
-    _require(
-        all(
-            _STACKED_TOTAL_EPSILON < sum(col) < math.inf
-            for col in zip(*(values for _, values in series), strict=True)
-        ),
-        f"Each {chart_type.name} category total must be finite and > 0.",
-    )
+    col_totals = [sum(col) for col in zip(*(values for _, values in series), strict=True)]
+    if require_positive_total:
+        _require(
+            all(_STACKED_TOTAL_EPSILON < total < math.inf for total in col_totals),
+            f"Each {chart_type.name} category total must be finite and > 0.",
+        )
+    else:
+        _require(
+            all(math.isfinite(total) for total in col_totals),
+            f"Each {chart_type.name} category total must be finite.",
+        )
 
 
 def _normalize_stacked_100_series(
@@ -836,6 +846,8 @@ def _validate_categories_and_series(
         all(isinstance(name, str) and bool(name.strip()) for name, _ in series),
         "All chart series names must be non-empty strings.",
     )
+    for text in (*categories, *(name for name, _ in series)):
+        validate_xml_text(text)
     _require(
         all(len(values) == len(categories) for _, values in series),
         "All chart series values must match categories length.",
@@ -883,7 +895,7 @@ def validate_chart_inputs(
             f"{chart_type.name} requires at least {_MIN_LINE_CATEGORIES} categories, got {len(categories)}.",
         )
     if profile.is_stacked:
-        _validate_stacked_values(chart_type, series)
+        _validate_stacked_values(chart_type, series, require_positive_total=profile.is_stacked_100)
     if profile.is_stacked_100:
         _require(
             style.unit is None,
@@ -950,8 +962,9 @@ def _render_chart_headers(
     unit_specs: Sequence[_UnitHeaderSpec],
     has_legend: bool,
 ) -> BoundingBox:
-    """Render optional subtitle and 1- or 2-column unit headers above a chart."""
+    """Render optional subtitle and 1- or 2-column unit headers above a chart atomically."""
     chart_box = box
+    staged: list[tuple[BoundingBox, ParagraphSpec]] = []
     if subtitle:
         sub_gap = (
             _CHART_SUBTITLE_UNIT_GAP
@@ -959,17 +972,18 @@ def _render_chart_headers(
             else (Length(0) if has_legend else SlideMaster.UNIT_HEADER_GAP)
         )
         sub_box, chart_box = chart_box.split_vertical_top(SlideMaster.UNIT_HEADER_HEIGHT, sub_gap)
-        ShapeBuilder.add_textbox(
-            slide,
-            sub_box,
-            ParagraphSpec(
-                subtitle,
-                SlideMaster.FONT_PT_BODY,
-                "primary",
-                bold=True,
-                alignment=PP_ALIGN.LEFT,
-                is_heading=True,
-            ),
+        staged.append(
+            (
+                sub_box,
+                ParagraphSpec(
+                    subtitle,
+                    SlideMaster.FONT_PT_BODY,
+                    "primary",
+                    bold=True,
+                    alignment=PP_ALIGN.LEFT,
+                    is_heading=True,
+                ),
+            )
         )
     if unit_specs:
         unit_gap = Length(0) if has_legend else SlideMaster.UNIT_HEADER_GAP
@@ -980,18 +994,21 @@ def _render_chart_headers(
             else unit_row.split_horizontal_weights((1,) * len(unit_specs), SlideMaster.GRID_GAP)
         )
         for pane_box, spec in zip(pane_boxes, unit_specs, strict=True):
-            ShapeBuilder.add_textbox(
-                slide,
-                pane_box,
-                ParagraphSpec(
-                    spec.text,
-                    SlideMaster.FONT_PT_CAPTION,
-                    spec.color_key,
-                    bold=spec.bold,
-                    alignment=spec.align,
-                    max_lines=1,
-                ),
+            staged.append(
+                (
+                    pane_box,
+                    ParagraphSpec(
+                        spec.text,
+                        SlideMaster.FONT_PT_CAPTION,
+                        spec.color_key,
+                        bold=spec.bold,
+                        alignment=spec.align,
+                        max_lines=1,
+                    ),
+                )
             )
+    for target_box, paragraph_spec in staged:
+        ShapeBuilder.add_textbox(slide, target_box, paragraph_spec)
     return chart_box
 
 
@@ -1041,11 +1058,12 @@ def add_chart(
         if profile.is_stacked_100
         else _CHART_GENERAL_FORMATS[label_decimals]
     )
-    label_number_format = (
-        _hide_unless(_POSITIVE_LABEL_CONDITION, number_format)
-        if profile.is_stacked and not profile.is_stacked_100
-        else number_format
-    )
+    if profile.is_stacked_100:
+        label_number_format = _hide_unless(_STACKED_100_LABEL_CONDITION, number_format)
+    elif profile.is_stacked:
+        label_number_format = _hide_unless(_POSITIVE_LABEL_CONDITION, number_format)
+    else:
+        label_number_format = number_format
     axis_number_format = _resolve_value_axis_format(
         profile, label_decimals, min_val=min_val, max_val=axis_max_val
     )

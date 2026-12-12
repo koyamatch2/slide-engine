@@ -123,6 +123,7 @@ class Core32Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core32Payload,
+    supports_split=True,
     supports_takeaway=True,
     uses_chart_rules=True,
     description="Native Line Trend Chart",

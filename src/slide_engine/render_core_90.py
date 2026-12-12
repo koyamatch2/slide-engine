@@ -66,6 +66,7 @@ class Core90Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core90Payload,
+    supports_split=True,
     supports_narrow_pane=True,
     description="Structured Takeaways",
     summary_ja="事実に対する示唆・論点整理ブロック (2〜3項目×各1〜2ポイント、単体全幅2カラム／左右分割縦積み対応)",

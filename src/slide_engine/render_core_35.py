@@ -73,7 +73,7 @@ class Core35Payload(BasePayload):
         description="強調表示する注力構成要素の系列インデックス (0始まり・両端のみ可・中段不可)",
     )
     data_label_mode: DataLabelMode = Field(
-        description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ, none: 非表示 [0%〜100%値軸・グリッド自動表示])",
+        description="データラベル表示モード (all: 全セグメント [分割時はdecimal_places=0必須], highlight_only: 強調系列のみ [0%〜100%値軸・グリッド自動表示], none: 非表示 [0%〜100%値軸・グリッド自動表示])",
     )
     decimal_places: StrictIntLiteral[PercentDecimals] = Field(
         default=0,
@@ -129,6 +129,7 @@ class Core35Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core35Payload,
+    supports_split=True,
     supports_takeaway=True,
     uses_chart_rules=True,
     description="100% Stacked Composition Chart",

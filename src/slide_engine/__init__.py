@@ -12,6 +12,8 @@ from slide_engine.audit import (
     text_width_em,
 )
 from slide_engine.controller import (
+    DeckGenerationSummary,
+    InputSizeError,
     PresentationDeck,
     SlideDefinition,
     generate_presentation,
@@ -20,7 +22,9 @@ from slide_engine.controller import (
 
 __all__ = [
     "DeckAuditResult",
+    "DeckGenerationSummary",
     "FieldCapacity",
+    "InputSizeError",
     "LintIssue",
     "PresentationDeck",
     "SlideDefinition",

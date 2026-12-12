@@ -91,7 +91,11 @@ SPLIT_RATIO_WEIGHTS: Final[Mapping[SplitRatio, tuple[int, int]]] = MappingProxyT
 
 
 class InputSizeError(ValueError):
-    """Raised when raw JSON deck input exceeds MAX_INPUT_BYTES prior to parsing."""
+    """Raised when raw JSON deck input exceeds the configured byte limit prior to parsing."""
+
+    def __init__(self, message: str, *, max_bytes: int = MAX_INPUT_BYTES) -> None:
+        super().__init__(message)
+        self.max_bytes: int = max_bytes
 
 
 class CliUsageError(Exception):
@@ -135,7 +139,7 @@ def format_deck_load_error(
     if isinstance(exc, InputSizeError):
         return 1, {
             "event": "input_size_error",
-            "max_bytes": MAX_INPUT_BYTES,
+            "max_bytes": exc.max_bytes,
             "message": str(exc),
         }
     if isinstance(exc, ValidationError):
@@ -150,6 +154,16 @@ def _validate_template_id(value: str) -> str:
     if value not in get_template_registry():
         raise ValueError(f"Unknown template_id: '{value}'.")
     return value
+
+
+def _format_payload_validation_error(exc: ValidationError) -> str:
+    """Format inner payload ValidationError compactly without URLs or raw input dumps."""
+    parts: list[str] = []
+    for err in exc.errors(include_url=False, include_context=False, include_input=False):
+        loc = ".".join(str(segment) for segment in err["loc"])
+        msg = err["msg"]
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts)
 
 
 type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
@@ -204,14 +218,18 @@ class SlideDefinition(StrictModel):
         if (tid := info.data.get(tid_key)) is None or (
             spec := get_template_registry().get(tid)
         ) is None:
+            if isinstance(value, (Mapping, BasePayload)):
+                return BasePayload()
             return handler(value)
-        if isinstance(value, spec.payload_type):
-            if info.context is None:
-                return value
-            return spec.payload_type.model_validate(
-                value.model_dump(mode="python"), context=info.context
-            )
-        return spec.payload_type.model_validate(value, context=info.context)
+        if isinstance(value, spec.payload_type) and info.context is None:
+            return value
+        raw_payload = (
+            value.model_dump(mode="python") if isinstance(value, spec.payload_type) else value
+        )
+        try:
+            return spec.payload_type.model_validate(raw_payload, context=info.context)
+        except ValidationError as exc:
+            raise ValueError(_format_payload_validation_error(exc)) from None
 
     @model_validator(mode="after")
     def _validate_split_contract(self) -> Self:
@@ -230,8 +248,14 @@ class SlideDefinition(StrictModel):
         narrow_tid = {"60:40": self.right_template_id, "40:60": self.template_id}.get(ratio)
         if narrow_tid is not None and not registry[narrow_tid].supports_narrow_pane:
             raise ValueError(f"Template '{narrow_tid}' does not support narrow 40% pane ({ratio}).")
-        self.payload.validate_split_payload()
-        self.right_payload.validate_split_payload()
+        for pane_label, tid, payload in (
+            ("Left", self.template_id, self.payload),
+            ("Right", self.right_template_id, self.right_payload),
+        ):
+            try:
+                payload.validate_split_payload()
+            except ValueError as exc:
+                raise ValueError(f"{pane_label} pane ({tid}): {exc}") from exc
         return self
 
     @model_validator(mode="after")
@@ -272,7 +296,10 @@ def _read_bounded_bytes(stream: BinaryIO, max_bytes: int) -> bytes:
         buf.extend(chunk)
         remaining -= len(chunk)
     if len(buf) > max_bytes:
-        raise InputSizeError(f"Input exceeds maximum allowed size of {max_bytes} bytes.")
+        raise InputSizeError(
+            f"Input exceeds maximum allowed size of {max_bytes} bytes.",
+            max_bytes=max_bytes,
+        )
     return bytes(buf)
 
 

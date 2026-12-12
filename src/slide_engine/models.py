@@ -39,6 +39,7 @@ __all__ = [
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
+_INVISIBLE_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\u00ad\u200b\u2060\ufeff]")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
@@ -51,14 +52,21 @@ _NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
 _NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
 
 
-def _clean_text_lines(value: str, *, max_raw_len: int) -> list[str]:
+def _clean_text_lines(value: str, *, max_raw_len: int, keep_blank_lines: bool = False) -> list[str]:
     if len(value) > max_raw_len:
         raise ValueError(f"Raw text exceeds maximum allowed length of {max_raw_len} characters.")
     if _INVALID_XML_CHAR_RE.search(value):
         raise ValueError("Text contains characters forbidden in XML 1.0.")
-    return [
-        stripped for line in value.splitlines() if (stripped := _TAB_RUN_RE.sub(" ", line).strip())
-    ]
+    lines: list[str] = []
+    for line in value.splitlines():
+        cleaned = _TAB_RUN_RE.sub(" ", _INVISIBLE_CHAR_RE.sub("", line)).strip()
+        if cleaned:
+            lines.append(cleaned)
+        elif keep_blank_lines and lines and lines[-1]:
+            lines.append("")
+    if lines and not lines[-1]:
+        lines.pop()
+    return lines
 
 
 def _normalize_line_breaks(value: Any) -> Any:
@@ -84,7 +92,17 @@ def _normalize_line_breaks(value: Any) -> Any:
 def _normalize_notes(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    return "\n".join(_clean_text_lines(value, max_raw_len=MAX_NOTES_LEN * _MAX_RAW_LEN_MULTIPLIER))
+    return "\n".join(
+        _clean_text_lines(
+            value, max_raw_len=MAX_NOTES_LEN * _MAX_RAW_LEN_MULTIPLIER, keep_blank_lines=True
+        )
+    )
+
+
+def _require_list_or_tuple(value: Any) -> Any:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("Expected a list or tuple.")
+    return value
 
 
 def _reject_bool(value: Any) -> Any:
@@ -102,7 +120,11 @@ def _coerce_strict_int_to_float(value: Any) -> Any:
         raise ValueError("Integer exceeds finite float range.") from exc
 
 
-type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
+type ImmutableSeq[T] = Annotated[
+    Sequence[T],
+    BeforeValidator(_require_list_or_tuple),
+    AfterValidator(tuple),
+]
 type SafeText = Annotated[
     str,
     BeforeValidator(_normalize_line_breaks),
@@ -142,7 +164,8 @@ type FiniteFloat = Annotated[
     Field(strict=True),
     BeforeValidator(_coerce_strict_int_to_float),
 ]
-type StrictIntLiteral[T] = Annotated[T, BeforeValidator(_reject_bool)]
+# Pydantic V2 strict=True still allows bool for int Literals because bool subclasses int (True == 1).
+type StrictIntLiteral[T: int] = Annotated[T, BeforeValidator(_reject_bool)]
 type SlideLayoutType = Literal["cover", "section", "body"]
 
 
@@ -170,7 +193,7 @@ class TemplateSpec(StrictModel):
     payload_type: type[BasePayload]
     description: SafeText
     summary_ja: SafeText
-    supports_split: bool = True
+    supports_split: bool = False
     supports_narrow_pane: bool = False
     supports_takeaway: bool = False
     uses_chart_rules: bool = False
@@ -193,4 +216,6 @@ class TemplateSpec(StrictModel):
             raise ValueError("supports_narrow_pane requires supports_split=True.")
         if self.supports_takeaway and not self.renders_header:
             raise ValueError("supports_takeaway requires layout_type='body'.")
+        if self.uses_chart_rules and not self.renders_header:
+            raise ValueError("uses_chart_rules requires layout_type='body'.")
         return self

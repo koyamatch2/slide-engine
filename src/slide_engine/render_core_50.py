@@ -45,6 +45,7 @@ class Core50Payload(BasePayload):
 
 SPEC = TemplateSpec(
     payload_type=Core50Payload,
+    supports_split=True,
     supports_narrow_pane=True,
     supports_takeaway=True,
     description="Visual Guide Frame",

@@ -64,13 +64,14 @@ def _load_deck(input_file: Path | None) -> PresentationDeck:
 
 def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
     """Save the Presentation to a file or stream to stdout buffer."""
-    if output_file is not None:
-        with output_file.open("wb") as fh:
-            prs.save(fh)
-        return
     buffer = io.BytesIO()
     prs.save(buffer)
-    sys.stdout.buffer.write(buffer.getvalue())
+    pptx_bytes = buffer.getvalue()
+    if output_file is not None:
+        with output_file.open("wb") as fh:
+            fh.write(pptx_bytes)
+        return
+    sys.stdout.buffer.write(pptx_bytes)
     sys.stdout.buffer.flush()
 
 
