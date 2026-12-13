@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Self
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from slide_engine.core_base import (
     BoundingBox,
@@ -55,7 +56,9 @@ class Core04Payload(BasePayload):
     section_number: AsciiText = Field(
         description="章番号・セクションラベル (例: '01', 'SECTION 02', 'AGENDA'、半角英数記号のみ)",
     )
-    title: SafeText = Field(description="章・セクション主題タイトル (2行以内)")
+    title: SafeText = Field(
+        description="章・セクション主題タイトル (2行以内・アジェンダ付き時は1行目安14字前後)"
+    )
     subtitle: SafeText | None = Field(
         default=None,
         description="章の核心論点・対象スコープ補足 (2行以内)",
@@ -84,6 +87,24 @@ class Core04Payload(BasePayload):
             )
         return ()
 
+    @model_validator(mode="after")
+    def _validate_agenda_uniqueness(self) -> Self:
+        """Reject duplicate chapter numbers or titles within agenda_items."""
+        if self.agenda_items is None:
+            return self
+        seen_numbers: set[str] = set()
+        seen_titles: set[str] = set()
+        for item in self.agenda_items:
+            norm_num = unicodedata.normalize("NFKC", item.number).casefold()
+            if norm_num in seen_numbers:
+                raise ValueError(f"Duplicate agenda_items.number: {item.number!r}.")
+            seen_numbers.add(norm_num)
+            norm_title = unicodedata.normalize("NFKC", item.title).casefold()
+            if norm_title in seen_titles:
+                raise ValueError(f"Duplicate agenda_items.title: {item.title!r}.")
+            seen_titles.add(norm_title)
+        return self
+
 
 SPEC: Final[TemplateSpec] = TemplateSpec(
     payload_type=Core04Payload,
@@ -95,20 +116,21 @@ SPEC: Final[TemplateSpec] = TemplateSpec(
     layout_type="section",
     prompt_rules=(
         "**全体目次と章扉の使い分け:** 冒頭の全体アジェンダでは `section_number='AGENDA'` とし全章を `is_current=false` にせよ。各章の開始スライド（中扉）では `agenda_items` を維持したまま該当章のみ `is_current=true` に切り替えるか、短尺デッキでは `agenda_items` を省略したシンプル中扉を用いよ。",
-        "**章構成の一貫性:** デッキ内で複数の章扉を配置する場合、`agenda_items` の章番号・章タイトル一覧は全章で同一表記に統一せよ。",
+        "**章構成の一貫性と左右差別化:** デッキ内で複数の章扉を配置する場合、`agenda_items` の章番号は `'01'〜'06'` 等の2桁半角表記に統一し、右ペインの章番号・章タイトル一覧は全章で同一表記に統一せよ。一方、左ペインの `title`・`subtitle` では右ペイン章名の単なる反復を避け、該当章で解き明かす核心論点・対象スコープを具体化せよ。",
     ),
 )
 
 SECTION_COL_WEIGHTS: Final[tuple[int, int]] = (1, 1)
-SECTION_COL_GAP: Final[Length] = Inches(0.600)
 SIMPLE_INSET_X: Final[Length] = Inches(1.300)
 SECTION_ACCENT_WIDTH: Final[Length] = Inches(0.180)
 SECTION_ACCENT_GAP: Final[Length] = Inches(0.280)
-SECTION_BLOCK_HEIGHT_WITH_SUBTITLE: Final[Length] = Inches(2.150)
-SECTION_BLOCK_HEIGHT_NO_SUBTITLE: Final[Length] = Inches(1.450)
+SECTION_BLOCK_HEIGHT_WITH_SUBTITLE: Final[Length] = Inches(2.000)
+SECTION_BLOCK_HEIGHT_NO_SUBTITLE: Final[Length] = Inches(1.320)
+SIMPLE_BLOCK_HEIGHT_WITH_SUBTITLE: Final[Length] = Inches(2.350)
+SIMPLE_BLOCK_HEIGHT_NO_SUBTITLE: Final[Length] = Inches(1.660)
 SPACE_AFTER_SECTION_NUM_PT: Final[float] = 8.0
 SPACE_AFTER_SECTION_TITLE_PT: Final[float] = 14.0
-AGENDA_NUM_COL_WIDTH: Final[Length] = Inches(0.950)
+AGENDA_NUM_COL_WIDTH: Final[Length] = Inches(0.650)
 AGENDA_NUM_PAD_X: Final[Length] = Inches(0.100)
 AGENDA_MAX_ROW_HEIGHT: Final[Length] = Inches(0.880)
 ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
@@ -128,7 +150,7 @@ class _AgendaRowStyle:
 
 
 _ACTIVE_ROW_STYLE: Final[_AgendaRowStyle] = _AgendaRowStyle(
-    "accent", "accent_bg", "accent", "accent", True
+    "accent", "accent_bg", "accent", "primary", True
 )
 _MUTED_ROW_STYLE: Final[_AgendaRowStyle] = _AgendaRowStyle(
     "border", "bg_light", "text_muted", "text_muted", False
@@ -138,46 +160,74 @@ _OVERVIEW_ROW_STYLE: Final[_AgendaRowStyle] = _AgendaRowStyle(
 )
 
 
-def _render_section_header(slide: Slide, box: BoundingBox, payload: Core04Payload) -> None:
-    """Render vertically centered section label, title, and optional subtitle with accent bar."""
-    block_h = (
-        SECTION_BLOCK_HEIGHT_WITH_SUBTITLE if payload.subtitle else SECTION_BLOCK_HEIGHT_NO_SUBTITLE
-    )
+def _render_section_header(
+    slide: Slide,
+    box: BoundingBox,
+    payload: Core04Payload,
+    *,
+    is_simple: bool = False,
+) -> None:
+    """Render vertically centered section header as a 2-column table with attached accent bar."""
+    if is_simple:
+        title_font_pt = SlideMaster.FONT_PT_COVER_TITLE
+        block_h = (
+            SIMPLE_BLOCK_HEIGHT_WITH_SUBTITLE
+            if payload.subtitle
+            else SIMPLE_BLOCK_HEIGHT_NO_SUBTITLE
+        )
+    else:
+        title_font_pt = SlideMaster.FONT_PT_SECTION_TITLE
+        block_h = (
+            SECTION_BLOCK_HEIGHT_WITH_SUBTITLE
+            if payload.subtitle
+            else SECTION_BLOCK_HEIGHT_NO_SUBTITLE
+        )
     block_box = box.center_vertical(block_h)
-    accent_bar, content_col = block_box.split_horizontal_left(
-        SECTION_ACCENT_WIDTH, SECTION_ACCENT_GAP
-    )
-    ShapeBuilder.add_rect(slide, accent_bar, "primary")
-    ShapeBuilder.add_textbox(
-        slide,
-        content_col,
-        (
-            ParagraphSpec(
-                payload.section_number,
-                SlideMaster.FONT_PT_LEAD,
-                "accent",
-                bold=True,
-                space_after_pt=SPACE_AFTER_SECTION_NUM_PT,
-                max_lines=1,
-                is_heading=True,
-            ),
-            ParagraphSpec(
-                payload.title,
-                SlideMaster.FONT_PT_KPI_SPLIT,
-                "primary",
-                bold=True,
-                space_after_pt=SPACE_AFTER_SECTION_TITLE_PT if payload.subtitle else None,
-                max_lines=2,
-                is_heading=True,
-            ),
-            ParagraphSpec(
-                payload.subtitle,
-                SlideMaster.FONT_PT_CARD_TITLE,
-                "text_muted",
-                max_lines=2,
-            ),
-        ),
+    accent_col, content_col = block_box.split_horizontal_left(SECTION_ACCENT_WIDTH, Length(0))
+    accent_style = TableCellStyle(
+        bg_color="primary",
+        pad_x=Length(0),
+        pad_y=Length(0),
         vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    content_style = TableCellStyle(
+        bg_color=None,
+        pad_x=(SECTION_ACCENT_GAP, Length(0)),
+        pad_y=Length(0),
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
+    )
+    content_specs = (
+        ParagraphSpec(
+            payload.section_number,
+            SlideMaster.FONT_PT_LEAD,
+            "accent",
+            bold=True,
+            space_after_pt=SPACE_AFTER_SECTION_NUM_PT,
+            max_lines=1,
+            is_heading=True,
+        ),
+        ParagraphSpec(
+            payload.title,
+            title_font_pt,
+            "primary",
+            bold=True,
+            space_after_pt=SPACE_AFTER_SECTION_TITLE_PT if payload.subtitle else None,
+            max_lines=2,
+            is_heading=True,
+        ),
+        ParagraphSpec(
+            payload.subtitle,
+            SlideMaster.FONT_PT_CARD_TITLE,
+            "text_muted",
+            max_lines=2,
+        ),
+    )
+    ShapeBuilder.add_table(
+        slide,
+        block_box,
+        ((TableCell((), accent_style), TableCell(content_specs, content_style)),),
+        col_widths=(accent_col.width, content_col.width),
+        row_heights=(block_box.height,),
     )
 
 
@@ -257,9 +307,8 @@ def _render_agenda_table(slide: Slide, box: BoundingBox, items: ImmutableSeq[Age
     num_items = len(items)
     has_current = any(item.is_current for item in items)
     table_box = box.center_vertical(Length(int(AGENDA_MAX_ROW_HEIGHT) * num_items))
-    title_col_w = Length(
-        int(table_box.width) - int(SlideMaster.ACCENT_BAR_WIDTH) - int(AGENDA_NUM_COL_WIDTH)
-    )
+    accent_col, rest = table_box.split_horizontal_left(SlideMaster.ACCENT_BAR_WIDTH, Length(0))
+    num_col, title_col = rest.split_horizontal_left(AGENDA_NUM_COL_WIDTH, Length(0))
     row_heights = tuple(
         b.height for b in table_box.split_vertical_weights((1,) * num_items, Length(0))
     )
@@ -271,7 +320,7 @@ def _render_agenda_table(slide: Slide, box: BoundingBox, items: ImmutableSeq[Age
         slide,
         table_box,
         rows,
-        col_widths=(SlideMaster.ACCENT_BAR_WIDTH, AGENDA_NUM_COL_WIDTH, title_col_w),
+        col_widths=(accent_col.width, num_col.width, title_col.width),
         row_heights=row_heights,
     )
 
@@ -279,8 +328,8 @@ def _render_agenda_table(slide: Slide, box: BoundingBox, items: ImmutableSeq[Age
 def render_core_04(slide: Slide, payload: Core04Payload, box: BoundingBox) -> None:
     """Render a section divider slide with optional right-hand agenda overview."""
     if payload.agenda_items is None:
-        _render_section_header(slide, box.inset(SIMPLE_INSET_X, Length(0)), payload)
+        _render_section_header(slide, box.inset(SIMPLE_INSET_X, Length(0)), payload, is_simple=True)
         return
-    left_pane, right_pane = box.split_horizontal_weights(SECTION_COL_WEIGHTS, SECTION_COL_GAP)
+    left_pane, right_pane = box.split_horizontal_weights(SECTION_COL_WEIGHTS, SlideMaster.SPLIT_GAP)
     _render_section_header(slide, left_pane, payload)
     _render_agenda_table(slide, right_pane, payload.agenda_items)

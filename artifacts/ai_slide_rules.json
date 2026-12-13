@@ -864,19 +864,19 @@
       "uses_chart_rules": false,
       "prompt_rules": [
         "**全体目次と章扉の使い分け:** 冒頭の全体アジェンダでは `section_number='AGENDA'` とし全章を `is_current=false` にせよ。各章の開始スライド（中扉）では `agenda_items` を維持したまま該当章のみ `is_current=true` に切り替えるか、短尺デッキでは `agenda_items` を省略したシンプル中扉を用いよ。",
-        "**章構成の一貫性:** デッキ内で複数の章扉を配置する場合、`agenda_items` の章番号・章タイトル一覧は全章で同一表記に統一せよ。"
+        "**章構成の一貫性と左右差別化:** デッキ内で複数の章扉を配置する場合、`agenda_items` の章番号は `'01'〜'06'` 等の2桁半角表記に統一し、右ペインの章番号・章タイトル一覧は全章で同一表記に統一せよ。一方、左ペインの `title`・`subtitle` では右ペイン章名の単なる反復を避け、該当章で解き明かす核心論点・対象スコープを具体化せよ。"
       ],
       "limits": {
         "single": {
           "agenda_items.number": {
-            "rec_chars": 4,
+            "rec_chars": 2,
             "unit": "char",
             "font_pt": 16.0,
             "is_heading": true,
             "notes": "章番号 (例: '01'〜'06'、半角英数記号のみ)"
           },
           "agenda_items.title": {
-            "rec_chars": 20,
+            "rec_chars": 22,
             "unit": "em",
             "font_pt": 14.0,
             "is_heading": true,
@@ -890,18 +890,18 @@
             "notes": "章番号・セクションラベル (例: '01', 'SECTION 02', 'AGENDA'、半角英数記号のみ)"
           },
           "subtitle": {
-            "rec_chars": 42,
+            "rec_chars": 44,
             "unit": "em",
             "font_pt": 14.0,
             "is_heading": false,
             "notes": "章の核心論点・対象スコープ補足 (2行以内)"
           },
           "title": {
-            "rec_chars": 25,
+            "rec_chars": 27,
             "unit": "em",
             "font_pt": 26.0,
             "is_heading": true,
-            "notes": "章・セクション主題タイトル (2行以内)"
+            "notes": "章・セクション主題タイトル (2行以内・アジェンダ付き時は1行目安14字前後)"
           }
         }
       },
@@ -960,7 +960,7 @@
           },
           "title": {
             "$ref": "#/$defs/SafeText",
-            "description": "章・セクション主題タイトル (2行以内)"
+            "description": "章・セクション主題タイトル (2行以内・アジェンダ付き時は1行目安14字前後)"
           },
           "subtitle": {
             "anyOf": [

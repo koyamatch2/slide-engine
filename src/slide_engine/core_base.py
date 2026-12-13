@@ -319,6 +319,7 @@ class SlideMaster:
     FONT_PT_LABEL: Final[float] = 11.0
     FONT_PT_CAPTION: Final[float] = 10.0
     FONT_PT_KPI_SPLIT: Final[float] = 26.0
+    FONT_PT_SECTION_TITLE: Final[float] = 26.0
     LINE_HEIGHT_MULTIPLIER: Final[float] = 1.25
     BULLET_HANGING_INDENT_PT: Final[float] = 14.0
 
@@ -333,6 +334,7 @@ class SlideMaster:
             FONT_PT_LABEL,
             FONT_PT_CAPTION,
             FONT_PT_KPI_SPLIT,
+            FONT_PT_SECTION_TITLE,
         }
     )
 
