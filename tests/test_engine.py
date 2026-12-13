@@ -52,6 +52,7 @@ from slide_engine.core_charts import (
     ComboChartStyle,
     add_chart,
     add_combo_chart,
+    resolve_label_decimals,
     validate_chart_inputs,
     validate_combo_chart_inputs,
 )
@@ -942,6 +943,7 @@ def test_core_charts_validation_render_equivalence() -> None:
         (False, col, ["A", "B"], [("S1", [-1e308, 1e308])], none_s),
         (False, line_t, ["A"], [("S1", [1.0])], all_s),
         (False, stk100, ["Q1", "Q2"], [("S1", [0.0, 1.0]), ("S2", [0.0, 1.0])], all_s),
+        (False, stk, ["Q1", "Q2"], [("S1", [0.0, 0.0]), ("S2", [0.0, 0.0])], all_s),
         (False, col, ["A\x00B"], [("S1", [1.0])], none_s),
         (True, stk100, ["Q1", "Q2"], [("A", [1.0, 95.0]), ("B", [99.0, 5.0])], hl_s),
         (True, stk, ["Q1", "Q2"], [("S1", [0.0, 1.0]), ("S2", [0.0, 2.0])], all_s),
@@ -1000,6 +1002,20 @@ def test_core_charts_validation_render_equivalence() -> None:
             chart = next(s.chart for s in shapes if s.has_chart)
             _assert_chart_axis_invariants(chart, vals, zero_baseline=zero_base)
     _assert_pptx_ooxml_invariants(prs, "core_charts:equivalence")
+
+
+def test_resolve_label_decimals_contract() -> None:
+    """Verify resolve_label_decimals normal behavior and fail-fast boundary checks."""
+    assert resolve_label_decimals([], None) == 0
+    assert resolve_label_decimals([1.0, 2.5], None) == 1
+    assert resolve_label_decimals([1.234], None) == 2
+    assert resolve_label_decimals([1.234], 0) == 0
+    for bad_dec in (True, False, -1, 3):
+        with pytest.raises(ValueError, match="decimal_places"):
+            resolve_label_decimals([1.0], bad_dec)  # type: ignore[arg-type]
+    for bad_val in (True, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite"):
+            resolve_label_decimals([bad_val], None)
 
 
 def test_primitive_geometry_failure_atomicity() -> None:

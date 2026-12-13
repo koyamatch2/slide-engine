@@ -13,6 +13,7 @@ from slide_engine.core_charts import (
     ChartStyle,
     DecimalPlaces,
     add_chart,
+    resolve_label_decimals,
     validate_chart_inputs,
 )
 from slide_engine.models import (
@@ -118,15 +119,18 @@ class Core34Payload(BasePayload):
                 f"Split-pane stacked column chart with data_label_mode='all' recommends at most "
                 f"{MAX_SPLIT_ALL_LABELS_POINTS} total points, got {total_points}."
             )
+        effective_decimals = resolve_label_decimals(
+            [v for s in self.series for v in s.values],
+            self.decimal_places,
+        )
         if (
             is_split
             and self.data_label_mode == "all"
-            and self.decimal_places is not None
-            and self.decimal_places > MAX_SPLIT_ALL_LABELS_DECIMALS
+            and effective_decimals > MAX_SPLIT_ALL_LABELS_DECIMALS
         ):
             issues.append(
                 f"Split-pane stacked column chart with data_label_mode='all' recommends "
-                f"decimal_places <= {MAX_SPLIT_ALL_LABELS_DECIMALS}, got {self.decimal_places}."
+                f"effective decimal places <= {MAX_SPLIT_ALL_LABELS_DECIMALS}, got {effective_decimals}."
             )
         if self.highlight_series_index is not None and self.highlight_series_index != 0:
             issues.append(
@@ -160,10 +164,10 @@ SPEC: Final[TemplateSpec] = TemplateSpec(
     ),
     prompt_rules=(
         "**他チャートとの使い分け:** 総額の規模推移と内訳の絶対額寄与を同時に示す場合に使用せよ（純粋な構成比変化のみが主役なら 100%積み上げ縦棒、内訳同士の厳密な並列比較が主役なら集合縦棒を選択せよ）。",
-        "**全系列の非負制約と先頭系列限定の強調:** 全データは非負（`0`以上）に限定される。実数積み上げでは各期で合計高が変動し上段系列に共通基準線がないため、主役系列は0基準線から直読できるよう必ず先頭（最下段: `index 0`）に配置し、強調（`highlight_series_index`）は `0` のみとせよ。",
+        "**全系列の非負制約と先頭系列限定の強調:** 全データは非負（`0`以上）に限定され、かつ少なくとも1カテゴリは正の合計が必要である（負値・赤字やマイナス寄与を含む場合は集合縦棒を選択せよ）。実数積み上げでは各期で合計高が変動し上段系列に共通基準線がないため、主役系列は0基準線から直読できるよう必ず先頭（最下段: `index 0`）に配置し、強調（`highlight_series_index`）は `0` のみとせよ。",
         (
             "**総額スケールの読解・極小セグメント回避・分割時のラベル密度:** 実数積み上げ縦棒では総額規模を示すため、全モードで左値軸と補助線が常時表示される（各期の合計額を厳密に言及する場合は `lead` / `footnote` へ明記せよ）。"
-            "`0` セグメントのデータラベルは境界干渉を防ぐため自動非表示となるが、列合計の約 5〜7% 未満の極小非ゼロ値ではラベルが上下境界と干渉しやすいため、「その他」への統合または `highlight_only` / `none` の選択を検討せよ。"
+            "`0` セグメントのデータラベルは境界干渉を防ぐため自動非表示となるが、最大列合計の約 5〜7% 未満の極小非ゼロ値ではラベルが上下境界と干渉しやすいため、「その他」への統合または `highlight_only` / `none` の選択を検討せよ。"
             f"左右分割時は `data_label_mode='all'` を {MAX_SPLIT_ALL_LABELS_POINTS} 点以下かつ `decimal_places <= {MAX_SPLIT_ALL_LABELS_DECIMALS}` に抑え、超過時は `highlight_only` または `none` を選択せよ。"
         ),
     ),

@@ -61,6 +61,7 @@ __all__ = [
     "DecimalPlaces",
     "add_chart",
     "add_combo_chart",
+    "resolve_label_decimals",
     "validate_chart_inputs",
     "validate_combo_chart_inputs",
 ]
@@ -402,13 +403,21 @@ def _resolve_axis_number_format(label_decimals: int, eff_min: float, eff_max: fl
     return _CHART_AUTO_NUMBER_FORMAT
 
 
-def _resolve_label_decimals(
+def resolve_label_decimals(
     all_vals: Sequence[float],
     decimal_places: DecimalPlaces | None,
 ) -> int:
     """Resolve deterministic decimal places for data labels."""
+    _validate_decimal_places(decimal_places)
     if decimal_places is not None:
         return decimal_places
+    _require(
+        all(
+            not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+            for v in all_vals
+        ),
+        "All chart values must be finite numbers.",
+    )
     max_dec = max((_count_decimals(v) for v in all_vals), default=0)
     return min(max_dec, _MAX_AUTO_DECIMALS)
 
@@ -812,8 +821,9 @@ def _validate_stacked_values(
         )
     else:
         _require(
-            all(math.isfinite(total) for total in col_totals),
-            f"Each {chart_type.name} category total must be finite.",
+            all(math.isfinite(total) for total in col_totals)
+            and max(col_totals) > _STACKED_TOTAL_EPSILON,
+            f"Each {chart_type.name} category total must be finite and at least one category total must be > 0.",
         )
 
 
@@ -1052,7 +1062,7 @@ def add_chart(
         unit_specs=unit_specs,
         has_legend=len(series) > 1,
     )
-    label_decimals = _resolve_label_decimals(all_vals, style.decimal_places)
+    label_decimals = resolve_label_decimals(all_vals, style.decimal_places)
     number_format = (
         _CHART_PERCENT_FORMATS[0 if style.decimal_places is None else style.decimal_places]
         if profile.is_stacked_100
@@ -1246,9 +1256,9 @@ def add_combo_chart(
     bar_vals = [v for _, values in bar_series for v in values]
     line_vals = list(line_vals_seq)
     bar_min, bar_max = min(bar_vals), max(bar_vals)
-    bar_dl_fmt = _CHART_GENERAL_FORMATS[_resolve_label_decimals(bar_vals, None)]
+    bar_dl_fmt = _CHART_GENERAL_FORMATS[resolve_label_decimals(bar_vals, None)]
     line_dl_fmt = _CHART_GENERAL_FORMATS[
-        _resolve_label_decimals(line_vals, style.line_decimal_places)
+        resolve_label_decimals(line_vals, style.line_decimal_places)
     ]
     axis_scales = _compute_synced_combo_axes(bar_max, max(line_vals))
 
