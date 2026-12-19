@@ -9,7 +9,7 @@
         "x_axis_label": "実現容易性・移行スピード",
         "x_axis_low": "低（難）",
         "x_axis_high": "高（易）",
-        "y_axis_label": "利益貢献インパクト",
+        "y_axis_label": "利益貢献度",
         "y_axis_low": "小",
         "y_axis_high": "大",
         "top_left": {
@@ -63,7 +63,7 @@
         "x_axis_label": "現行システムの技術的負債・老朽度",
         "x_axis_low": "軽微",
         "x_axis_high": "深刻",
-        "y_axis_label": "競争優位への寄与度",
+        "y_axis_label": "競争優位性",
         "y_axis_low": "守り",
         "y_axis_high": "攻め",
         "top_left": {
@@ -103,7 +103,7 @@
     {
       "template_id": "CORE-40",
       "title": "全社データ資産のセキュリティ機密区分と利活用統制レベル",
-      "lead": "機密性と部門横断の共有頻度に応じて4象限のアクセス統制基準を定義し、安全性と分析スピードを両立させる。 [CORE-40]",
+      "lead": "機密性と部門横断の共有頻度に応じて4象限のアクセス統制基準を定義し、安全性と分析スピードを両立させる。",
       "payload": {
         "x_axis_label": "部門横断でのデータ参照・共有頻度",
         "x_axis_low": "部門閉域",

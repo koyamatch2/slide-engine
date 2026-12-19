@@ -55,18 +55,12 @@ SPEC = TemplateSpec(
 COVER_INSET_X: Final[Length] = Inches(1.300)
 COVER_ACCENT_WIDTH: Final[Length] = Inches(0.200)
 COVER_ACCENT_GAP: Final[Length] = Inches(0.350)
-TITLE_HEIGHT: Final[Length] = Inches(1.900)
+TITLE_HEIGHT: Final[Length] = Inches(2.100)
+TITLE_ONLY_HEIGHT: Final[Length] = Inches(1.300)
 META_HEIGHT: Final[Length] = Inches(0.600)
 DIVIDER_WIDTH: Final[Length] = Inches(5.500)
 CONFIDENTIALITY_WIDTH: Final[Length] = Inches(3.500)
 SPACE_AFTER_COVER_PT: Final[float] = 14.0
-COVER_BLOCK_HEIGHT: Final[Length] = Length(
-    TITLE_HEIGHT
-    + SlideMaster.GRID_GAP
-    + SlideMaster.RULE_THICKNESS
-    + SlideMaster.GRID_GAP
-    + META_HEIGHT
-)
 
 
 def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> None:
@@ -86,10 +80,26 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 max_lines=1,
             ),
         )
-    block_box = box.inset(COVER_INSET_X, Length(0)).center_vertical(COVER_BLOCK_HEIGHT)
+    has_meta = bool(payload.presenter or payload.date_str)
+    eff_title_h = TITLE_HEIGHT if payload.subtitle else TITLE_ONLY_HEIGHT
+    block_h = (
+        Length(
+            eff_title_h
+            + SlideMaster.GRID_GAP
+            + SlideMaster.RULE_THICKNESS
+            + SlideMaster.GRID_GAP
+            + META_HEIGHT
+        )
+        if has_meta
+        else eff_title_h
+    )
+    block_box = box.inset(COVER_INSET_X, Length(0)).center_vertical(block_h)
     accent_bar, content_col = block_box.split_horizontal_left(COVER_ACCENT_WIDTH, COVER_ACCENT_GAP)
 
-    title_box, lower_area = content_col.split_vertical_top(TITLE_HEIGHT, SlideMaster.GRID_GAP)
+    if has_meta:
+        title_box, lower_area = content_col.split_vertical_top(eff_title_h, SlideMaster.GRID_GAP)
+    else:
+        title_box, lower_area = content_col, None
     title_accent_bar = BoundingBox(
         accent_bar.left, title_box.top, accent_bar.width, title_box.height
     )
@@ -115,9 +125,9 @@ def render_core_01(slide: Slide, payload: Core01Payload, box: BoundingBox) -> No
                 max_lines=1,
             ),
         ],
-        vertical_anchor=MSO_ANCHOR.BOTTOM,
+        vertical_anchor=MSO_ANCHOR.MIDDLE,
     )
-    if payload.presenter or payload.date_str:
+    if lower_area is not None:
         div_row, meta_area = lower_area.split_vertical_top(
             SlideMaster.RULE_THICKNESS, SlideMaster.GRID_GAP
         )

@@ -6,7 +6,7 @@
       "payload": {
         "section_number": "SECTION 01",
         "title": "現行6基幹の分断と機会損失",
-        "subtitle": "6基幹サイロ化が招く意思決定遅延と保守コスト肥大の定量検証 [CORE-04]",
+        "subtitle": "6基幹サイロ化が招く意思決定遅延と保守コスト肥大の定量検証",
         "agenda_items": [
           {
             "number": "01",
@@ -47,7 +47,7 @@
       "payload": {
         "section_number": "AGENDA",
         "title": "本日のご説明アジェンダ",
-        "subtitle": "FY26-FY28 次世代統合データ・AI基盤刷新計画 経営会議資料 [CORE-04]",
+        "subtitle": "FY26-FY28 次世代統合データ・AI基盤刷新計画 経営会議資料",
         "agenda_items": [
           {
             "number": "01",
@@ -81,7 +81,7 @@
       "template_id": "CORE-04",
       "payload": {
         "section_number": "02",
-        "title": "実行計画とガバナンス体制 [CORE-04]",
+        "title": "実行計画とガバナンス体制",
         "agenda_items": [
           {
             "number": "01",
@@ -101,7 +101,7 @@
       "payload": {
         "section_number": "APPENDIX",
         "title": "補足資料：システム別移行要件と詳細試算",
-        "subtitle": "個別業務システムの停止時期・検証基準・感度分析データ一覧 [CORE-04]"
+        "subtitle": "個別業務システムの停止時期・検証基準・感度分析データ一覧"
       }
     }
   ]

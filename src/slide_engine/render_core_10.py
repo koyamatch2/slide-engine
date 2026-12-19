@@ -102,6 +102,9 @@ SPEC = TemplateSpec(
     supports_takeaway=True,
     description="Data Table",
     summary_ja="可変構造化表・評価比較マトリクス (1〜5列 × 1〜5行・単体全幅専用)・単位表記・行見出し・行/列ハイライト・列揃え・列幅比率",
+    prompt_rules=(
+        "**表の適用範囲（2列以上推奨）:** 単一列の単純リストには表を使わず構造化示唆またはサマリーを優先し、表は原則2列以上の評価軸・比較項目を持つデータに使用せよ。",
+    ),
 )
 
 HEADER_MAX_LINES: Final[int] = 2

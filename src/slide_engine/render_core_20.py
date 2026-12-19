@@ -44,7 +44,7 @@ class ProcessStep(StrictModel):
     )
     sub_heading: SafeText | None = Field(
         default=None,
-        description="下部詳細エリアの成果物・小見出し (例: 業務可視化書)",
+        description="下部詳細エリアの成果物・小見出し (例: 業務可視化書・設定する場合は全ステップで統一必須)",
     )
     is_highlighted: bool = Field(
         default=False,
@@ -67,15 +67,20 @@ class Core20Payload(BasePayload):
     )
 
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
-        """Warn when more than one process step is highlighted simultaneously."""
+        """Warn on multi-step highlighting or inconsistent sub_heading presence across steps."""
         _ = is_split
+        issues: list[str] = []
         highlight_count = sum(1 for step in self.steps if step.is_highlighted)
         if highlight_count > MAX_HIGHLIGHTED_STEPS:
-            return (
+            issues.append(
                 f"Only up to {MAX_HIGHLIGHTED_STEPS} step should be highlighted, "
-                f"found {highlight_count}.",
+                f"found {highlight_count}."
             )
-        return ()
+        if len({step.sub_heading is not None for step in self.steps}) > 1:
+            issues.append(
+                "Step 'sub_heading' should be either present on all steps or omitted on all steps."
+            )
+        return tuple(issues)
 
 
 SPEC = TemplateSpec(

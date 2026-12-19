@@ -75,6 +75,7 @@ SPEC = TemplateSpec(
 WIDE_COL_WEIGHTS: Final[tuple[int, int]] = (3, 7)
 WIDE_HEADING_MAX_LINES: Final[int] = 2
 POINT_MAX_LINES: Final[int] = 2
+WIDE_MAX_BLOCK_HEIGHT: Final[Length] = Inches(1.450)
 MAX_BLOCK_HEIGHT: Final[Length] = Inches(1.850)
 ROW_SEP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "bg_white", SlideMaster.BORDER_WIDTH_GAP_PT
@@ -164,7 +165,8 @@ def render_core_90(slide: Slide, payload: Core90Payload, box: BoundingBox) -> No
     """Render vertically stacked key message blocks as a single unified native table."""
     num_blocks = len(payload.blocks)
     is_full_width = box.width >= SlideMaster.CONTENT_BOX.width
-    max_table_h = Length(MAX_BLOCK_HEIGHT * num_blocks)
+    block_cap = WIDE_MAX_BLOCK_HEIGHT if is_full_width else MAX_BLOCK_HEIGHT
+    max_table_h = Length(block_cap * num_blocks)
     table_box = (
         box.center_vertical(max_table_h)
         if is_full_width

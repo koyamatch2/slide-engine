@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Length
+from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import (
@@ -91,6 +91,7 @@ WIDE_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (1, 2)
 SPLIT_QUANT_NOTE_WEIGHTS: Final[tuple[int, int]] = (2, 3)
 LABEL_MAX_LINES: Final[int] = 2
 NOTE_MAX_LINES: Final[int] = 3
+MAX_CARD_HEIGHT: Final[Length] = Inches(1.700)
 
 DIVIDER_BORDER: Final[TableBorderSpec] = TableBorderSpec("border", SlideMaster.BORDER_WIDTH_THIN_PT)
 QUANT_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
@@ -189,8 +190,17 @@ def _render_kpi_card(
 
 
 def render_core_60(slide: Slide, payload: Core60Payload, box: BoundingBox) -> None:
-    """Render vertically stacked horizontal KPI cards with full-height alignment."""
+    """Render vertically stacked horizontal KPI cards with compact bounded card heights."""
     is_split = box.width < SlideMaster.CONTENT_BOX.width
-    grid = box.sub_grid(len(payload.metrics), 1, Length(0), SlideMaster.GRID_GAP)
+    num_metrics = len(payload.metrics)
+    max_total_h = Length(
+        int(MAX_CARD_HEIGHT) * num_metrics + int(SlideMaster.GRID_GAP) * (num_metrics - 1)
+    )
+    cards_box = (
+        BoundingBox(box.left, box.top, box.width, Length(min(int(max_total_h), int(box.height))))
+        if is_split
+        else box.center_vertical(max_total_h)
+    )
+    grid = cards_box.sub_grid(num_metrics, 1, Length(0), SlideMaster.GRID_GAP)
     for metric, card_box in zip(payload.metrics, grid, strict=True):
         _render_kpi_card(slide, metric, card_box, is_split=is_split)

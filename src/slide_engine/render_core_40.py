@@ -62,7 +62,7 @@ class Core40Payload(BasePayload):
         description="横軸（X軸）右端の極性ラベル (例: 高, 中長期, 攻め)",
     )
     y_axis_label: SafeText = Field(
-        description="縦軸（Y軸）評価軸ラベル",
+        description="縦軸（Y軸）評価軸ラベル (1〜2行に収まる簡潔な名詞句)",
     )
     y_axis_low: SafeText = Field(
         default="低",
@@ -110,7 +110,7 @@ AXIS_GAP: Final[Length] = Inches(0.100)
 AXIS_LINE_THICKNESS: Final[Length] = Inches(0.025)
 AXIS_LINE_GAP: Final[Length] = Inches(0.060)
 X_AXIS_WEIGHTS: Final[tuple[int, int, int]] = (1, 3, 1)
-Y_AXIS_MAX_LINES: Final[int] = 3
+Y_AXIS_MAX_LINES: Final[int] = 2
 QUAD_GAP_Y_RATIO: Final[float] = 0.04
 
 
