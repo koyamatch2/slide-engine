@@ -46,6 +46,7 @@ htmlcov/
 # Local outputs
 output/*.pptx
 output/*.json
+output/*.md
 output/qa/
 !output/.gitkeep
 artifacts/*.pptx

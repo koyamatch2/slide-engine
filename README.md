@@ -197,6 +197,7 @@ docker compose run --rm engine \
 
 1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または第 3 層同梱の標準 Excel ブリッジひな形（`.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx`、`BIZ UDPGothic` / `Arial`・標準カラー・`CORE-50` 実寸枠へ自動同期済み）で作成した **ウォーターフォール（増減ブリッジ）** 等を枠内へ貼り付けます。なお、ネイティブ生成された 6 チャート（`CORE-30` 集合縦棒・`CORE-31` 集合横棒・`CORE-32` 折れ線・`CORE-33` 2軸複合・`CORE-34` 実数積上縦棒・`CORE-35` 100%縦積み）および同梱ひな形から貼り付けた Office 純正ウォーターフォールは、PowerPoint 上の「データの編集」から直接数値を手直しできます。
 2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。単一テーブル統合済みテンプレート（`CORE-02`, `CORE-04`, `CORE-10`, `CORE-25`, `CORE-70`, `CORE-90`）では行削除や行高調整に後続行が自動追従しますが、テーブル下端が直下の `takeaway` 帯やフッターと干渉しないよう、最終的には文言の短縮・改行調整または表高さの引き上げと連動して枠内に収めてください。独立カード・チャート要素（`CORE-03`, `CORE-20`, `CORE-30`, `CORE-31`, `CORE-32`, `CORE-33`, `CORE-34`, `CORE-35`, `CORE-40`, `CORE-60`）では自動押し下げを行わないため、文言の調整で収めてください。なお、各スライドの口頭スクリプトや算定前提は `SlideDefinition.notes` 経由で PowerPoint の発表者ノート領域へ出力されます。
+3. **手作業仕上げ後のオンデマンド視覚レビュー（重要資料向け・任意）:** `CORE-50` への図表・画像貼付や PowerPoint 上での手作業微調整を終えた後は、エンジンの幾何保証・配色統制の射程外となるため、必要に応じて重要提案書や役員提出前の最終 `.pptx` に対し `.agents/skills/slide-visual-review/`（`production` モード・読み取り専用レポート出力）で全体調和・可読性・視線誘導の最終確認を行えます（手作業済み `.pptx` を JSON から上書き再生成しないでください）。
 
 ---
 
@@ -265,10 +266,13 @@ python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py
 - `artifacts/visual_check_deck.pptx`（最新の上限文字数・安全率適用後を詰め込んだ目視確認用スライド）
 - `.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx`（`design_tokens` と完全同期された第 3 層標準 Excel ブリッジひな形）
 
-#### 手順3：目視確認と品質検査（Type / Lint / Test）
+#### 手順3：目視確認・視覚品質認証と品質検査（Type / Lint / Test）
 
 1. `artifacts/visual_check_deck.pptx` をPowerPointで開き、変更後のフォントサイズや余白でテキストが枠内に美しく収まっていることを視覚的に確認します。
-2. 以下のコマンドでコード品質・テスト・差分ゼロ（`--check`）を検証します。
+2. **エージェント視覚品質ゲート（PowerPoint 利用可能環境・推奨）:** `.agents/skills/slide-visual-review/` スキルを用いて 12 項目のデザイン・描画品質を検証します（PowerPoint 非導入の Linux/CI 環境では人間目視または別環境で書き出した PNG で代替します）。
+   - **`SlideMaster`・共通描画基盤（`core_base.py` / `core_charts.py`）変更時**: `artifacts/visual_check_deck.pptx` 全スライドを `--timeout 300` で PNG 化し、`template-stress` モードで評価します。
+   - **個別テンプレート `CORE-XX` 追加・改修時**: `artifacts/visual_check_deck.pptx` を `--timeout 300` で PNG 化して該当テンプレート登場スライド（`examples/sample_deck.json` の `template_id` / `right_template_id` 一致分）のみを `template-stress` モードで評価するとともに、`python -m slide_engine --input examples/core_XX.json --output output/core_XX.pptx` で出力した実用例デックを `production` モードで評価します。
+3. 以下のコマンドでコード品質・テスト・差分ゼロ（`--check`）を検証します。
 
 ```bash
 python -m slide_engine.devtools --check

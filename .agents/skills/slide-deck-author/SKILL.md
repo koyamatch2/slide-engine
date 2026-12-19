@@ -8,6 +8,7 @@ description: slide-engine MCP（slide-engine-mcp）で、メモ・議事録・PD
 素材（メモ・議事録・PDF・CSV/Excel 等）から構成を設計し、`slide-engine` MCP（`get_slide_catalog` → `get_template_contracts` → `audit_and_render`）で実枠監査と自律修正を経て `.pptx` を確定出力する。
 
 > **SSOT 原則**: `rec_chars`・スキーマ・要素数上限などの数値契約は記憶や転記に頼らず、必ず `get_slide_catalog` / `get_template_contracts` / `audit_and_render` の返り値を正本として参照すること。
+> **フェーズ別遅延ロード（先読み禁止）**: Phase 0〜2A は [references/problem-solving-wall.md](references/problem-solving-wall.md)、Phase 2B（および一括モード）は [references/storyline-recipes.md](references/storyline-recipes.md) を参照し、Phase 2 承認前に `get_slide_catalog`・[references/template-selection.md](references/template-selection.md)・[references/audit-loop.md](references/audit-loop.md)・[references/review-rubric.md](references/review-rubric.md) を先読みしない（Phase 0 で MCP 不在時の [references/setup-and-visual-qa.md](references/setup-and-visual-qa.md) 案内を除く）。
 
 ---
 
@@ -36,103 +37,100 @@ description: slide-engine MCP（slide-engine-mcp）で、メモ・議事録・PD
 
 ## 2. ワークフロー（9 ステップ）
 
-### Phase 0: インテーク
-- **入力**: ユーザーの依頼と添付・指定素材。
-- **作業**: 目的、対象読者、この資料で決めたいこと（意思決定事項）、**本資料が答える単一の「中心イシュー（Question）」**、枚数目安、締切、機密区分（`cover` 表紙用）を整理する。不足があり前提を置けない場合は **最大 3 問まで** ユーザーへ確認する（推測で埋めない）。
+### Phase 0: インテーク＆既存案件判定
+- **既存案件の再開・改訂判定**: ① `output/<案件名>.story.md` のみ存在する（構成合意済み・未生成の）場合は、同ファイルを読み込んで **Phase 3 へ直行**する。② `output/<案件名>.deck.json` が既に存在する（出力後の修正・改訂の）場合は、`.story.md`（未作成の旧案件で骨格変更やストーリー検収を行う場合は補完作成）と共に読み込んで **§4（修正依頼・反復推敲）へ直行**する。
+- **新規案件の作業**: 目的、対象読者、意思決定事項、**本資料が答える単一の「中心イシュー（`Q`）」**、枚数目安、機密区分（`cover` 用）を整理する。
+- **空振り停止の防止**: 素材が既に渡されている場合は Phase 0 だけで停止せず、そのまま Phase 1 まで実行して初回応答で Phase 2A（または一括モードの Phase 2）を提示する（機密区分・日付等の軽微な未指定項目は仮置きし同応答末尾で確認）。Phase 0 単独での停止は素材未提示または目的完全不明で分析不能な場合のみ（最大 3 問）。
 - **完了条件**: 目的・読者・意思決定事項・中心イシュー（1文）が言語化できていること。
 
 ### Phase 1: ファクト抽出とファクトギャップ特定
 - **入力**: ローカルのメモ、議事録、PDF、CSV/Excel 等。
-- **作業**: 素材から数値・事実を抜き出し、**出典つきのファクト表**（指標・値・時点・出典元）に整理する。CSV/Excel 等は必要に応じて Python 等で集計・検算する。併せて、**「手元ファクトで立証できること」と「根拠が不足している未検証仮説（ファクトギャップ）」を切り分ける**。
-- **厳守**: 素材にない数値・因果を捏造しない。原因（`Why`）のデータが素材にない場合は勝手に真因を断定せず、「未検証仮説（要検証）」として `notes` へ明記するか検証計画（`How`）へ回す。仮置き数値も `notes` に「仮定」と明記し、Phase 6 の最終報告で明示する。
+- **作業**: 素材から数値・事実を抜き出し、**出典つきのファクト表**（指標・値・時点・出典元）に整理する（CSV/Excel 等は必要に応じて Python 等で集計・検算）。併せて、**「手元ファクトで立証できること」と「根拠が不足している未検証仮説（ファクトギャップ）」を切り分ける**。整理結果は Phase 2 確定時に `output/<案件名>.story.md` へ保存する。
+- **厳守**: 素材にない数値・因果を捏造しない。原因（`Why`）のデータが素材にない場合は勝手に真因を断定せず、「未検証仮説（要検証）」として `notes` へ明記するか検証計画（`How`）へ回す。仮置き数値も `notes` に「仮定」と明記し、Phase 6 で報告する。
 - **完了条件**: ファクト表とファクトギャップ一覧が揃っていること。
 
 ### Phase 2: ピラミッド＆ストーリーライン設計（テンプレート未定）
-- **入力**: 目的・中心イシュー＋ファクト表。必要に応じ [references/storyline-recipes.md](references/storyline-recipes.md) の型を参照する。
-- **作業**: まだテンプレート ID を決めず、デッキ全体の構成を `cover`（表紙）→ `section`（目次・中扉）→ `body`（本編）の章構造で設計し、以下の **2 部構成** をユーザーへ提示する。
-  1. **導入 SCQA と頂点ピラミッド**:
-     - `S（Situation）`: 読み手と合意済みの前提・状況（1文）
-     - `C（Complication）`: 放置できない変化・問題・ギャップ（1文）
-     - `Q（Question）`: Phase 0 で定めた中心イシュー（1文）
-     - `A（Answer / 頂点メッセージ）`: `Q` への単一結論・決裁提案（1文、定量目安つき）
-     - `Key Line（A を支える 2〜4 本の柱）`: ① **帰納的グルーピング**（単一の「切り口軸」で MECE に切った独立論拠。時間順・構造順・重要度順を明記し「その他」逃げ禁止）または ② **問題解決連鎖（`Where` 問題の所在 → `Why` 真因 → `How` 打ち手・効果）** のいずれかで構成する。演繹の三段論法を複数スライドに引き延ばす水増しと、`Why`（真因特定）を飛ばして現象を裏返しただけの施策（例：「離脱が多い→離脱防止策を打つ」）は禁止。
-  2. **スライド構成表（Markdown 表）**:
-     - 列構成: `No | 章 | 親Key Line | 位相(Where/Why/How/総括) | title | lead（So What?） | 本文ファクト要約（Why So?） | 論理・データ型（並列MECE/直列/並行/2者対比/多軸表/2軸象限/KPI/離散比較・推移・2軸連動・内訳実数・構成比/示唆）`
-     - **縦の位置づけ**: `cover`・`section`・全体総括を除く全 `body` スライドはいずれかの `Key Line` に属させる（遊離スライドは本編から除外）。
-     - **横の位置づけ（前後バトン）**: 各スライドを単体で設計せず、「直前スライドの結論から何を引き継ぎ、このスライドで何を証明して、直後スライドの何につなぐか」が一本の線で通るよう `lead` を設計し、本文ファクトから本当にその `lead` が導けるか（`So What? / Why So?`）を自己点検する。
-- **承認ゲート**: **SCQA ＋ Key Line ＋ スライド構成表を提示し、ここで必ずユーザーの承認を得る。** ユーザーが「おまかせ」「承認不要で一気に」と明言した場合のみ省略可（その場合も構成表は Phase 6 の最終報告に含める）。
-- **完了条件**: ユーザー承認済みのピラミッド＆構成表が確定していること。
+- **入力**: 目的・中心イシュー＋ファクト表・ギャップ一覧。テンプレート ID はまだ確定しない。
+- **モード分岐**:
+  - **壁打ちモード（2 段階合意：`Phase 2A` → `Phase 2B`）**: 結論 `A` や訴求軸が未確定、提案・戦略系で複数の切り口が成立、または結論を左右するファクトギャップがある場合。
+    - **`Phase 2A`（骨格・切り口壁打ち）**: [references/problem-solving-wall.md](references/problem-solving-wall.md) のみ参照し、構成表はまだ出さず ①`SCQA`（案）、②頂点 `A`＋`Key Line` 切り口案（成立時のみ 2 案比較、1 筋のみなら当て馬を捏造せず 1 案）、③決裁者の想定反論とファクトギャップを短く提示して方向性を合意する（ユーザーが「案 1 でそのまま出力まで進めて」と明示した場合は `Phase 2B` の承認停止のみ省略し、[references/storyline-recipes.md](references/storyline-recipes.md) に基づく構成表設計・`.story.md` 保存は実行して Phase 3 へ進み、構成表は Phase 6 へ含める）。
+    - **`Phase 2B`（スライド構成表の合意）**: [references/storyline-recipes.md](references/storyline-recipes.md) を参照し、合意した軸をトップダウン変換して `cover` → `section` → `body` の章構造と **8 列構成表**（`No | 章 | 親Key Line | 役割・順序(総括/Where・Why・How/構造・重要度) | title | lead（So What?） | 本文ファクト要約（Why So?） | 論理・データ型（並列MECE/直列/並行/2者対比/多軸表/2軸象限/KPI/離散比較・推移・2軸連動・内訳実数・構成比/示唆）`）を提示し、ユーザー承認を得る（8 列厳守・列追加禁止）。
+  - **一括モード（1 段階合意）**: ユーザーが結論 `A`・構成方針を指定済み、または定型報告で切り口が一意に定まる場合は、[references/storyline-recipes.md](references/storyline-recipes.md) に従い `SCQA ＋ Key Line（横の論理順序つき）＋ 8 列構成表`（＋主要ファクトギャップ注記）を一括提示して承認を得る（「おまかせ」明言時のみ省略可。その場合も構成表は Phase 6 へ含める）。
+- **永続化（正本保存）**: 構成確定時に、[references/storyline-recipes.md](references/storyline-recipes.md) §4 の 4 セクション形式で `output/<案件名>.story.md` を保存する（却下案・言い訳記載禁止）。
+- **完了条件**: 承認済みピラミッド＆構成表が確定し、`output/<案件名>.story.md` が保存されていること。
 
 ### Phase 3: テンプレート割当
 - **入力**: 承認済み構成表。
-- **作業**: `get_slide_catalog()` を呼び出し、[references/template-selection.md](references/template-selection.md) の **4 ステップ（Step 1 定性論理分岐 → Step 2 チャート尺度・ハード棄却確認 → Step 3 非ネイティブ図解の射影 → Step 4 単体/Split 2 型判定）** に従って各スライドの `template_id` と（必要なら）`split_ratio`・`right_template_id` を確定し、Phase 4 でのスキーマ・制約手戻りを防ぐ。
+- **作業**: `get_slide_catalog()` を呼び出し、[references/template-selection.md](references/template-selection.md) の **4 ステップ（定性論理分岐 → チャート尺度・ハード棄却 → 非ネイティブ図解射影 → 単体/Split 2 型判定）** に従って各スライドの `template_id` と（必要なら）`split_ratio`・`right_template_id` を確定する。
 - **完了条件**: 全スライドに論理・データ尺度と矛盾しないテンプレートと分割構成が割り当てられていること。
 
 ### Phase 4: コンテンツくみ上げ（箱割り設計）
 - **入力**: テンプレート割当済み構成表＋ファクト表。
-- **作業**: いきなり JSON コードを書かず、まず `get_template_contracts(template_ids)` を採用分だけ呼び（1 回の呼び出し上限は 10 件。超える場合は分割呼び出し）、器の仕様（`payload_schema`・`limits`・固有規律・`chart_prompt_rules`）を取得した上で、**Phase 2 で定めた位置づけ（親 `Key Line` と前後バトン）をフィルタにして**各スライドの中身をくみ上げる。
-  1. **前後バトン整合と枝葉の切り捨て**: 次スライドへの接続に必要な論点・比較対象を主役に据え、前スライドと用語・切り口軸を統一する。位置づけから外れる枝葉ファクトはスライド面に入れず `notes` へ回す。
-  2. **定量データの整形**: ファクト表から数値を切り出し、単位スケーリング（括弧なし単位表記）、小数桁の統一、非時系列データの降順ソート、主役系列の位置（`CORE-34` は先頭 `0`、`CORE-35` は両端）と `highlight_*`、`data_label_mode` を確定する。
-  3. **定性構造の箱割り**: 表の行×列軸、2×2 の両極ラベル、並列柱やステップの見出し粒度・MECE 切り口を揃え、各枠の文言を `rec_chars` の **7〜8 割程度**・`要点見出し：具体的事実` 形式で練る。
-  4. **スライド内重複排除と `notes` 仕分け**: `lead`・左ペイン・右ペイン・`takeaway` で同義反復が起きないよう役割を分担し、前提条件・算出根拠・口頭補足は `notes` へ割り振る。
-- **例外確認（原則は自律進行）**: 承認ゲートは Phase 2 の 1 回を原則とし、ここは停止せず Phase 4.5 へ進む。ただし、① ファクト不足で表のセルや比較軸が埋まらない、② 器の制約に収まらず Phase 2 の構成変更が必要になった、または ③ ユーザーが原稿の事前確認を指定した場合のみ、ユーザーへ確認を仰ぐ。
+- **作業**: `get_template_contracts(template_ids)` を採用分だけ呼び（上限 10 件/回・超過時は分割呼出）、仕様（`payload_schema`・`limits`・固有規律・`chart_prompt_rules`）を取得した上で、**Phase 2 の位置づけ（親 `Key Line`・前後バトン）をフィルタにして**中身をくみ上げる。
+  1. **前後バトン整合と枝葉削除**: 次スライドとの接続に必要な論点・用語・切り口軸を統一し、枝葉ファクトは `notes` へ回す。
+  2. **定量データ整形**: 単位スケーリング（括弧なし）、小数桁統一、非時系列データの降順ソート、主役系列位置（`CORE-34` 先頭 `0`、`CORE-35` 両端）、`highlight_*`・`data_label_mode` を確定する。
+  3. **定性構造の箱割り**: 表・2×2・並列柱やステップの見出し粒度と MECE 切り口を揃え、`rec_chars` の **7〜8 割程度**・`要点見出し：具体的事実` 形式で練る。
+  4. **スライド内重複排除と `notes` 仕分け**: `lead`・左右ペイン・`takeaway` で役割分担し、算出前提・留保条件・口頭補足は `notes` へ逃がす。
+- **例外確認**: ここは停止せず Phase 4.5 へ進む（ファクト不足で埋まらない、器の制約で構成変更が必要、またはユーザーが事前原稿確認を指定した場合のみ確認）。
 - **完了条件**: 全スライドの箱割り・数値整形・前後接続・`notes` 仕分けが確定していること。
 
 ### Phase 4.5: JSON 執筆（シリアライズ）
-- **入力**: Phase 4 で確定した箱割り内容。
-- **作業**: `deck_schema` および各 `payload_schema` に準拠したデッキ JSON へ正確に変換し、後続の監査・修正依頼に備えて `output/<案件名>.deck.json` に保存する。
+- **作業**: スキーマ準拠のデッキ JSON を構築し、`output/<案件名>.deck.json` に保存する。
 - **完了条件**: 全スライドがスキーマ準拠の JSON として構築・保存されていること。
 
 ### Phase 5: 実枠監査と出力
-- **入力**: デッキ JSON。
-- **作業**: `audit_and_render(deck, output_path="<案件名>.pptx")` を実行し、[references/audit-loop.md](references/audit-loop.md) の手順で `over_budget_fields`・`lint_issues`・`expansion_candidates` に対処する。**最大 3 往復**で収束させ、`.pptx` を確定出力する。超過解消のためスライド分割やテンプレート変更を行った場合は、Phase 2 で定めた前後スライドとのバトン接続が崩れていないか再点検する。
-- **完了条件**: `rendered: true` と `output_path` が返ること（3 往復で収束しない場合はユーザー確認を仰ぐ）。
+- **作業**: `audit_and_render(deck, output_path="<案件名>.pptx")` を実行し、[references/audit-loop.md](references/audit-loop.md) の手順で **最大 3 往復** で収束させて `.pptx` を確定出力する。構成変更（スライド分割・統合・順序変更）が生じた場合は、前後バトン再点検と併せて `output/<案件名>.story.md` の骨格マップも同期更新する。
+- **完了条件**: `rendered: true` と `output_path` が返ること（3 往復で収束しない場合はユーザー確認）。
 
 ### Phase 5.5: 視覚・ストーリー検収（最大 2 周）
-- **入力**: Phase 5 で出力した `output/<案件名>.pptx`、`output/<案件名>.deck.json`、Phase 0 の要件（目的・対象読者・意思決定事項・中心イシュー）、Phase 1 のファクト表・ファクトギャップ一覧、Phase 2 の承認済みピラミッド（SCQA・`Key Line`）。
+- **入力**: `output/<案件名>.pptx`、`output/<案件名>.deck.json`、`output/<案件名>.story.md`（Phase 0 要件・Phase 1 ファクト表＆ギャップ・Phase 2 承認済みピラミッド正本）。
 - **作業**:
-  1. `scripts/export_slides.py` を実行し、全スライドを PNG 画像へ書き出す（詳細は [references/setup-and-visual-qa.md](references/setup-and-visual-qa.md)）。Windows ホスト上の `read_file` で画像を読む場合は出力 JSON の `windows_images` を使用する。
-     - **終了コード `2` かつ `event: "powerpoint_unavailable"` が返った場合のみ**、PowerPoint 未導入環境として視覚検収をスキップし、Phase 6 の最終報告へその旨を明記した上でストーリー検収のみ実施する。`powerpoint_error`・`timeout_error`・`unexpected_error` 等は障害のため黙ってスキップせず、原因確認・再実行またはユーザー報告を行う。
-  2. JSON を執筆した本人による自己採点は禁止。独立した読み取り専用サブエージェント（`research`）を **2 並列** で起動し、執筆意図の補足や言い訳は渡さず、かつ **指定した成果物以外の `output/`・`examples/` 配下を自律探索・閲覧しないようプロンプトで明示禁止した上で**、[references/review-rubric.md](references/review-rubric.md) の規定 JSON 形式で報告させる。
-     - **Visual Reviewer（視覚担当）**: PNG 画像群（`windows_images`）と `VIS-01`〜`VIS-04` のみを渡す（`.deck.json` は渡さず、探索も禁止する）。
-     - **Story Reviewer（ストーリー担当）**: Phase 0 の要件（目的・対象読者・意思決定事項・中心イシュー）、Phase 1 のファクト表・ファクトギャップ一覧、Phase 2 の承認済みピラミッド（SCQA・`Key Line`）、`output/<案件名>.deck.json`、`STR-01`〜`STR-07` のみを渡す（PNG 画像は渡さず、指定外ファイルの探索も禁止する）。
-  3. 初回検収（1 周目）で `severity: "must"` の指摘が 1 件以上あれば、`output/<案件名>.deck.json` を修正して **Phase 5（`audit_and_render`）へ戻り再出力・再検収（2 周目）** を行う。
-  4. 検収実行は **最大 2 回（2 周）** とする。`must` 指摘が 0 件になった時点、または 2 周目終了時点で Phase 6 へ進む（2 周目で `must` が残存しても 3 周目には入らず、`severity: "should"` のみ残存した場合と併せて Phase 6 で報告する）。
-- **完了条件**: `must` 指摘が解消されていること（または 2 周完了時点で残存指摘が整理されていること）。
+  1. `scripts/export_slides.py` を実行し全スライドを PNG 書き出し（[references/setup-and-visual-qa.md](references/setup-and-visual-qa.md)）。Windows ホスト上の `read_file` には `windows_images` を使用。**終了コード `2` かつ `event: "powerpoint_unavailable"` のみ**視覚検収をスキップしてストーリー検収のみ実施し Phase 6 で報告する（その他のエラーは原因確認・再実行または報告）。
+  2. 自己採点禁止。親エージェントは [references/review-rubric.md](references/review-rubric.md) を先読みせず、独立した読み取り専用サブエージェント（`research`）を **2 並列** で起動して各担当に同ファイルを読ませ、補足や言い訳は渡さず、**指定成果物以外の `output/`・`examples/` 探索を明示禁止した上で**規定 JSON で報告させる。
+     - **Visual Reviewer**: PNG 画像群（`windows_images`）と `VIS-01`〜`VIS-04` のみ（`.deck.json`・`.story.md` は渡さず探索も禁止）。
+     - **Story Reviewer**: `output/<案件名>.story.md`、`output/<案件名>.deck.json`、`STR-01`〜`STR-07` のみ（PNG は渡さず指定外探索も禁止）。
+  3. 1 周目で `severity: "must"` が返った場合、再出力前に親エージェント自身が該当 `slide_NN.png` / `.deck.json` で客観的事実を裏取りし、明確な誤認（偽陽性）は棄却する。確定 `must` が 1 件以上残れば `output/<案件名>.deck.json`（必要時は `.story.md` も同期）を修正し、**Phase 5 へ戻り再出力・再検収（2 周目）** を行う。
+  4. 検収実行は **最大 2 周** とし、確定 `must` が 0 件になった時点（`should` のみ残存含む）または 2 周目終了時点で Phase 6 へ進む（2 周目で `must` が残存しても 3 周目には入らず、`should` 残存と併せて Phase 6 で報告する）。
+- **完了条件**: 確定 `must` 指摘が解消されていること（または 2 周完了時点で残存指摘が整理されていること）。
 
 ### Phase 6: 最終報告
-以下を簡潔に報告する。
-1. 出力 `.pptx` ファイルパスと保存した `.deck.json` パス
+1. 出力 `.pptx`・保存した `.deck.json`・`.story.md` の各ファイルパス
 2. スライド一覧（スライド番号・`title`・採用 `template_id`）
 3. 置いた仮定・要確認事項（あれば）
-4. 残った Tier 2 警告（ユーザー承認のもと `allow_tier2_warnings=true` で出力した場合）
-5. 視覚・ストーリー検収結果（実施周回数・解消した `must` 指摘・残存 `should` 指摘（または 2 周後に残った `must`）、および PowerPoint 未導入等で視覚検収をスキップした場合はその理由）
-6. `CORE-50` ガイド枠の仕上げ案内（該当スライドがある場合）：ウォーターフォール（増減ブリッジ）を採用した場合は、同梱ひな形 `.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx` の該当シート（単体全幅＝`1_単体全幅_100%`／`60:40`・`40:60` 広幅＝`2_分割広幅_60%`／`50:50`＝`3_分割半幅_50%`、`takeaway` 併用時の高さ調整は同ブック内の `使い方・寸法早見表` シート参照）と、そのまま転記できる期首・増減・期末の数値表・単位を提示する。
+4. 残った Tier 2 警告（ユーザー同意のもと `allow_tier2_warnings=true` 使用時）
+5. 視覚・ストーリー検収結果（実施周回数・解消 `must`・残存 `should`/2 周後 `must`・視覚スキップ理由）
+6. `CORE-50` ガイド枠の仕上げ案内（採用時）：ウォーターフォール採用時は同梱ひな形 `.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx` の該当シート（単体全幅＝`1_単体全幅_100%`／`60:40`・`40:60` 広幅＝`2_分割広幅_60%`／`50:50`＝`3_分割半幅_50%`、`takeaway` 併用時は `使い方・寸法早見表` シート参照）と期首・増減・期末の数値表・単位を提示する。手作業貼付や PowerPoint 微調整後の仕上げ確認が必要な場合は、任意で `slide-visual-review` スキルを案内する。
 
 ---
 
 ## 3. 構造ルールの要点
 
-詳細は `get_slide_catalog()` の `writing_principles` を正本とする。代表ルールは以下の通り。
-- `renders_header=false` のテンプレート（表紙・章扉等）では `title` / `lead` / `footnote` / `takeaway` を指定しない（`notes` は全テンプレートで指定可）。
+詳細は `get_slide_catalog()` の `writing_principles` を正本とする。代表ルール：
+- `renders_header=false` のテンプレート（表紙・章扉等）では `title` / `lead` / `footnote` / `takeaway` を指定しない（`notes` は全テンプレート可）。
 - 単体スライドでは `split_ratio` を指定しない。
-- 左右分割時は `right_template_id` と `right_payload` を必ずペア指定し、40% の狭幅ペインには `supports_narrow_pane=true` のテンプレートのみ配置する。
-- `takeaway` は `supports_takeaway=true` のテンプレートでのみ指定する（左右分割時は両ペインとも対応時のみ可）。
+- 左右分割時は `right_template_id` と `right_payload` をペア指定し、40% 狭幅には `supports_narrow_pane=true` のみ配置する。
+- `takeaway` は `supports_takeaway=true`（左右分割時は両ペイン対応時）のみ指定する。
 
 ---
 
-## 4. 修正依頼への対応
+## 4. 修正依頼・反復推敲への対応（緩急分離）
 
-出力後に「3 枚目の結論を変えたい」「5 枚目をグラフに変えたい」等の修正依頼を受けたら、ゼロから作り直さず **保存済みの `output/<案件名>.deck.json` を読み込んで該当スライドのみ編集** し（テンプレート変更時は `get_template_contracts` を再取得）、Phase 5（`audit_and_render`）から再実行する。
+1. **正本読み込みと SSOT 同期**: 出力後の修正依頼ではゼロから作り直さず、保存済みの `output/<案件名>.deck.json` と `output/<案件名>.story.md`（未作成の旧案件で骨格変更やストーリー検収を伴う場合は補完作成）を読み込む。
+   - **局所修正**（文言・表現・単一スライドのテンプレート/図表調整）: `.deck.json` のみ更新する（テンプレート変更時は `get_template_contracts` を再取得）。
+   - **骨格・構成変更**（`A`・`Key Line`・章構成・スライド増減/順序変更・事実前提変更）: `.story.md` も同期更新する（骨格自体の再検討なら Phase 2A/2B 相当の合意を挟む）。
+2. **高速ドラフト更新（推敲途中）**:
+   - 対話しながらの試行・部分修正中は **Phase 5（`audit_and_render`）のみで即座に `.pptx` を再出力**し、テンポを優先する。
+   - 応答末尾に必ず **「※高速ドラフト更新（実枠・Lint 監査済み／Phase 5.5 視覚・ストーリー検収は未実施）。修正が一巡したら『仕上げ検収』と指示してください」** と明記する（チャート追加・変更や分割比率変更時は視覚検収を積極推奨する）。
+3. **最終検収（Phase 5.5 必須ゲート）**: ① 初回フル生成時、② `.story.md` の骨格（`A`・`Key Line`）を組み替えた大改訂完了時、③ ユーザーが確定・仕上げ検収を指示した時は、必ず Phase 5.5（全枚 PNG ＋ 2 並列独立レビュー）を実行する。
 
 ---
 
 ## 5. 禁止事項
 
-- 素材にない数値・事実・因果を捏造すること。
+- 素材にない数値・事実・因果、および切り口比較のために「現象の裏返し施策」等の当て馬案を捏造すること。
 - 真因（`Why`）の特定なしに悪化現象を裏返しただけの施策を提案すること、およびどの `Key Line` にも属さない遊離スライドを本編に混ぜること。
 - Phase 2 の構成承認をスキップして JSON 執筆・生成へ進むこと（「おまかせ」明言時を除く）。
 - ユーザーの明示的同意なしに `allow_tier2_warnings=true` を使って出力すること。
 - `rec_chars` や制約値をツール確認せず推測で決めること。
-- Phase 5.5 の検収を独立レビューなしに自己採点だけで済ませること。
+- 初回生成・骨格再編・最終確定時に Phase 5.5 を省略すること、および未実施時に自己採点で検収完了を装うこと。
 - `src/` や `tests/` などレンダラー本体を改変すること。

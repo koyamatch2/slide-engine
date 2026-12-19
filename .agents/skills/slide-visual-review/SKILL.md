@@ -1,6 +1,6 @@
 ---
 name: slide-visual-review
-description: PowerPoint（.pptx）または画像化済みスライド（PNG等）を、『ノンデザイナーズ・デザインブック［第4版］』（Robin Williams）、『伝わるデザインの基本 増補改訂3版』（高橋佑磨・片山なつ）、『とにかく「わかりやすい」スライドデザインの基本とアイデア』（鈴木潤・茂木香菜絵）の3冊の原則に基づくルーブリックで視覚評価するスキル。完成資料のデザインレビュー、レイアウト監査、テンプレートサンプルの全件視覚点検などの依頼で使う。slide-deck-author の Phase 5.5 内部検収や、src/ レンダラーのコード改修・単体テストには使わない。
+description: PowerPoint（.pptx）または画像化済みスライド（PNG等）を、『ノンデザイナーズ・デザインブック［第4版］』（Robin Williams）、『伝わるデザインの基本 増補改訂3版』（高橋佑磨・片山なつ）、『とにかく「わかりやすい」スライドデザインの基本とアイデア』（鈴木潤・茂木香菜絵）の3冊の原則に基づくルーブリックで視覚評価するスキル。テンプレート追加・改修／SlideMaster 変更後に出力した .pptx（visual_check_deck.pptx やサンプル出力）の視覚品質検証、および完成資料（特に CORE-50 への図表貼付等の人間手作業仕上げ後）のデザインレビューで使う。src/ のコード実装・単体テスト作業そのものや、slide-deck-author の日常資料作成フロー内の内部検収（Phase 5.5）には使わない。
 ---
 
 # Slide Visual Review（視覚デザイン評価スキル）
@@ -9,11 +9,20 @@ PowerPoint（`.pptx`）または PNG 画像化されたスライドを、CRAP �
 
 ---
 
-## 1. 評価モードの判定と画像の準備
+## 1. 評価モード・対象スコープの判定と画像の準備
 
-1. **評価モードを決定する**（[references/design-rubric.md](references/design-rubric.md) §1 参照）:
-   - **`production`（既定）**: 本番資料・提出用プレゼンテーションの評価（文言・改行・オーファン・1 スライド 1 メッセージを含め全項目を厳格評価）。
-   - **`template-stress`**: テンプレートの動作確認・ダミー文字充填デック（例：`visual_check_deck.pptx`）の評価（機械カットされたダミー文字列起因の途中改行・オーファン・意味論を除外し、幾何・CRAP・コントラスト・余白・グラフ描画を評価）。
+1. **評価モードと用途別スコープを決定する**（[references/design-rubric.md](references/design-rubric.md) §1 参照）:
+   - **`production`（既定）**: 本番資料・提出用プレゼンテーション、または個別テンプレートの実用例（`examples/core_XX.json` 出力）の評価（文言・改行・オーファン・1 スライド 1 メッセージを含め全項目を厳格評価）。
+   - **`template-stress`**: テンプレートの動作確認・ダミー文字充填デック（`artifacts/visual_check_deck.pptx`）の評価（機械カットされたダミー文字列起因の途中改行・オーファン・意味論を除外し、幾何・CRAP・コントラスト・余白・グラフ描画を評価）。
+   - **用途別の対象スコープと手順**:
+     - **`SlideMaster`・共通描画基盤（`core_base.py` / `core_charts.py`）変更後**: `artifacts/visual_check_deck.pptx` 全スライドを `--timeout 300` で PNG 化し、`template-stress` モードで評価する。
+     - **個別テンプレート `CORE-XX` 追加・改修後**:
+       1. `artifacts/visual_check_deck.pptx` を `--timeout 300` で PNG 化し、`examples/sample_deck.json` から該当テンプレート（`template_id` または `right_template_id`）に一致する画像ファイル名（`export_slides.py` のゼロ埋め桁数規則に一致）を抽出し、一致する `windows_images` 要素のみを `template-stress` モードで評価する。
+          ```bash
+          python -c "import json, pathlib; slides=json.loads(pathlib.Path('examples/sample_deck.json').read_text(encoding='utf-8'))['slides']; w=max(2,len(str(len(slides)))); print([f'slide_{i:0{w}d}.png' for i,s in enumerate(slides,1) if 'CORE-XX' in (s.get('template_id'), s.get('right_template_id'))])"
+          ```
+       2. `python -m slide_engine --input examples/core_XX.json --output output/core_XX.pptx` で実用例デックを出力・PNG 化し、`production` モードで評価する。
+     - **人間手作業仕上げ後の完成 `.pptx`（`CORE-50` への図表貼付後・役員提出前等）**: 対象 `.pptx` 全スライドを `production` モードで評価する。**本スキルは読み取り専用の改善レポート出力に徹し、手作業済み `.pptx` を `.deck.json` から再生成して上書きすることを禁止する。**
 2. **入力が `.pptx` の場合**:
    - ワークスペース内の正本スクリプト [../slide-deck-author/scripts/export_slides.py](../slide-deck-author/scripts/export_slides.py) を実行し、番号付き PNG へ書き出す。
      ```bash
@@ -38,9 +47,9 @@ PowerPoint（`.pptx`）または PNG 画像化されたスライドを、CRAP �
 
 ## 3. 全スライドの視覚点検（バッチ分割）
 
-1. **対象が 10 枚以下の場合**:
+1. **評価対象スライドが 10 枚以下の場合（部分抽出時は抽出枚数で判定）**:
    - 親エージェント自身で全枚の画像を `read_file` で開き、[references/design-rubric.md](references/design-rubric.md) §4 の統一 JSON スキーマに沿って採点・所見抽出を行う。
-2. **対象が 10 枚を超える場合**:
+2. **評価対象スライドが 10 枚を超える場合**:
    - 読み取り専用の `research` サブエージェントを複数並列で起動し、**1 バッチ 8〜10 枚以内**（視覚的見落とし・スライド番号混同を防ぐため 11 枚以上を 1 バッチに詰め込まない）に分割して全枚数を漏れなく割り当てる。
    - 各サブエージェントへの指示に必ず以下を含める：
      - 適用モード（`production` または `template-stress`）
