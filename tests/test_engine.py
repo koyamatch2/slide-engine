@@ -125,48 +125,232 @@ _FORBIDDEN_REPO_FILES: Final[frozenset[str]] = frozenset(
 # ======================================================================
 
 
-def _extract_internal_imports(tree: ast.AST) -> list[str]:
-    raw_names: list[str] = []
+def _is_private_name(name: str) -> bool:
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+def _extract_dunder_all(tree: ast.Module) -> set[str] | None:
+    found: set[str] | None = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            targets, val = stmt.targets, stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            targets, val = [stmt.target], stmt.value
+        else:
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+            continue
+        if found is not None or not isinstance(val, (ast.List, ast.Tuple)):
+            return None
+        strs = [
+            elt.value
+            for elt in val.elts
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+        ]
+        if len(strs) != len(val.elts):
+            return None
+        found = set(strs)
+    return found
+
+
+def _record_import(
+    node: ast.Import,
+    ext_roots: set[str],
+    internal_mods: list[str],
+    import_bad: list[str],
+) -> None:
+    for alias in node.names:
+        parts = alias.name.split(".")
+        root = parts[0]
+        ext_roots.add(root)
+        if root == "slide_engine":
+            internal_mods.append(parts[1] if len(parts) > 1 else "__init__")
+            if any(_is_private_name(seg) for seg in parts[2:]):
+                import_bad.append(f"private_import:{alias.name}")
+        elif root in {"importlib", "runpy"}:
+            internal_mods.append(root)
+        elif any(_is_private_name(seg) for seg in parts):
+            import_bad.append(f"private_import:{alias.name}")
+
+
+def _record_from_aliases(
+    node: ast.ImportFrom,
+    target_sub: str | None,
+    facts: tuple[set[str], list[str], list[tuple[str, str]], list[str]],
+    pkg_stems: set[str] | None,
+) -> None:
+    _ext_roots, internal_mods, from_symbols, import_bad = facts
+    mod = node.module or ""
+    for alias in node.names:
+        if alias.name == "*":
+            import_bad.append(f"star_import:{mod}")
+            continue
+        if _is_private_name(alias.name):
+            import_bad.append(f"private_symbol:{mod}:{alias.name}")
+        if target_sub is not None:
+            from_symbols.append((target_sub, alias.name))
+        elif pkg_stems is not None:
+            if alias.name in pkg_stems:
+                internal_mods.append(alias.name)
+            else:
+                internal_mods.append("__init__")
+                from_symbols.append(("__init__", alias.name))
+
+
+def _record_import_from(
+    node: ast.ImportFrom,
+    facts: tuple[set[str], list[str], list[tuple[str, str]], list[str]],
+    pkg_stems: set[str],
+    *,
+    in_pkg: bool,
+) -> None:
+    ext_roots, internal_mods, _from_symbols, import_bad = facts
+    mod = node.module or ""
+    if (not in_pkg and node.level > 0) or (in_pkg and node.level > 1):
+        import_bad.append("relative_import")
+        return
+    if in_pkg and node.level == 1:
+        ext_roots.add("slide_engine")
+        target_sub: str | None = mod.split(".")[0] if mod else None
+        sub_tail = mod.split(".")[1:]
+        is_slide_engine = True
+    else:
+        parts = mod.split(".") if mod else []
+        root = parts[0] if parts else ""
+        if root:
+            ext_roots.add(root)
+        is_slide_engine = root == "slide_engine"
+        target_sub = parts[1] if mod.startswith("slide_engine.") else None
+        sub_tail = parts[2:]
+        if not is_slide_engine:
+            if root in {"importlib", "runpy"}:
+                internal_mods.append(root)
+            elif any(_is_private_name(seg) for seg in parts if seg):
+                import_bad.append(f"private_from_mod:{mod}")
+    if is_slide_engine and target_sub is not None:
+        internal_mods.append(target_sub)
+        if any(_is_private_name(seg) for seg in sub_tail):
+            import_bad.append(f"private_from_mod:{mod}")
+    _record_from_aliases(node, target_sub, facts, pkg_stems if is_slide_engine else None)
+
+
+def _extract_import_facts(
+    tree: ast.AST,
+    pkg_stems: set[str],
+    *,
+    in_pkg: bool,
+) -> tuple[set[str], list[str], list[tuple[str, str]], list[str]]:
+    ext_roots: set[str] = set()
+    internal_mods: list[str] = []
+    from_symbols: list[tuple[str, str]] = []
+    import_bad: list[str] = []
+    facts = (ext_roots, internal_mods, from_symbols, import_bad)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            raw_names.extend(alias.name for alias in node.names)
+            _record_import(node, ext_roots, internal_mods, import_bad)
         elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            if node.level > 0:
-                raw_names.extend(
-                    [f"slide_engine.{mod}"]
-                    if mod
-                    else [f"slide_engine.{a.name}" for a in node.names]
-                )
-            elif mod == "slide_engine":
-                raw_names.extend(f"slide_engine.{a.name}" for a in node.names)
-            else:
-                raw_names.append(mod)
-    imports = [
-        name.removeprefix("slide_engine.")
-        if (name == "slide_engine" or name.startswith("slide_engine."))
-        else "importlib"
-        for name in raw_names
-        if name == "slide_engine" or name.startswith(("slide_engine.", "importlib"))
-    ]
-    if any(
-        isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "__import__"
-        for n in ast.walk(tree)
-    ):
-        imports.append("__import__")
-    return imports
+            _record_import_from(node, facts, pkg_stems, in_pkg=in_pkg)
+    return facts
 
 
-def _forbidden_tids(tree: ast.AST, own_tid: str | None) -> list[str]:
-    pattern = re.compile(r"CORE-[A-Z0-9]+" if own_tid else r"^CORE-[A-Z0-9]+$")
-    allowed = {"CORE-COMMON"} | ({own_tid} if own_tid else set())
-    return [
-        tid
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Constant) and isinstance(n.value, str)
-        for tid in pattern.findall(n.value)
-        if tid not in allowed
-    ]
+_REFLECT_NAMES: Final[frozenset[str]] = frozenset({"getattr", "setattr", "delattr", "hasattr"})
+_METHOD_SETATTR_NAMES: Final[frozenset[str]] = frozenset({"setattr", "delattr"})
+_CORE_TID_RE: Final[re.Pattern[str]] = re.compile(r"CORE-[A-Z0-9]+")
+_PLUGIN_FILE_RE: Final[re.Pattern[str]] = re.compile(r"render_core_(\d+)|core_(\d+)\.json")
+
+
+def _dynamic_and_reflection_violations(tree: ast.AST) -> list[str]:
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Name) and func.id == "__import__") or (
+            isinstance(func, ast.Attribute) and func.attr == "__import__"
+        ):
+            violations.append("call:__import__")
+        elif (
+            isinstance(func, ast.Name)
+            and func.id in _REFLECT_NAMES
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+            and _is_private_name(node.args[1].value)
+        ):
+            violations.append(f"reflect_private:{func.id}:{node.args[1].value}")
+        elif isinstance(func, ast.Attribute) and func.attr in _METHOD_SETATTR_NAMES:
+            if (
+                len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and _is_private_name(node.args[1].value)
+            ):
+                violations.append(f"reflect_private:{func.attr}:{node.args[1].value}")
+            elif (
+                node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                and "." in node.args[0].value
+                and any(_is_private_name(seg) for seg in node.args[0].value.split("."))
+            ):
+                violations.append(f"reflect_private:{func.attr}:{node.args[0].value}")
+    return violations
+
+
+def _docstring_and_field_desc_ids(tree: ast.AST) -> tuple[set[int], set[int]]:
+    doc_ids: set[int] = set()
+    desc_ids: set[int] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        ):
+            doc_ids.add(id(node.body[0].value))
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Field"
+        ):
+            for kw in node.keywords:
+                if (
+                    kw.arg == "description"
+                    and isinstance(kw.value, ast.Constant)
+                    and isinstance(kw.value.value, str)
+                ):
+                    desc_ids.add(id(kw.value))
+    return doc_ids, desc_ids
+
+
+def _template_leak_violations(
+    tree: ast.AST,
+    registered_tids: set[str],
+    *,
+    own_tid: str | None,
+    skip_doc_and_desc: bool,
+) -> list[str]:
+    own_num = own_tid.removeprefix("CORE-") if own_tid else None
+    doc_ids, desc_ids = _docstring_and_field_desc_ids(tree)
+    skip_ids = doc_ids | desc_ids if skip_doc_and_desc else set()
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        for match in _PLUGIN_FILE_RE.finditer(node.value):
+            num = match.group(1) or match.group(2)
+            if own_num is None or num != own_num:
+                violations.append(f"plugin_ref:{match.group(0)}")
+        if id(node) in skip_ids:
+            continue
+        for tid in _CORE_TID_RE.findall(node.value):
+            if own_tid is not None:
+                if tid not in {"CORE-COMMON", own_tid}:
+                    violations.append(f"tid_ref:{tid}")
+            elif tid in registered_tids:
+                violations.append(f"tid_ref:{tid}")
+    return violations
 
 
 def _map_text_fields(
@@ -493,17 +677,11 @@ def _safe_replace_attr_ids(tree: ast.AST) -> frozenset[int]:
     )
 
 
-def _forbidden_fs_violations(tree: ast.AST, stem: str) -> list[str]:
+def _forbidden_fs_violations(tree: ast.AST, stem: str, ext_roots: set[str]) -> list[str]:
     if stem == "devtools":
         return []
-    roots: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            roots.update(a.name.split(".")[0] for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            roots.add(node.module.split(".")[0])
-    violations = [f"import:{name}" for name in sorted(roots & _FORBIDDEN_FS_MODULES)]
-    if "pathlib" in roots and stem not in _PATH_ALLOWED_MODULES:
+    violations = [f"import:{name}" for name in sorted(ext_roots & _FORBIDDEN_FS_MODULES)]
+    if "pathlib" in ext_roots and stem not in _PATH_ALLOWED_MODULES:
         violations.append("import:pathlib")
     forbidden_files = (
         _FORBIDDEN_REPO_FILES - {"ai_slide_rules.json"}
@@ -529,8 +707,123 @@ def _forbidden_fs_violations(tree: ast.AST, stem: str) -> list[str]:
     return violations
 
 
+def _assert_pkg_module_boundaries(
+    py_file: Path,
+    allowed_dag: Mapping[str, frozenset[str]],
+    exports: Mapping[str, set[str]],
+    ctx: tuple[set[str], set[str], set[str], set[str]],
+) -> None:
+    pkg_stems, expected_tids, agent_stems, agent_filenames = ctx
+    is_plugin = py_file.stem.startswith("render_core_")
+    own_tid = f"CORE-{py_file.stem.removeprefix('render_core_').upper()}" if is_plugin else None
+    allowed = (
+        frozenset({"core_base", "core_charts", "models"})
+        if is_plugin
+        else allowed_dag[py_file.stem]
+    )
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    ext_roots, internal_mods, from_symbols, import_bad = _extract_import_facts(
+        tree, pkg_stems, in_pkg=True
+    )
+    bad_dag = [mod for mod in internal_mods if mod not in allowed]
+    assert not bad_dag, f"DAG violation in {py_file.name}: {bad_dag}"
+    bad_cross = sorted(ext_roots & ({"tests", "runpy"} | agent_stems))
+    assert not bad_cross, f"Cross-layer import in {py_file.name}: {bad_cross}"
+    bad_exports = [(m, s) for m, s in from_symbols if m not in exports or s not in exports[m]]
+    assert not bad_exports, f"Non-exported symbol import in {py_file.name}: {bad_exports}"
+    filtered_import_bad = [
+        v
+        for v in import_bad
+        if not (
+            py_file.stem == "_ooxml"
+            and v.startswith("private_symbol:")
+            and not v.startswith("private_symbol:slide_engine")
+        )
+    ]
+    assert not filtered_import_bad, (
+        f"Import purity violation in {py_file.name}: {filtered_import_bad}"
+    )
+    refl_bad = _dynamic_and_reflection_violations(tree)
+    assert not refl_bad, f"Dynamic/reflection violation in {py_file.name}: {refl_bad}"
+    leak_bad = _template_leak_violations(
+        tree, expected_tids, own_tid=own_tid, skip_doc_and_desc=not is_plugin
+    )
+    assert not leak_bad, f"Template leak in {py_file.name}: {leak_bad}"
+    agent_refs = [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and (".agents" in n.value or any(fn in n.value for fn in agent_filenames))
+    ]
+    assert not agent_refs, f"Layer-3 file reference in {py_file.name}: {agent_refs}"
+    fs_bad = _forbidden_fs_violations(tree, py_file.stem, ext_roots)
+    assert not fs_bad, f"Filesystem purity violation in {py_file.name}: {fs_bad}"
+
+
+def _assert_agent_boundaries(
+    py_file: Path,
+    pkg_stems: set[str],
+    pkg_non_dunder_stems: set[str],
+) -> None:
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    ext_roots, internal_mods, _from_symbols, import_bad = _extract_import_facts(
+        tree, pkg_stems, in_pkg=False
+    )
+    bad_roots = sorted(
+        ext_roots & ({"slide_engine", "tests", "importlib", "runpy"} | pkg_non_dunder_stems)
+    )
+    assert not bad_roots, f"Layer-3 import violation in {py_file.name}: {bad_roots}"
+    assert not internal_mods, f"Layer-3 internal import in {py_file.name}: {internal_mods}"
+    assert not import_bad, f"Layer-3 import purity violation in {py_file.name}: {import_bad}"
+    refl_bad = _dynamic_and_reflection_violations(tree)
+    assert not refl_bad, f"Layer-3 dynamic/reflection violation in {py_file.name}: {refl_bad}"
+    doc_ids, _ = _docstring_and_field_desc_ids(tree)
+    str_refs = [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and id(n) not in doc_ids
+        and ("slide_engine" in n.value or "tests" in n.value)
+    ]
+    assert not str_refs, f"Layer-3 path/module string reference in {py_file.name}: {str_refs}"
+
+
+def _assert_test_boundaries(
+    py_file: Path,
+    allowed_test_mods: set[str],
+    exports: Mapping[str, set[str]],
+    ctx: tuple[set[str], set[str], set[str], set[str]],
+) -> None:
+    pkg_stems, expected_tids, agent_stems, agent_filenames = ctx
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    ext_roots, internal_mods, from_symbols, import_bad = _extract_import_facts(
+        tree, pkg_stems, in_pkg=False
+    )
+    bad_mods = [mod for mod in internal_mods if mod not in allowed_test_mods]
+    assert not bad_mods, f"Forbidden slide_engine module import in {py_file.name}: {bad_mods}"
+    bad_exports = [(m, s) for m, s in from_symbols if m not in exports or s not in exports[m]]
+    assert not bad_exports, f"Non-exported symbol import in {py_file.name}: {bad_exports}"
+    bad_ext = sorted(ext_roots & ({"importlib", "runpy"} | agent_stems))
+    assert not bad_ext, f"Forbidden import in {py_file.name}: {bad_ext}"
+    assert not import_bad, f"Test import purity violation in {py_file.name}: {import_bad}"
+    refl_bad = _dynamic_and_reflection_violations(tree)
+    assert not refl_bad, f"Test dynamic/reflection violation in {py_file.name}: {refl_bad}"
+    leak_bad = _template_leak_violations(tree, expected_tids, own_tid=None, skip_doc_and_desc=False)
+    assert not leak_bad, f"Test template leak in {py_file.name}: {leak_bad}"
+    agent_refs = [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and any(fn in n.value for fn in agent_filenames)
+    ]
+    assert not agent_refs, f"Test Layer-3 file reference in {py_file.name}: {agent_refs}"
+
+
 def test_architecture_dag_and_universal_purity() -> None:
-    """Verify 4-layer DAG, static runtime filesystem write purity, zero CORE-XX leakage, and bijection."""
+    """Verify 4-layer DAG, encapsulation, static purity, zero leakage, and 3-layer isolation."""
     allowed_dag = {
         "_ooxml": frozenset(),
         "models": frozenset(),
@@ -543,6 +836,11 @@ def test_architecture_dag_and_universal_purity() -> None:
         "__main__": frozenset({"controller"}),
         "__init__": frozenset({"controller", "audit"}),
     }
+    pkg_files = sorted(PKG_DIR.rglob("*.py"))
+    agent_files = sorted((REPO_ROOT / ".agents").rglob("*.py"))
+    test_files = sorted((REPO_ROOT / "tests").rglob("*.py"))
+    assert pkg_files and agent_files and test_files
+
     expected_tids = {
         f"CORE-{p.stem.removeprefix('render_core_').upper()}"
         for p in PKG_DIR.glob("render_core_*.py")
@@ -550,90 +848,34 @@ def test_architecture_dag_and_universal_purity() -> None:
     assert set(TEMPLATE_REGISTRY) == expected_tids
     assert set(DISPATCH_TABLE) == expected_tids
 
-    for py_file in sorted(PKG_DIR.rglob("*.py")):
-        is_plugin = py_file.stem.startswith("render_core_")
+    exports: dict[str, set[str]] = {}
+    for py_file in pkg_files:
+        if py_file.stem.startswith("render_core_"):
+            continue
+        assert py_file.stem in allowed_dag, f"Unregistered module in slide_engine: {py_file.name}"
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        allowed = (
-            frozenset({"core_base", "core_charts", "models"})
-            if is_plugin
-            else allowed_dag.get(py_file.stem, frozenset())
-        )
-        for target_mod in _extract_internal_imports(tree):
-            assert target_mod in allowed, f"DAG violation in {py_file.name}: {target_mod}"
-        own_tid = f"CORE-{py_file.stem.removeprefix('render_core_').upper()}" if is_plugin else None
-        bad_tids = _forbidden_tids(tree, own_tid)
-        assert not bad_tids, f"Forbidden CORE-XX in {py_file.name}: {bad_tids}"
-        fs_bad = _forbidden_fs_violations(tree, py_file.stem)
-        assert not fs_bad, f"Filesystem purity violation in {py_file.name}: {fs_bad}"
+        dunder_all = _extract_dunder_all(tree)
+        assert dunder_all is not None, f"Missing or non-static __all__ in {py_file.name}"
+        priv_all = [name for name in dunder_all if _is_private_name(name)]
+        assert not priv_all, f"Private symbol in __all__ of {py_file.name}: {priv_all}"
+        exports[py_file.stem] = dunder_all
 
-
-def _layer3_import_violations(tree: ast.AST) -> list[str]:
-    violations: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root = alias.name.split(".")[0]
-                if root in {"slide_engine", "tests", "importlib"}:
-                    violations.append(f"import:{alias.name}")
-        elif isinstance(node, ast.ImportFrom):
-            if node.level > 0:
-                violations.append("relative_import")
-            mod_root = (node.module or "").split(".")[0]
-            if mod_root in {"slide_engine", "tests", "importlib"}:
-                violations.append(f"from:{node.module}")
-        elif (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "__import__"
-        ):
-            violations.append("call:__import__")
-    return violations
-
-
-def _test_layer_violations(
-    tree: ast.AST, agent_stems: set[str], agent_filenames: set[str]
-) -> list[str]:
-    violations = [
-        f"plugin:{mod}" for mod in _extract_internal_imports(tree) if mod.startswith("render_core_")
-    ]
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            roots = {a.name.split(".")[0] for a in node.names}
-            violations.extend(f"agent_import:{r}" for r in sorted(roots & agent_stems))
-        elif isinstance(node, ast.ImportFrom):
-            if node.level > 0:
-                violations.append("relative_import")
-            if node.module and node.module.split(".")[0] in agent_stems:
-                violations.append(f"agent_from:{node.module}")
-        elif (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and any(fname in node.value for fname in agent_filenames)
-        ):
-            violations.append(f"agent_file_ref:{node.value}")
-    violations.extend(
-        f"tid:{tid}" for tid in _forbidden_tids(tree, None) if tid in TEMPLATE_REGISTRY
-    )
-    return violations
-
-
-def test_layer3_and_tests_import_isolation() -> None:
-    """Verify Layer-3 (.agents/) and tests/ remain decoupled from slide_engine internals and each other."""
-    agents_dir = REPO_ROOT / ".agents"
-    agent_py_files = sorted(agents_dir.rglob("*.py"))
-    agent_stems = {p.stem for p in agent_py_files}
+    pkg_stems = {p.stem for p in pkg_files}
+    pkg_non_dunder_stems = {s for s in pkg_stems if not (s.startswith("__") and s.endswith("__"))}
+    agent_stems = {p.stem for p in agent_files}
     agent_filenames = {
-        p.name for p in agents_dir.rglob("*") if p.is_file() and p.suffix in {".py", ".xlsx"}
+        p.name
+        for p in (REPO_ROOT / ".agents").rglob("*")
+        if p.is_file() and p.suffix in {".py", ".xlsx"}
     }
-    for py_file in agent_py_files:
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        bad = _layer3_import_violations(tree)
-        assert not bad, f"Layer-3 coupling violation in {py_file.name}: {bad}"
-
-    for test_file in sorted((REPO_ROOT / "tests").rglob("*.py")):
-        tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
-        test_bad = _test_layer_violations(tree, agent_stems, agent_filenames)
-        assert not test_bad, f"Test boundary violation in {test_file.name}: {test_bad}"
+    ctx = (pkg_stems, expected_tids, agent_stems, agent_filenames)
+    for py_file in pkg_files:
+        _assert_pkg_module_boundaries(py_file, allowed_dag, exports, ctx)
+    for py_file in agent_files:
+        _assert_agent_boundaries(py_file, pkg_stems, pkg_non_dunder_stems)
+    allowed_test_mods = set(allowed_dag) - {"_ooxml"}
+    for py_file in test_files:
+        _assert_test_boundaries(py_file, allowed_test_mods, exports, ctx)
 
 
 def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
