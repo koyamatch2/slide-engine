@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from pptx.slide import Slide
 
 __all__ = [
+    "CHART_BASELINE_COLOR",
     "MAX_CHART_SERIES",
     "MAX_COMBO_BAR_SERIES",
     "ChartStyle",
@@ -82,9 +83,8 @@ _DECIMAL_PLACES: Final[tuple[int, ...]] = get_args(DecimalPlaces.__value__)
 # Palette & Typography
 # ======================================================================
 
-_BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
 _CHART_LINE_EMPHASIS_PT: Final[float] = 2.25
-_CHART_BASELINE_COLOR: Final[OoxmlColor] = rgb_color(140, 150, 162)
+CHART_BASELINE_COLOR: Final[OoxmlColor] = rgb_color(140, 150, 162)
 _CHART_SERIES_COLORS: Final[tuple[OoxmlColor, ...]] = (
     SlideMaster.COLORS["primary"],
     SlideMaster.COLORS["secondary"],
@@ -451,7 +451,7 @@ def _style_category_axis(
     _chart_font(cat_axis.tick_labels.font, "text_dark")
     set_line_style(
         cat_axis.format.line,
-        _chart_color("text_muted" if has_negative else _CHART_BASELINE_COLOR),
+        _chart_color("text_muted" if has_negative else CHART_BASELINE_COLOR),
         SlideMaster.BORDER_WIDTH_THIN_PT,
     )
     cat_axis.has_major_gridlines = profile.horizontal_bar and has_negative and has_positive
@@ -459,7 +459,7 @@ def _style_category_axis(
         set_line_style(
             cat_axis.major_gridlines.format.line,
             SlideMaster.COLORS["border"],
-            _BORDER_WIDTH_HAIRLINE_PT,
+            SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
         )
     if has_negative:
         cat_axis.tick_label_position = (
@@ -490,7 +490,7 @@ def _style_value_axis_ticks_and_grid(
         set_line_style(
             val_axis.major_gridlines.format.line,
             SlideMaster.COLORS["border"],
-            _BORDER_WIDTH_HAIRLINE_PT,
+            SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
         )
 
 
@@ -605,7 +605,9 @@ def _style_chart_series(
         _style_bar_series_fill(series, color)
         if profile.is_stacked:
             set_line_style(
-                series.format.line, SlideMaster.COLORS["bg_white"], _BORDER_WIDTH_HAIRLINE_PT
+                series.format.line,
+                SlideMaster.COLORS["bg_white"],
+                SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
             )
         elif style.highlight_category_index is not None:
             pt = series.points[style.highlight_category_index]

@@ -50,10 +50,16 @@ from slide_engine.controller import (
     natural_sort_key,
 )
 from slide_engine.core_base import (
+    BoundingBox,
     SlideMaster,
     create_presentation,
 )
-from slide_engine.core_charts import ComboDataLabelMode, DataLabelMode, DecimalPlaces
+from slide_engine.core_charts import (
+    CHART_BASELINE_COLOR,
+    ComboDataLabelMode,
+    DataLabelMode,
+    DecimalPlaces,
+)
 from slide_engine.models import (
     MAX_NOTES_LEN,
     MAX_TEXT_LEN,
@@ -64,7 +70,6 @@ from slide_engine.models import (
 __all__ = [
     "TemplateSamples",
     "collect_all_rules",
-    "extract_template_samples",
     "load_template_samples",
     "main",
 ]
@@ -300,7 +305,7 @@ def _assert_sample_deck_clean_lint(tid: str, deck: PresentationDeck) -> None:
             raise ValueError(f"Sample '{tid}' slide[{s_idx}] right lint failure: {issues[0]}")
 
 
-def extract_template_samples(
+def _extract_template_samples(
     tid: str, spec: TemplateSpec, deck: PresentationDeck
 ) -> TemplateSamples:
     """Validate and partition a per-template sample PresentationDeck into canonical roles."""
@@ -358,7 +363,7 @@ def _load_samples_from_dir(samples_dir: Path) -> Mapping[str, TemplateSamples]:
         raise ValueError(f"Sample JSON bijection mismatch: missing={missing}, extra={extra}.")
     return MappingProxyType(
         {
-            tid: extract_template_samples(
+            tid: _extract_template_samples(
                 tid,
                 registry[tid],
                 PresentationDeck.model_validate_json(paths_by_tid[tid].read_bytes()),
@@ -853,6 +858,59 @@ def _limit_entry(lim: FieldLimit) -> dict[str, Any]:
     }
 
 
+def _guide_frame_geometry(box: BoundingBox) -> dict[str, int]:
+    """Return canonical visual-guide frame coordinates (excluding caption) in EMUs."""
+    frame_box, _ = box.split_vertical_bottom(
+        SlideMaster.GUIDE_CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP
+    )
+    return {
+        "left": int(frame_box.left),
+        "top": int(frame_box.top),
+        "width": int(frame_box.width),
+        "height": int(frame_box.height),
+    }
+
+
+def _build_design_tokens() -> dict[str, Any]:
+    """Build universal SlideMaster, chart, and guide-frame design tokens for Layer 3 tools."""
+    guide_frames: dict[str, dict[str, dict[str, int]]] = {}
+    for variant, base_box in (
+        ("standard", SlideMaster.CONTENT_BOX),
+        ("with_takeaway", SlideMaster.TAKEAWAY_CONTENT_BOX),
+    ):
+        split_wide_left, _ = base_box.split_horizontal_weights(
+            SPLIT_RATIO_WEIGHTS["60:40"], SlideMaster.SPLIT_GAP
+        )
+        _, split_wide_right = base_box.split_horizontal_weights(
+            SPLIT_RATIO_WEIGHTS["40:60"], SlideMaster.SPLIT_GAP
+        )
+        split_half_left, split_half_right = base_box.split_horizontal_weights(
+            SPLIT_RATIO_WEIGHTS["50:50"], SlideMaster.SPLIT_GAP
+        )
+        guide_frames[variant] = {
+            "single": _guide_frame_geometry(base_box),
+            "split_wide_left": _guide_frame_geometry(split_wide_left),
+            "split_wide_right": _guide_frame_geometry(split_wide_right),
+            "split_half_left": _guide_frame_geometry(split_half_left),
+            "split_half_right": _guide_frame_geometry(split_half_right),
+        }
+    return {
+        "fonts": {
+            "ea": SlideMaster.FONT_FAMILY_PRIMARY,
+            "latin": SlideMaster.FONT_FAMILY_SECONDARY,
+            "caption_pt": SlideMaster.FONT_PT_CAPTION,
+            "label_pt": SlideMaster.FONT_PT_LABEL,
+        },
+        "colors": {key: str(color).upper() for key, color in SlideMaster.COLORS.items()},
+        "chart": {
+            "baseline_color": str(CHART_BASELINE_COLOR).upper(),
+            "baseline_width_pt": SlideMaster.BORDER_WIDTH_THIN_PT,
+            "gridline_width_pt": SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
+        },
+        "guide_frames_emu": guide_frames,
+    }
+
+
 def _generate_rules_json(
     registry: Mapping[str, TemplateSpec],
     all_limits: Sequence[FieldLimit],
@@ -881,6 +939,7 @@ def _generate_rules_json(
         "max_text_len": MAX_TEXT_LEN,
         "max_notes_len": MAX_NOTES_LEN,
         "split_ratios": list(SPLIT_RATIO_WEIGHTS),
+        "design_tokens": _build_design_tokens(),
         "writing_principles": list(_WRITING_PRINCIPLES),
         "chart_prompt_rules": list(_CHART_PROMPT_RULES),
         "common_frame": {fld: _limit_entry(lim) for fld, lim in sorted(hdr.items())},

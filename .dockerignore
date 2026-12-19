@@ -1,6 +1,7 @@
 .git
 .github
 .githooks
+.agents
 .pytest_cache
 .ruff_cache
 .mypy_cache

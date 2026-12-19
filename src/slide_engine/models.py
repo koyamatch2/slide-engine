@@ -22,7 +22,6 @@ __all__ = [
     "ASCII_PRINTABLE_PATTERN",
     "MAX_NOTES_LEN",
     "MAX_TEXT_LEN",
-    "UNIT_TEXT_PATTERN",
     "AsciiText",
     "BasePayload",
     "FiniteFloat",
@@ -37,7 +36,7 @@ __all__ = [
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
-UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
+_UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVISIBLE_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\u00ad\u200b\u2060\ufeff]")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
@@ -149,13 +148,13 @@ type AsciiText = Annotated[
 ]
 type UnitText = Annotated[
     SafeText,
-    StringConstraints(pattern=UNIT_TEXT_PATTERN),
+    StringConstraints(pattern=_UNIT_TEXT_PATTERN),
     WithJsonSchema(
         {
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_TEXT_LEN,
-            "pattern": UNIT_TEXT_PATTERN,
+            "pattern": _UNIT_TEXT_PATTERN,
         }
     ),
 ]

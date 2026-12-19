@@ -128,12 +128,19 @@ def _verify_rules_bundle(data: Any) -> None:
         raise RuntimeError(
             f"Unsupported rules bundle schema_version: {data.get('schema_version')!r}."
         )
-    required_top = (*_CATALOG_KEYS, "deck_schema", "chart_prompt_rules", "templates")
+    required_top = (
+        *_CATALOG_KEYS,
+        "design_tokens",
+        "deck_schema",
+        "chart_prompt_rules",
+        "templates",
+    )
     missing_top = [key for key in required_top if key not in data]
     if missing_top:
         raise RuntimeError(f"Rules bundle missing required keys: {', '.join(missing_top)}.")
     if (
-        not isinstance(data["deck_schema"], dict)
+        not isinstance(data["design_tokens"], dict)
+        or not isinstance(data["deck_schema"], dict)
         or not isinstance(data["common_frame"], dict)
         or not isinstance(data["catalog"], list)
         or not isinstance(data["chart_prompt_rules"], list)

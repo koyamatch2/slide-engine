@@ -30,7 +30,7 @@ jobs:
         run: |
           CHANGED="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
           if [ -n "$CHANGED" ]; then
-            FORBIDDEN="$(printf '%s\n' "$CHANGED" | grep -Ev '^(src/slide_engine/render_core_[0-9]+\.py|examples/core_[0-9]+\.json|examples/sample_deck\.json|artifacts/(AI_SLIDE_RULES\.md|ai_slide_rules\.json|visual_check_deck\.pptx)|README\.md)$' || true)"
+            FORBIDDEN="$(printf '%s\n' "$CHANGED" | grep -Ev '^(src/slide_engine/render_core_[0-9]+\.py|examples/core_[0-9]+\.json|examples/sample_deck\.json|artifacts/(AI_SLIDE_RULES\.md|ai_slide_rules\.json)|README\.md)$' || true)"
             if [ -n "$FORBIDDEN" ]; then
               echo "Protected foundation/harness files modified without 'allow-core-change' PR label:" >&2
               printf '%s\n' "$FORBIDDEN" >&2
@@ -56,16 +56,20 @@ jobs:
 
       - name: Lint and Format Check with Ruff
         run: |
-          ruff check src tests
-          ruff format --check src tests
+          ruff check src tests .agents
+          ruff format --check src tests .agents
 
       - name: Type check with Mypy
         run: |
-          mypy src tests
+          mypy src tests .agents
 
       - name: Verify zero drift with Devtools check
         run: |
           python -m slide_engine.devtools --check
+
+      - name: Verify Layer-3 Excel Bridge Template zero drift
+        run: |
+          python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py --check
 
       - name: Generate Visual Check Deck
         run: |

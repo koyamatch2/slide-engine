@@ -35,6 +35,7 @@ slide-engine-mcp = "slide_engine.mcp_server:main"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+include = ["*.py", "*.pyi", "**/pyproject.toml"]
 
 [tool.ruff.lint]
 select = [

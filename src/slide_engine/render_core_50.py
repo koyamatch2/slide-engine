@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Inches, Length
 from pydantic import Field
 
 from slide_engine.core_base import (
@@ -56,7 +55,6 @@ SPEC = TemplateSpec(
     ),
 )
 
-CAPTION_HEIGHT: Final[Length] = Inches(0.300)
 BRIEF_MAX_LINES: Final[int] = 3
 WIP_BORDER: Final[TableBorderSpec] = TableBorderSpec(
     "text_muted", SlideMaster.BORDER_WIDTH_DEFAULT_PT
@@ -74,7 +72,9 @@ WIP_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
 def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> None:
     """Render visual guide frame for manual screenshot/diagram paste."""
     if payload.caption:
-        frame_box, caption_box = box.split_vertical_bottom(CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP)
+        frame_box, caption_box = box.split_vertical_bottom(
+            SlideMaster.GUIDE_CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP
+        )
     else:
         frame_box = box
         caption_box = None

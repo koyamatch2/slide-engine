@@ -16,14 +16,14 @@
 
 ### コア設計原則（4層分離アーキテクチャ）
 
-1. **単一情報源（SSOT: `src/slide_engine/`）:**
-   スライド寸法、余白（`GRID_GAP`, `CARD_PADDING_X`, `CARD_PADDING_Y`, `SPLIT_GAP`）、カラーパレット、および階層別の固定フォントサイズ（`FONT_PT_*`）を `SlideMaster`（`core_base.py`）で一元管理し、各テンプレート（`render_core_*.py`）は相対座標の分割と固定フォント描画のみを定義します。
-2. **設計時の上限文字数逆算（Build-time: `src/slide_engine/devtools.py`）:**
-   開発ツール（`python -m slide_engine.devtools`）が全テンプレートにマーカー文字列を注入してダミー描画を行い、各テキスト枠の実寸と固定フォントサイズから安全率（見出し90%・本文/セル80%）適用後の上限文字数（内部 `rec_chars`、過充填防止のため100%物理上限はAI向け定義書には非公開）を自動逆算して、生成AI用のルール定義書（`artifacts/AI_SLIDE_RULES.md`）と目視確認用スライド（`artifacts/visual_check_deck.pptx`）を出力します。
-3. **上流AIによる文字数統制（LLM Prompting）:**
-   生成AIは `artifacts/AI_SLIDE_RULES.md` をシステムプロンプト（知識ベース）として読み込み、指定された上限文字数以内に要約したJSONペイロードを生成します。
-4. **実行時の単純・高速描画（Run-time: Dumb Renderer）:**
-   本番レンダラーは、実行時に文字幅の推測や動的フォント縮小ループを一切行いません。受け取ったJSONの「OpenXMLを破壊する構造整合性」のみを検証し、固定座標・固定フォントサイズでそのまま `.pptx` を出力します（万一の数文字のはみ出しはエラー停止させず、出力後に人間がPowerPoint上で微調整する運用とします）。
+1. **第1層 SSOT (`_ooxml.py`, `core_base.py`, `core_charts.py`, `models.py`, `render_core_*.py`)**:
+   OpenXML 低レベル操作の腐敗防止層（`_ooxml.py`）、`SlideMaster`・図形・表プリミティブ（`core_base.py`）、6種ネイティブチャート描画サブシステム（`core_charts.py`）、プラグイン基底契約（`models.py`）、および各テンプレート定義（`render_core_*.py`）を一元管理します。
+2. **第2層 Build-time 逆算・Pre-flight 監査 (`audit.py`, `devtools.py`, `examples/core_*.json`)**:
+   純粋インメモリ監査モジュール（`audit.py`）が実寸枠と固定フォントサイズから安全率（見出し90%・本文/セル80%）適用後の上限文字数（`rec_chars`）を逆算し、`devtools.py` が `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` カタログ・目視確認用スライド（`artifacts/visual_check_deck.pptx`、Git 未追跡）を一括同期します。また `audit_deck` / `devtools --audit` により実枠容量・Tier 2 審美/密度 Lint の非破壊監査を提供します。
+3. **第3層 上流 LLM・プレイブック (`AI_SLIDE_RULES.md`, `slide-engine-mcp`, `.agents/skills/`)**:
+   生成AIは `artifacts/AI_SLIDE_RULES.md`・`ai_slide_rules.json` または公式 MCP Server（`slide-engine-mcp`）の段階的開示ツールを参照し、上限文字数内に要約した構造化 JSON を生成します（リポジトリ同梱の `.agents/skills/` には上流スライド構成プレイブックと出力後 Visual QA 補助手順を収録）。
+4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`, `mcp_server.py`)**:
+   本番レンダラーは実行時の文字幅推測や動的フォント縮小ループを一切行わず、「OpenXML や物理枠を破壊する Tier 1 構造整合性」のみを検証して固定座標・固定フォントで `.pptx` を決定論的に出力します（1,000字以内の文字数超過・審美 Lint の微調整は上流の監査ループまたは PowerPoint 上の最終調整に委ねます）。
 
 ---
 
@@ -31,9 +31,12 @@
 
 ```text
 slide-engine/
-├── .github/workflows/ci.yml      # CIパイプライン定義 (Ruff, Mypy, Devtoolsゼロドリフト検査, Pytest, Docker)
+├── .agents/skills/               # 上流エージェント用スキル定義 (slide-engine 本体から完全疎結合)
+│   ├── slide-deck-author/        # 資料構成〜MCP監査〜Visual QA プレイブック、PNG書き出し/Excel同期スクリプト & 標準ブリッジひな形 (.xlsx)
+│   └── slide-visual-review/      # 完成スライド視覚デザイン評価スキル
+├── .github/workflows/ci.yml      # CIパイプライン定義 (Ruff, Mypy, Devtools/Excelひな形ゼロドリフト検査, Pytest, Docker)
 ├── .githooks/
-│   └── pre-commit                # コミット時に devtools を自動実行・ステージングするローカルGitフック
+│   └── pre-commit                # コミット時に devtools と Excelひな形同期を自動実行・ステージングするローカルGitフック
 ├── artifacts/                    # 【開発ツールが出力する自動生成成果物】
 │   ├── AI_SLIDE_RULES.md         # 生成AIに読み込ませるテンプレート選択・上限文字数ルール定義書
 │   ├── ai_slide_rules.json       # 上流オーケストレーター・段階的プロンプト配信用の機械可読ルール＆JSON Schema
@@ -88,18 +91,20 @@ pip install -e ".[dev]"
 # 初回のみ推奨: コミット時の自動同期フック (.githooks/pre-commit) を有効化
 git config core.hooksPath .githooks
 
-# 1. 開発ツールによる派生ファイル一括同期 (AIルール / sample_deck.json / READMEカタログ / 目視確認用PPTX)
+# 1. 開発ツールによる派生ファイル一括同期 (AIルール / sample_deck.json / READMEカタログ / 目視確認用PPTX) & 第3層Excelひな形同期
 python -m slide_engine.devtools
+python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py
 
-# 2. 派生ファイルのゼロドリフト検査
+# 2. 派生ファイルおよび第3層Excelひな形のゼロドリフト検査
 python -m slide_engine.devtools --check
+python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py --check
 
 # 3. 厳格な静的型チェック (strict mode)
-mypy src tests
+mypy src tests .agents
 
 # 4. リンター＆フォーマットチェック (TID251: 禁止API, SLF001: プライベート参照, C901: 複雑度10以下 等)
-ruff check src tests
-ruff format --check src tests
+ruff check src tests .agents
+ruff format --check src tests .agents
 
 # 5. テストスイート＆6大システム不変条件・境界契約検証（DAG・Fail-Fast・幾何・ゼロドリフト等）の実行
 pytest tests/ -v
@@ -115,7 +120,7 @@ pytest tests/ -v
 
 - **単発プロンプト運用:** `artifacts/AI_SLIDE_RULES.md` をシステムプロンプトまたは知識ベースへ登録する。
 - **公式 MCP Server 運用（`slide-engine-mcp`・推奨）:** オプション依存 `pip install ".[mcp]"`（または `.[dev]`）を導入し、ローカル AI エージェント（VS Code Copilot / Claude Desktop 等）から `stdio` MCP サーバーとして直接接続する。
-  - `get_slide_catalog()`: 軽量なテンプレート一覧・共通フレーム制約・執筆基本原則のみを返却（約 9.6 KB）。
+  - `get_slide_catalog()`: 軽量なテンプレート一覧・共通フレーム制約・執筆基本原則のみを返却（約 11 KB）。
   - `get_template_contracts(template_ids)`: 採用した 1〜10 種のスキーマ・下限 `rec_chars`・テンプレート規律のみを Progressive Disclosure で返却（チャート系を含む場合のみ `chart_prompt_rules` を自動同梱）。
   - `audit_and_render(deck, output_path, allow_tier2_warnings=false, include_all_fields=false)`: Tier 1 構造検証＋実枠 `FieldCapacity` トリアージ（超過 `over_budget_fields`・Tier 2 警告 `lint_issues`・最小枠から1.5倍以上拡張された低充填本文セル `expansion_candidates`）を一括返却し、収束後（または明示 `allow_tier2_warnings=true` 時）に `--output-dir` 配下の `.pptx` を確定出力する。
 - **独自オーケストレーター／2段階配信運用:** 機械可読な `artifacts/ai_slide_rules.json` を直接読み込み、段階的プロンプト配信を実装する。
@@ -181,7 +186,7 @@ docker compose run --rm engine \
 
 すべての終了経路（Exit Code `0 / 1 / 2 / 3`）において、**標準エラー出力（`STDERR`）** には単一行 JSON テレメトリのみが出力されます。
 
-- **Exit Code `0`（成功）:** `{"event": "deck_generation_summary", "total_slides": 21, "rendered_slides": 21, "duration_ms": 135.4}`
+- **Exit Code `0`（成功）:** `{"event": "deck_generation_summary", "total_slides": 90, "rendered_slides": 90, "duration_ms": 135.4}`
 - **Exit Code `1`（入力・検証エラー）:** `event: "validation_error"`（構造化 `errors` 配列）、`event: "cli_usage_error"`、または `event: "input_size_error"`（`max_bytes` 付き）
 - **Exit Code `2`（エンジン障害）:** `event: "fatal_engine_error"`（`error_type`, `message`, `traceback` 付き）
 - **Exit Code `3`（I/O エラー）:** `event: "io_error"`（`stage: "input" | "output"`, `error_type`, `message` 付き）
@@ -190,7 +195,7 @@ docker compose run --rm engine \
 
 生成された `.pptx` ファイルをPowerPointで開き、以下の最終仕上げを行います。
 
-1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または外部共有フォルダ等で管理する標準 Excel ひな形（`BIZ UDPGothic` / `Arial`・標準カラー準拠、SSOT ドリフト防止のためリポジトリ外管理）で作成した **ウォーターフォール（増減ブリッジ）** 等を枠内へ貼り付けます。なお、ネイティブ生成された 6 チャート（`CORE-30` 集合縦棒・`CORE-31` 集合横棒・`CORE-32` 折れ線・`CORE-33` 2軸複合・`CORE-34` 実数積上縦棒・`CORE-35` 100%縦積み）は、PowerPoint 上の「データの編集」から直接数値を手直しできます。
+1. **`CORE-50`（ビジュアルガイド枠）への図解・外部Excelチャート挿入:** ガイド枠内の `placeholder_label`・`brief` 指示に従い、仮設ガイド枠（上部テーブル）を削除したうえで（下部 `caption` は残存）、システム構成図・画面キャプチャ、または第 3 層同梱の標準 Excel ブリッジひな形（`.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx`、`BIZ UDPGothic` / `Arial`・標準カラー・`CORE-50` 実寸枠へ自動同期済み）で作成した **ウォーターフォール（増減ブリッジ）** 等を枠内へ貼り付けます。なお、ネイティブ生成された 6 チャート（`CORE-30` 集合縦棒・`CORE-31` 集合横棒・`CORE-32` 折れ線・`CORE-33` 2軸複合・`CORE-34` 実数積上縦棒・`CORE-35` 100%縦積み）および同梱ひな形から貼り付けた Office 純正ウォーターフォールは、PowerPoint 上の「データの編集」から直接数値を手直しできます。
 2. **微細な文字溢れの調整:** 生成AIが上限文字数を超えて出力した箇所がある場合、PowerPoint上で該当テキストを数文字削るか改行位置を整えます。単一テーブル統合済みテンプレート（`CORE-02`, `CORE-04`, `CORE-10`, `CORE-25`, `CORE-70`, `CORE-90`）では行削除や行高調整に後続行が自動追従しますが、テーブル下端が直下の `takeaway` 帯やフッターと干渉しないよう、最終的には文言の短縮・改行調整または表高さの引き上げと連動して枠内に収めてください。独立カード・チャート要素（`CORE-03`, `CORE-20`, `CORE-30`, `CORE-31`, `CORE-32`, `CORE-33`, `CORE-34`, `CORE-35`, `CORE-40`, `CORE-60`）では自動押し下げを行わないため、文言の調整で収めてください。なお、各スライドの口頭スクリプトや算定前提は `SlideDefinition.notes` 経由で PowerPoint の発表者ノート領域へ出力されます。
 
 ---
@@ -242,21 +247,23 @@ docker compose run --rm engine \
 
 #### 手順2：派生ファイルの自動同期（CLI / pre-commit / CI検証）
 
-`git config core.hooksPath .githooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。CI パイプラインでは `python -m slide_engine.devtools --check` によって派生ファイルのゼロドリフトが機械的に検査されます。
+`git config core.hooksPath .githooks` を実行済みであれば、`git commit` 時に自動で同期・ステージングされます。CI パイプラインでは `python -m slide_engine.devtools --check` および `python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py --check` によって派生ファイルと第 3 層 Excel ひな形のゼロドリフトが機械的に検査されます。
 
 手動で即時生成・確認する場合は以下のコマンドを実行します（`slide-engine-devtools` コマンドも同義です）。
 
 ```bash
 python -m slide_engine.devtools
+python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py
 ```
 
-このモジュールが全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下を一括同期します。
+これらにより全テンプレートの枠寸法・固定フォントサイズ・`SPEC` 定義から以下が一括同期されます。
 
 - `artifacts/AI_SLIDE_RULES.md`（最新の上限文字数が反映されたAI用プロンプト仕様書）
-- `artifacts/ai_slide_rules.json`（段階的プロンプト配信・Structured Outputs 向けの機械可読ルール＆JSON Schema）
+- `artifacts/ai_slide_rules.json`（段階的プロンプト配信・Structured Outputs 向けの機械可読ルール＆JSON Schema・`design_tokens`）
 - `examples/sample_deck.json`（全テンプレートの全ケースを一貫ストーリーで統合した通しサンプルJSON）
 - `README.md`（標準テンプレートカタログ一覧テーブルおよび登録数）
 - `artifacts/visual_check_deck.pptx`（最新の上限文字数・安全率適用後を詰め込んだ目視確認用スライド）
+- `.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx`（`design_tokens` と完全同期された第 3 層標準 Excel ブリッジひな形）
 
 #### 手順3：目視確認と品質検査（Type / Lint / Test）
 
@@ -265,12 +272,13 @@ python -m slide_engine.devtools
 
 ```bash
 python -m slide_engine.devtools --check
-mypy src tests
-ruff check src tests
-ruff format --check src tests
+python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py --check
+mypy src tests .agents
+ruff check src tests .agents
+ruff format --check src tests .agents
 pytest tests/ -v
 ```
 
 #### 手順4：コミットとプルリクエスト
 
-変更した `.py` ファイルと、自動同期された `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` をコミットしてプルリクエストを作成します（pre-commit フック有効時は自動ステージングされます）。
+変更した `.py` ファイルと、自動同期された `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md`・`.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx` をコミットしてプルリクエストを作成します（pre-commit フック有効時は自動ステージングされます）。

@@ -19,6 +19,7 @@ from pptx.util import Inches, Length
 
 from slide_engine._ooxml import (
     OoxmlColor,
+    add_text_paragraph,
     apply_native_bullet_xml,
     apply_table_cell_tc_pr,
     configure_font,
@@ -278,10 +279,12 @@ class SlideMaster:
     HEADER_BAND_PAD_Y: Final[Length] = Inches(0.050)
     UNIT_HEADER_HEIGHT: Final[Length] = Inches(0.240)
     UNIT_HEADER_GAP: Final[Length] = Inches(0.040)
+    GUIDE_CAPTION_HEIGHT: Final[Length] = Inches(0.300)
 
     SPACE_AFTER_COMPACT_PT: Final[float] = 2.0
     SPACE_AFTER_BODY_PT: Final[float] = 6.0
     SPACE_AFTER_TITLE_PT: Final[float] = 4.0
+    BORDER_WIDTH_HAIRLINE_PT: Final[float] = 0.5
     BORDER_WIDTH_THIN_PT: Final[float] = 0.75
     BORDER_WIDTH_DEFAULT_PT: Final[float] = 1.0
     BORDER_WIDTH_HIGHLIGHT_PT: Final[float] = 1.5
@@ -487,7 +490,7 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
     tf.word_wrap = True
     last_idx = len(specs) - 1
     for idx, spec in enumerate(specs):
-        p: Any = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()  # type: ignore[no-untyped-call]
+        p = tf.paragraphs[0] if idx == 0 else add_text_paragraph(tf)
         color = SlideMaster.COLORS[spec.color_key]
         configure_font(
             p.font,

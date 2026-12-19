@@ -27,6 +27,100 @@
     "60:40",
     "40:60"
   ],
+  "design_tokens": {
+    "fonts": {
+      "ea": "BIZ UDPGothic",
+      "latin": "Arial",
+      "caption_pt": 10.0,
+      "label_pt": 11.0
+    },
+    "colors": {
+      "primary": "102C57",
+      "secondary": "2D5C8F",
+      "accent": "BA4618",
+      "accent_bg": "FEE9D6",
+      "status_positive": "10766E",
+      "status_negative": "B42838",
+      "text_dark": "1E242B",
+      "text_light": "FFFFFF",
+      "text_muted": "646E7A",
+      "bg_light": "F4F6F9",
+      "bg_white": "FFFFFF",
+      "border": "D4DAE2",
+      "highlight_bg": "E8F0FA"
+    },
+    "chart": {
+      "baseline_color": "8C96A2",
+      "baseline_width_pt": 0.75,
+      "gridline_width_pt": 0.5
+    },
+    "guide_frames_emu": {
+      "standard": {
+        "single": {
+          "left": 457200,
+          "top": 1572768,
+          "width": 11277600,
+          "height": 4279392
+        },
+        "split_wide_left": {
+          "left": 457200,
+          "top": 1572768,
+          "width": 6547104,
+          "height": 4279392
+        },
+        "split_wide_right": {
+          "left": 5187696,
+          "top": 1572768,
+          "width": 6547104,
+          "height": 4279392
+        },
+        "split_half_left": {
+          "left": 457200,
+          "top": 1572768,
+          "width": 5455920,
+          "height": 4279392
+        },
+        "split_half_right": {
+          "left": 6278880,
+          "top": 1572768,
+          "width": 5455920,
+          "height": 4279392
+        }
+      },
+      "with_takeaway": {
+        "single": {
+          "left": 457200,
+          "top": 1572768,
+          "width": 11277600,
+          "height": 3584448
+        },
+        "split_wide_left": {
+          "left": 457200,
+          "top": 1572768,
+          "width": 6547104,
+          "height": 3584448
+        },
+        "split_wide_right": {
+          "left": 5187696,
+          "top": 1572768,
+          "width": 6547104,
+          "height": 3584448
+        },
+        "split_half_left": {
+          "left": 457200,
+          "top": 1572768,
+          "width": 5455920,
+          "height": 3584448
+        },
+        "split_half_right": {
+          "left": 6278880,
+          "top": 1572768,
+          "width": 5455920,
+          "height": 3584448
+        }
+      }
+    }
+  },
   "writing_principles": [
     "各フィールドの rec_chars 以内に収め、可読性と余白確保のため原則 7〜8 割程度を目安に要約する（rec_chars は全角換算: 半角英数記号は約 0.6 字、`→※①` 等は全角扱い、ASCII 専用項目は半角文字数）。",
     "日本語スライドでは冗長な助詞・語尾を省き、端的な体言止めまたは短い名詞句で執筆する（1箇条書きは原則 45〜50 字以内）。",

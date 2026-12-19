@@ -64,3 +64,25 @@ python .agents/skills/slide-deck-author/scripts/export_slides.py output/<案件�
 
 ### レビュー基準と修正フロー
 書き出した `slide_NN.png` と `.deck.json` を用いた視覚・ストーリー検収の詳細基準は [references/review-rubric.md](review-rubric.md)、修正ループ手順は `SKILL.md` Phase 5.5 を参照すること。
+
+---
+
+## 3. 標準 Excel ウォーターフォール（増減ブリッジ）ひな形
+
+`CORE-50` で増減ブリッジ（ウォーターフォール）を採択した場合は、同梱の標準 Excel ひな形 [../assets/waterfall_bridge_template.xlsx](../assets/waterfall_bridge_template.xlsx) を使用する。
+
+- **収録シート（`CORE-50` 貼付枠の実寸に自動同期）**:
+  - `1_単体全幅_100%`（単体全幅ペイン用）
+  - `2_分割広幅_60%`（`60:40`・`40:60` 広幅ペイン用）
+  - `3_分割半幅_50%`（`50:50` 左右並列ペイン用）
+  - `使い方・寸法早見表`（行挿入/削除手順・`takeaway` 有無別の PowerPoint 配置座標・実寸サイズ・適用済みトークン一覧）
+- **SSOT トークン同期とゼロドリフト検証（純 Python・Excel 不要）**:
+  `SlideMaster` の色・フォント・余白を変更した際は、`python -m slide_engine.devtools` 実行後に以下でひな形内の OpenXML トークン（色・和欧フォント・線幅・EMU 寸法・早見表）を自動同期／検査する（CI および `.githooks/pre-commit` に組み込み済み）。
+
+```bash
+# SSOT (artifacts/ai_slide_rules.json の design_tokens) からひな形を同期
+python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py
+
+# ゼロドリフト検査（ドリフト時は終了コード 1）
+python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py --check
+```

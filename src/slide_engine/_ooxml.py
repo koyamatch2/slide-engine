@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "OoxmlColor",
+    "add_text_paragraph",
     "apply_native_bullet_xml",
     "apply_table_cell_tc_pr",
     "build_chart_data",
@@ -191,6 +192,11 @@ def set_solid_fill(fill: FillFormat, color: OoxmlColor) -> None:
     """Apply solid RGB fill to a shape or chart fill object."""
     fill.solid()  # type: ignore[no-untyped-call]
     fill.fore_color.rgb = color
+
+
+def add_text_paragraph(tf: TextFrame) -> _Paragraph:
+    """Append a new paragraph to a TextFrame via python-pptx."""
+    return tf.add_paragraph()  # type: ignore[no-any-return, no-untyped-call]
 
 
 def configure_font(

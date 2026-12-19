@@ -7,6 +7,7 @@
 /requirements-dev.lock @koyamatch2
 /.github/ @koyamatch2
 /.githooks/ @koyamatch2
+/.agents/ @koyamatch2
 /tests/ @koyamatch2
 /src/slide_engine/__init__.py @koyamatch2
 /src/slide_engine/__main__.py @koyamatch2
@@ -16,4 +17,5 @@
 /src/slide_engine/core_base.py @koyamatch2
 /src/slide_engine/core_charts.py @koyamatch2
 /src/slide_engine/devtools.py @koyamatch2
+/src/slide_engine/mcp_server.py @koyamatch2
 /src/slide_engine/models.py @koyamatch2

@@ -540,8 +540,8 @@ def test_architecture_dag_and_universal_purity() -> None:
         "audit": frozenset({"core_base", "models", "controller"}),
         "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
         "mcp_server": frozenset({"controller", "audit", "importlib"}),
-        "__main__": frozenset({"core_base", "models", "controller"}),
-        "__init__": frozenset({"core_base", "models", "controller", "audit"}),
+        "__main__": frozenset({"controller"}),
+        "__init__": frozenset({"controller", "audit"}),
     }
     expected_tids = {
         f"CORE-{p.stem.removeprefix('render_core_').upper()}"
@@ -565,6 +565,75 @@ def test_architecture_dag_and_universal_purity() -> None:
         assert not bad_tids, f"Forbidden CORE-XX in {py_file.name}: {bad_tids}"
         fs_bad = _forbidden_fs_violations(tree, py_file.stem)
         assert not fs_bad, f"Filesystem purity violation in {py_file.name}: {fs_bad}"
+
+
+def _layer3_import_violations(tree: ast.AST) -> list[str]:
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in {"slide_engine", "tests", "importlib"}:
+                    violations.append(f"import:{alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                violations.append("relative_import")
+            mod_root = (node.module or "").split(".")[0]
+            if mod_root in {"slide_engine", "tests", "importlib"}:
+                violations.append(f"from:{node.module}")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "__import__"
+        ):
+            violations.append("call:__import__")
+    return violations
+
+
+def _test_layer_violations(
+    tree: ast.AST, agent_stems: set[str], agent_filenames: set[str]
+) -> list[str]:
+    violations = [
+        f"plugin:{mod}" for mod in _extract_internal_imports(tree) if mod.startswith("render_core_")
+    ]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots = {a.name.split(".")[0] for a in node.names}
+            violations.extend(f"agent_import:{r}" for r in sorted(roots & agent_stems))
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                violations.append("relative_import")
+            if node.module and node.module.split(".")[0] in agent_stems:
+                violations.append(f"agent_from:{node.module}")
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and any(fname in node.value for fname in agent_filenames)
+        ):
+            violations.append(f"agent_file_ref:{node.value}")
+    violations.extend(
+        f"tid:{tid}" for tid in _forbidden_tids(tree, None) if tid in TEMPLATE_REGISTRY
+    )
+    return violations
+
+
+def test_layer3_and_tests_import_isolation() -> None:
+    """Verify Layer-3 (.agents/) and tests/ remain decoupled from slide_engine internals and each other."""
+    agents_dir = REPO_ROOT / ".agents"
+    agent_py_files = sorted(agents_dir.rglob("*.py"))
+    agent_stems = {p.stem for p in agent_py_files}
+    agent_filenames = {
+        p.name for p in agents_dir.rglob("*") if p.is_file() and p.suffix in {".py", ".xlsx"}
+    }
+    for py_file in agent_py_files:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        bad = _layer3_import_violations(tree)
+        assert not bad, f"Layer-3 coupling violation in {py_file.name}: {bad}"
+
+    for test_file in sorted((REPO_ROOT / "tests").rglob("*.py")):
+        tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
+        test_bad = _test_layer_violations(tree, agent_stems, agent_filenames)
+        assert not test_bad, f"Test boundary violation in {test_file.name}: {test_bad}"
 
 
 def _capability_representatives() -> list[tuple[str, TemplateSpec]]:
@@ -1477,7 +1546,11 @@ def test_mcp_catalog_and_progressive_contracts() -> None:
     """Verify catalog bijection, cache isolation, contract caps, and conditional chart rules."""
     catalog = mcp_server.get_slide_catalog()
     assert catalog["status"] == "ok"
-    assert "templates" not in catalog and "deck_schema" not in catalog
+    assert (
+        "templates" not in catalog
+        and "deck_schema" not in catalog
+        and "design_tokens" not in catalog
+    )
     assert {entry["template_id"] for entry in catalog["catalog"]} == set(TEMPLATE_REGISTRY)
     catalog["catalog"].clear()
     assert len(mcp_server.get_slide_catalog()["catalog"]) == len(TEMPLATE_REGISTRY)
