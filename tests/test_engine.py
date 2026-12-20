@@ -12,6 +12,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from itertools import combinations, count, pairwise, product
 from pathlib import Path
@@ -136,6 +137,12 @@ def _extract_dunder_all(tree: ast.Module) -> set[str] | None:
             targets, val = stmt.targets, stmt.value
         elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
             targets, val = [stmt.target], stmt.value
+        elif (
+            isinstance(stmt, ast.AugAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "__all__"
+        ):
+            return None
         else:
             continue
         if not any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
@@ -168,7 +175,9 @@ def _record_import(
             if any(_is_private_name(seg) for seg in parts[2:]):
                 import_bad.append(f"private_import:{alias.name}")
         elif root in {"importlib", "runpy"}:
-            internal_mods.append(root)
+            internal_mods.append(
+                "importlib.resources" if alias.name == "importlib.resources" else root
+            )
         elif any(_is_private_name(seg) for seg in parts):
             import_bad.append(f"private_import:{alias.name}")
 
@@ -224,7 +233,9 @@ def _record_import_from(
         sub_tail = parts[2:]
         if not is_slide_engine:
             if root in {"importlib", "runpy"}:
-                internal_mods.append(root)
+                internal_mods.append(
+                    "importlib.resources" if mod == "importlib.resources" else root
+                )
             elif any(_is_private_name(seg) for seg in parts if seg):
                 import_bad.append(f"private_from_mod:{mod}")
     if is_slide_engine and target_sub is not None:
@@ -257,6 +268,7 @@ _REFLECT_NAMES: Final[frozenset[str]] = frozenset({"getattr", "setattr", "delatt
 _METHOD_SETATTR_NAMES: Final[frozenset[str]] = frozenset({"setattr", "delattr"})
 _CORE_TID_RE: Final[re.Pattern[str]] = re.compile(r"CORE-[A-Z0-9]+")
 _PLUGIN_FILE_RE: Final[re.Pattern[str]] = re.compile(r"render_core_(\d+)|core_(\d+)\.json")
+_AGENT_SUBPATH_RE: Final[re.Pattern[str]] = re.compile(r"\.agents[/\\]")
 
 
 def _dynamic_and_reflection_violations(tree: ast.AST) -> list[str]:
@@ -336,15 +348,20 @@ def _template_leak_violations(
     skip_ids = doc_ids | desc_ids if skip_doc_and_desc else set()
     violations: list[str] = []
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))):
             continue
-        for match in _PLUGIN_FILE_RE.finditer(node.value):
+        text = (
+            node.value
+            if isinstance(node.value, str)
+            else node.value.decode("utf-8", errors="ignore")
+        )
+        for match in _PLUGIN_FILE_RE.finditer(text):
             num = match.group(1) or match.group(2)
             if own_num is None or num != own_num:
                 violations.append(f"plugin_ref:{match.group(0)}")
         if id(node) in skip_ids:
             continue
-        for tid in _CORE_TID_RE.findall(node.value):
+        for tid in _CORE_TID_RE.findall(text):
             if own_tid is not None:
                 if tid not in {"CORE-COMMON", own_tid}:
                     violations.append(f"tid_ref:{tid}")
@@ -446,6 +463,64 @@ def _observe_fonts(shapes: Sequence[Any]) -> list[Any]:
     return fonts
 
 
+def _font_tokens(shapes: Sequence[Any]) -> list[tuple[Any, Any, Any]]:
+    return [(f.name, f.size, f.bold) for f in _observe_fonts(shapes)]
+
+
+def _table_geometry_signature(table: Any) -> tuple[Any, ...]:
+    return (
+        tuple(int(col.width) for col in table.columns),
+        tuple(int(row.height) for row in table.rows),
+        tuple(
+            (
+                int(cell.margin_left),
+                int(cell.margin_right),
+                int(cell.margin_top),
+                int(cell.margin_bottom),
+                cell.vertical_anchor,
+                cell.span_height,
+                cell.span_width,
+                cell.is_spanned,
+            )
+            for row in table.rows
+            for cell in row.cells
+        ),
+    )
+
+
+def _shape_geometry_signature(shapes: Sequence[Any]) -> list[tuple[Any, ...]]:
+    sigs: list[tuple[Any, ...]] = []
+    for s in shapes:
+        adj = tuple(s.adjustments) if s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE else ()
+        tf_sig = (
+            (
+                s.text_frame.auto_size,
+                s.text_frame.word_wrap,
+                s.text_frame.vertical_anchor,
+                int(s.text_frame.margin_left),
+                int(s.text_frame.margin_right),
+                int(s.text_frame.margin_top),
+                int(s.text_frame.margin_bottom),
+            )
+            if s.has_text_frame
+            else ()
+        )
+        tbl_sig = _table_geometry_signature(s.table) if s.has_table else ()
+        sigs.append(
+            (
+                s.shape_type,
+                int(s.left),
+                int(s.top),
+                int(s.width),
+                int(s.height),
+                adj,
+                tf_sig,
+                tbl_sig,
+            )
+        )
+    return sigs
+
+
 def _is_valid_font_token(font: Any) -> bool:
     size = font.size
     return (
@@ -512,6 +587,18 @@ def _split_eligible(spec: TemplateSpec, raw: BasePayload | Mapping[str, Any]) ->
     return True
 
 
+type _ObservedLayout = tuple[tuple[BoundingBox, tuple[ParagraphSpec, ...]], ...]
+
+
+def _observe_call[T](fn: Callable[[], T]) -> tuple[T, _ObservedLayout]:
+    observed: list[tuple[BoundingBox, tuple[ParagraphSpec, ...]]] = []
+    with observe_layout(
+        lambda b, specs: observed.append((b, tuple(replace(sp, text=None) for sp in specs)))
+    ):
+        result = fn()
+    return result, tuple(observed)
+
+
 def _render_shapes(
     prs: Any,
     tid: str,
@@ -534,16 +621,19 @@ def _assert_pane_render(
     raw: BasePayload | Mapping[str, Any],
     mode: audit.LayoutMode,
     ctx: str,
-) -> BoundingBox:
+) -> tuple[BoundingBox, list[Any], _ObservedLayout]:
     spec = TEMPLATE_REGISTRY[tid]
     boxes = [(audit.pane_box(spec, mode), ctx)]
     if spec.supports_takeaway:
         boxes.append((audit.pane_box(spec, mode, with_takeaway=True), f"{ctx}:takeaway"))
-    for box, label in boxes:
+    primary_shapes, primary_obs = _observe_call(partial(_render_shapes, prs, tid, raw, boxes[0][0]))
+    _assert_geometry(primary_shapes, boxes[0][0], tid, boxes[0][1])
+    _assert_typography(primary_shapes, tid)
+    for box, label in boxes[1:]:
         shapes = _render_shapes(prs, tid, raw, box)
         _assert_geometry(shapes, box, tid, label)
         _assert_typography(shapes, tid)
-    return boxes[0][0]
+    return boxes[0][0], primary_shapes, primary_obs
 
 
 def _assert_rpr_font_tokens(rpr: ET.Element | None, allowed_szs: set[str], ctx: str) -> None:
@@ -761,23 +851,73 @@ def _assert_pkg_module_boundaries(
     assert not fs_bad, f"Filesystem purity violation in {py_file.name}: {fs_bad}"
 
 
+def _static_exports(py_file: Path) -> set[str]:
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    dunder_all = _extract_dunder_all(tree)
+    assert dunder_all is not None, f"Missing or non-static __all__ in {py_file.name}"
+    priv_all = [name for name in dunder_all if _is_private_name(name)]
+    assert not priv_all, f"Private symbol in __all__ of {py_file.name}: {priv_all}"
+    return dunder_all
+
+
+def _agent_purity_violations(tree: ast.AST, agent_exports: Mapping[str, set[str]]) -> list[str]:
+    bad: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module is not None
+            and node.module in agent_exports
+        ):
+            bad.extend(
+                f"non_exported:{node.module}.{a.name}"
+                for a in node.names
+                if a.name != "*" and a.name not in agent_exports[node.module]
+            )
+        elif (
+            (isinstance(node, ast.arg) and node.arg == "monkeypatch")
+            or (isinstance(node, ast.Name) and node.id in {"monkeypatch", "MonkeyPatch"})
+            or (isinstance(node, ast.Attribute) and node.attr in {"monkeypatch", "MonkeyPatch"})
+        ):
+            bad.append("forbidden_mock:monkeypatch")
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "sys"
+            and node.attr == "modules"
+        ):
+            bad.append("forbidden_tamper:sys.modules")
+        elif isinstance(node, ast.Call) and (
+            (isinstance(node.func, ast.Name) and node.func.id in _METHOD_SETATTR_NAMES)
+            or (isinstance(node.func, ast.Attribute) and node.func.attr in _METHOD_SETATTR_NAMES)
+        ):
+            bad.append("forbidden_tamper:setattr_or_delattr")
+    return bad
+
+
 def _assert_agent_boundaries(
     py_file: Path,
     pkg_stems: set[str],
     pkg_non_dunder_stems: set[str],
+    agent_exports: Mapping[str, set[str]],
 ) -> None:
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
     ext_roots, internal_mods, _from_symbols, import_bad = _extract_import_facts(
         tree, pkg_stems, in_pkg=False
     )
     bad_roots = sorted(
-        ext_roots & ({"slide_engine", "tests", "importlib", "runpy"} | pkg_non_dunder_stems)
+        ext_roots
+        & (
+            {"slide_engine", "tests", "importlib", "runpy", "unittest", "mock"}
+            | pkg_non_dunder_stems
+        )
     )
     assert not bad_roots, f"Layer-3 import violation in {py_file.name}: {bad_roots}"
     assert not internal_mods, f"Layer-3 internal import in {py_file.name}: {internal_mods}"
     assert not import_bad, f"Layer-3 import purity violation in {py_file.name}: {import_bad}"
     refl_bad = _dynamic_and_reflection_violations(tree)
     assert not refl_bad, f"Layer-3 dynamic/reflection violation in {py_file.name}: {refl_bad}"
+    purity_bad = _agent_purity_violations(tree, agent_exports)
+    assert not purity_bad, f"Layer-3 purity/tamper violation in {py_file.name}: {purity_bad}"
     doc_ids, _ = _docstring_and_field_desc_ids(tree)
     str_refs = [
         n.value
@@ -817,7 +957,10 @@ def _assert_test_boundaries(
         for n in ast.walk(tree)
         if isinstance(n, ast.Constant)
         and isinstance(n.value, str)
-        and any(fn in n.value for fn in agent_filenames)
+        and (
+            _AGENT_SUBPATH_RE.search(n.value) is not None
+            or any(fn in n.value for fn in agent_filenames)
+        )
     ]
     assert not agent_refs, f"Test Layer-3 file reference in {py_file.name}: {agent_refs}"
 
@@ -832,7 +975,7 @@ def test_architecture_dag_and_universal_purity() -> None:
         "controller": frozenset({"core_base", "models", "importlib"}),
         "audit": frozenset({"core_base", "models", "controller"}),
         "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
-        "mcp_server": frozenset({"controller", "audit", "importlib"}),
+        "mcp_server": frozenset({"controller", "audit", "importlib.resources"}),
         "__main__": frozenset({"controller"}),
         "__init__": frozenset({"controller", "audit"}),
     }
@@ -853,12 +996,7 @@ def test_architecture_dag_and_universal_purity() -> None:
         if py_file.stem.startswith("render_core_"):
             continue
         assert py_file.stem in allowed_dag, f"Unregistered module in slide_engine: {py_file.name}"
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        dunder_all = _extract_dunder_all(tree)
-        assert dunder_all is not None, f"Missing or non-static __all__ in {py_file.name}"
-        priv_all = [name for name in dunder_all if _is_private_name(name)]
-        assert not priv_all, f"Private symbol in __all__ of {py_file.name}: {priv_all}"
-        exports[py_file.stem] = dunder_all
+        exports[py_file.stem] = _static_exports(py_file)
 
     pkg_stems = {p.stem for p in pkg_files}
     pkg_non_dunder_stems = {s for s in pkg_stems if not (s.startswith("__") and s.endswith("__"))}
@@ -866,13 +1004,18 @@ def test_architecture_dag_and_universal_purity() -> None:
     agent_filenames = {
         p.name
         for p in (REPO_ROOT / ".agents").rglob("*")
-        if p.is_file() and p.suffix in {".py", ".xlsx"}
+        if p.is_file()
+        and p.suffix in {".py", ".xlsx", ".md"}
+        and p.name not in _FORBIDDEN_REPO_FILES
     }
     ctx = (pkg_stems, expected_tids, agent_stems, agent_filenames)
+    agent_exports = {
+        p.stem: _static_exports(p) for p in agent_files if not p.stem.startswith("test_")
+    }
     for py_file in pkg_files:
         _assert_pkg_module_boundaries(py_file, allowed_dag, exports, ctx)
     for py_file in agent_files:
-        _assert_agent_boundaries(py_file, pkg_stems, pkg_non_dunder_stems)
+        _assert_agent_boundaries(py_file, pkg_stems, pkg_non_dunder_stems, agent_exports)
     allowed_test_mods = set(allowed_dag) - {"_ooxml"}
     for py_file in test_files:
         _assert_test_boundaries(py_file, allowed_test_mods, exports, ctx)
@@ -1409,9 +1552,24 @@ def _variant_modes(spec: TemplateSpec, raw_variant: BasePayload) -> list[audit.L
     return modes
 
 
+def _repeat_to_long_text(_path: str, tok: str) -> str:
+    return (tok * ((METAMORPHIC_LONG_TEXT_LEN // len(tok)) + 1))[:METAMORPHIC_LONG_TEXT_LEN]
+
+
+def _short_and_long_payloads(
+    tid: str,
+    raw: Mapping[str, Any],
+    mapper: Callable[[str, str], str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    paths = TEXT_PATHS_BY_TID[tid]
+    short_p = _map_text_fields(raw, paths, mapper)
+    long_p = _map_text_fields(short_p, paths, _repeat_to_long_text)
+    return cast(dict[str, Any], short_p), cast(dict[str, Any], long_p)
+
+
 @pytest.mark.parametrize("tid", SORTED_TIDS)
 def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
-    """Verify 1 EMU containment, 2D non-overlap, token typography, render fidelity, font invariance, and variants."""
+    """Verify 1 EMU containment, 2D non-overlap, shape/table/observed-layout invariance, typography, and variants."""
     spec = TEMPLATE_REGISTRY[tid]
     prs = create_presentation()
     text_paths = TEXT_PATHS_BY_TID[tid]
@@ -1424,31 +1582,111 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
             else sample_set.effective_secondary_payload
         )
         raw_base = base_payload.model_dump(mode="json")
-        box = _assert_pane_render(prs, tid, base_payload, mode, f"{mode}:base")
+        box, base_shapes, base_obs = _assert_pane_render(
+            prs, tid, base_payload, mode, f"{mode}:base"
+        )
+        base_geo = _shape_geometry_signature(base_shapes)
         tokens: list[str] = []
-        short_payload = _map_text_fields(raw_base, text_paths, _unique_token_mapper(tokens))
-        assert tokens
-        shapes_1 = _render_shapes(prs, tid, short_payload, box)
+        short_payload, char_300 = _short_and_long_payloads(
+            tid, raw_base, _unique_token_mapper(tokens)
+        )
+        assert tokens and text_paths
+        shapes_1, obs_1 = _observe_call(partial(_render_shapes, prs, tid, short_payload, box))
         _assert_typography(shapes_1, tid)
         rendered = _extract_rendered_texts(shapes_1)
         missing = [t for t in tokens if t not in rendered]
         assert not missing, f"Missing rendered tokens in {tid} ({mode}): {missing}"
-        char_300 = _map_text_fields(
-            short_payload,
-            text_paths,
-            lambda _p, tok: (tok * ((METAMORPHIC_LONG_TEXT_LEN // len(tok)) + 1))[
-                :METAMORPHIC_LONG_TEXT_LEN
-            ],
-        )
-        shapes_300 = _render_shapes(prs, tid, char_300, box)
+        shapes_300, obs_300 = _observe_call(partial(_render_shapes, prs, tid, char_300, box))
         _assert_typography(shapes_300, tid)
-        assert [f.size for f in _observe_fonts(shapes_1)] == [
-            f.size for f in _observe_fonts(shapes_300)
-        ], f"Font drift in {tid} ({mode})"
+        assert _shape_geometry_signature(shapes_1) == base_geo, (
+            f"Geometry drift (short) in {tid} ({mode})"
+        )
+        assert _shape_geometry_signature(shapes_300) == base_geo, (
+            f"Geometry drift (300) in {tid} ({mode})"
+        )
+        assert obs_1 == base_obs and obs_300 == base_obs, f"Observed layout drift in {tid} ({mode})"
+        assert _font_tokens(shapes_1) == _font_tokens(shapes_300), f"Font drift in {tid} ({mode})"
     for v_idx, raw_variant in enumerate(sample_set.variants):
         for v_mode in _variant_modes(spec, raw_variant):
             _assert_pane_render(prs, tid, raw_variant, v_mode, f"variant[{v_idx}]:{v_mode}")
     _assert_pptx_ooxml_invariants(prs, f"{tid}:modes")
+
+
+def test_common_frame_and_split_geometry_invariance() -> None:
+    """Verify CORE-COMMON frame, takeaway, split orchestration, and speaker notes preserve geometry and layout observations."""
+    tk_tid = next(t for t in SORTED_TIDS if TEMPLATE_REGISTRY[t].supports_takeaway)
+    narrow_tid = next(t for t in SORTED_TIDS if TEMPLATE_REGISTRY[t].supports_narrow_pane)
+    tokens: list[str] = []
+    mapper = _unique_token_mapper(tokens)
+    tk_short, tk_long = _short_and_long_payloads(
+        tk_tid, TEMPLATE_SAMPLES[tk_tid].primary_payload.model_dump(mode="json"), mapper
+    )
+    narrow_raw = TEMPLATE_SAMPLES[narrow_tid].effective_secondary_payload.model_dump(mode="json")
+    narrow_short_l, narrow_long_l = _short_and_long_payloads(narrow_tid, narrow_raw, mapper)
+    narrow_short_r, narrow_long_r = _short_and_long_payloads(narrow_tid, narrow_raw, mapper)
+
+    long_300 = "あ" * METAMORPHIC_LONG_TEXT_LEN
+    long_tk = "要：" + "あ" * (METAMORPHIC_LONG_TEXT_LEN - 2)
+    long_notes = "補足：口頭\n\n" + "あ" * METAMORPHIC_LONG_TEXT_LEN
+
+    short_deck = PresentationDeck.model_validate(
+        {
+            "slides": [
+                {
+                    "template_id": tk_tid,
+                    "title": "T",
+                    "lead": "L",
+                    "footnote": "F",
+                    "takeaway": "要：短",
+                    "payload": tk_short,
+                },
+                {
+                    "template_id": narrow_tid,
+                    "right_template_id": narrow_tid,
+                    "split_ratio": "60:40",
+                    "title": "T",
+                    "lead": "L",
+                    "footnote": "F",
+                    "payload": narrow_short_l,
+                    "right_payload": narrow_short_r,
+                },
+            ]
+        }
+    )
+    long_deck = PresentationDeck.model_validate(
+        {
+            "slides": [
+                {
+                    "template_id": tk_tid,
+                    "title": long_300,
+                    "lead": long_300,
+                    "footnote": long_300,
+                    "takeaway": long_tk,
+                    "notes": long_notes,
+                    "payload": tk_long,
+                },
+                {
+                    "template_id": narrow_tid,
+                    "right_template_id": narrow_tid,
+                    "split_ratio": "60:40",
+                    "title": long_300,
+                    "lead": long_300,
+                    "footnote": long_300,
+                    "notes": long_notes,
+                    "payload": narrow_long_l,
+                    "right_payload": narrow_long_r,
+                },
+            ]
+        }
+    )
+
+    (prs_short, _), obs_short = _observe_call(partial(controller.generate_presentation, short_deck))
+    (prs_long, _), obs_long = _observe_call(partial(controller.generate_presentation, long_deck))
+    assert obs_short == obs_long
+    for s_short, s_long in zip(prs_short.slides, prs_long.slides, strict=True):
+        short_shapes, long_shapes = list(s_short.shapes), list(s_long.shapes)
+        assert _shape_geometry_signature(short_shapes) == _shape_geometry_signature(long_shapes)
+        assert _font_tokens(short_shapes) == _font_tokens(long_shapes)
 
 
 def test_unified_examples_deck_geometry_and_ooxml() -> None:

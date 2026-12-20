@@ -63,7 +63,7 @@
 - **普遍性とカプセル化**:
   - プライベートメンバ（`_` 始まり）へのアクセス・インポート、およびパッケージ公開 SDK（`__init__.__all__`）や層境界（`<module>.__all__`）へ不要な内部実装をテスト目的で公開することを禁ずる。
   - 個別プラグイン（`render_core_*`）のインポートや特定テンプレート ID（`CORE-COMMON` を除く）のハードコードを禁ずる。プラグイン層は `TEMPLATE_REGISTRY` 全体に対する普遍的不変条件として検証する。
-- **トートロジー・1対1ミラー禁止**: 本番の計算式・定数・OpenXML 属性代入を 1 対 1 でなぞる正常系単体テスト、型・Pydantic で保証済みの再アサート、`devtools --check` と重複するテストは記述しない。
+- **トートロジー・1対1ミラー禁止**: 本番の計算式・定数・OpenXML 属性代入を 1 対 1 でなぞる正常系単体テスト、型・Pydantic で保証済みの再アサート、`devtools --check` と重複するテストは記述しない。`.agents/` 配下の第 3 層テスト（`test_*.py`）も保護ハーネスとして本規約に服し、不変条件化できない外部 OS/COM モックや対象関数差し替え（`monkeypatch` / `unittest.mock` / `sys.modules` / `__all__` 外 import）を禁ずる（`tests/` の AST 境界検証で機械遮断する）。
 - **6大不変条件の枠組み**:
   1. DAG・ランタイム Filesystem Purity・OCP・全単射
   2. 機能フラグ双方向真理値表（`Valid ⟺ Spec`）および XML・数値安全境界契約
@@ -76,7 +76,7 @@
 
 ## 5. 変更完了時の必須検証ゲート
 
-コード・テンプレート・規約を変更した際は、以下 7 コマンドすべてがエラーゼロ（Exit Code 0）であることを確認せよ。
+コード・テンプレート・規約を変更した際は、以下 8 コマンドすべてがエラーゼロ（Exit Code 0）であることを確認せよ。
 
 ```bash
 python -m slide_engine.devtools
@@ -86,4 +86,5 @@ mypy src tests .agents
 ruff check src tests .agents
 ruff format --check src tests .agents
 pytest tests/ -v
+pytest -o pythonpath= .agents/ -v
 ```

@@ -6,7 +6,7 @@ cd "$REPO_ROOT"
 
 STAGED="$(git diff --cached --name-only)"
 case "$STAGED" in
-  *src/slide_engine/*|*examples/*|*artifacts/AI_SLIDE_RULES.md*|*artifacts/ai_slide_rules.json*|*README.md*|*.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx*|*.agents/skills/slide-deck-author/scripts/sync_bridge_template.py*)
+  *src/slide_engine/*|*examples/*|*artifacts/AI_SLIDE_RULES.md*|*artifacts/ai_slide_rules.json*|*README.md*|*.agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx*|*.agents/skills/slide-deck-author/scripts/*.py*)
     ;;
   *)
     exit 0
@@ -34,6 +34,12 @@ run_python() {
 
 echo "[pre-commit] Synchronizing derived template files via slide_engine.devtools..."
 run_python -m slide_engine.devtools
+case "$STAGED" in
+  *.agents/skills/slide-deck-author/scripts/*.py*)
+    echo "[pre-commit] Verifying Layer-3 script invariants before template sync..."
+    run_python -m pytest -o pythonpath= .agents/ -q
+    ;;
+esac
 echo "[pre-commit] Synchronizing Layer-3 Excel bridge template..."
 run_python .agents/skills/slide-deck-author/scripts/sync_bridge_template.py
 git add artifacts/AI_SLIDE_RULES.md artifacts/ai_slide_rules.json examples/sample_deck.json README.md .agents/skills/slide-deck-author/assets/waterfall_bridge_template.xlsx

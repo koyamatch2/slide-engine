@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final, NoReturn
 
@@ -28,6 +29,8 @@ __all__ = [
     "EXIT_OK",
     "EXIT_POWERPOINT_ERROR",
     "EXIT_VALIDATION_ERROR",
+    "MAX_WIDTH",
+    "MIN_WIDTH",
     "SlideExportError",
     "export_slides_to_png",
     "main",
@@ -479,7 +482,7 @@ class _JsonArgumentParser(argparse.ArgumentParser):
         raise SlideExportError(EXIT_VALIDATION_ERROR, "validation_error", message)
 
 
-def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = _JsonArgumentParser(
         prog="export_slides.py",
         description="Export .pptx slides to numbered PNG images using PowerPoint COM.",
@@ -506,7 +509,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     try:
         args = _parse_args(argv)

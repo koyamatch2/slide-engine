@@ -87,6 +87,10 @@ jobs:
         run: |
           pytest tests/ -v
 
+      - name: Run Layer-3 Auxiliary Script Tests
+        run: |
+          pytest -o pythonpath= .agents/ -v
+
       - name: Test Docker Build
         run: |
           docker build -t slide-engine:test .

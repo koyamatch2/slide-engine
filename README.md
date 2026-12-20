@@ -108,6 +108,9 @@ ruff format --check src tests .agents
 
 # 5. テストスイート＆6大システム不変条件・境界契約検証（DAG・Fail-Fast・幾何・ゼロドリフト等）の実行
 pytest tests/ -v
+
+# 6. 第3層補助スクリプト（.agents/）の独立テスト検証
+pytest -o pythonpath= .agents/ -v
 ```
 
 ---
@@ -281,6 +284,7 @@ mypy src tests .agents
 ruff check src tests .agents
 ruff format --check src tests .agents
 pytest tests/ -v
+pytest -o pythonpath= .agents/ -v
 ```
 
 #### 手順4：コミットとプルリクエスト

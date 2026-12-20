@@ -133,4 +133,4 @@ description: slide-engine MCP（slide-engine-mcp）で、メモ・議事録・PD
 - ユーザーの明示的同意なしに `allow_tier2_warnings=true` を使って出力すること。
 - `rec_chars` や制約値をツール確認せず推測で決めること。
 - 初回生成・骨格再編・最終確定時に Phase 5.5 を省略すること、および未実施時に自己採点で検収完了を装うこと。
-- `src/` や `tests/` などレンダラー本体を改変すること。
+- `src/`、`tests/`、および `.agents/` 配下のスキル・スクリプト・テスト・ひな形自身を改変すること。

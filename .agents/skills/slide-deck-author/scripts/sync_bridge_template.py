@@ -295,6 +295,7 @@ def _load_design_tokens(rules_path: Path) -> DesignTokens:
         "primary",
         "secondary",
         "accent",
+        "accent_bg",
         "status_positive",
         "status_negative",
         "text_dark",
@@ -1263,8 +1264,8 @@ def _emit_json(payload: Mapping[str, Any]) -> None:
     sys.stdout.flush()
 
 
-def main(argv: Sequence[str] | None = None) -> NoReturn:
-    """Run CLI entry point and exit with standardized status code."""
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run CLI entry point and return standardized exit code."""
     try:
         args = _parse_args(argv)
         result = sync_or_check_bridge_template(
@@ -1272,7 +1273,7 @@ def main(argv: Sequence[str] | None = None) -> NoReturn:
         )
     except BridgeSyncError as exc:
         _emit_json(exc.to_dict())
-        raise SystemExit(exc.exit_code) from None
+        return exc.exit_code
     except Exception as exc:
         _emit_json(
             {
@@ -1282,10 +1283,10 @@ def main(argv: Sequence[str] | None = None) -> NoReturn:
                 "message": str(exc),
             }
         )
-        raise SystemExit(EXIT_RUNTIME_ERROR) from None
+        return EXIT_RUNTIME_ERROR
     _emit_json(result)
-    raise SystemExit(EXIT_OK)
+    return EXIT_OK
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
