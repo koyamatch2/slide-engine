@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
 from pptx.chart.plot import BarPlot
 from pptx.chart.series import BarSeries, LineSeries
@@ -23,10 +23,8 @@ from pptx.enum.chart import (
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
 from pydantic import (
-    AfterValidator,
     ConfigDict,
     NonNegativeInt,
-    StringConstraints,
     model_validator,
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
@@ -53,11 +51,10 @@ from slide_engine.core_base import (
     notify_layout,
 )
 from slide_engine.models import (
-    MAX_TEXT_LEN,
     SafeText,
     StrictIntLiteral,
+    UnitText,
     normalize_key,
-    validate_unit_text,
     validate_xml_text,
 )
 
@@ -285,11 +282,6 @@ def _chart_font(
     apply_master_font(font, size_pt, _chart_color(color), bold=bold)
 
 
-type _ChartUnit = Annotated[
-    str, StringConstraints(max_length=MAX_TEXT_LEN), AfterValidator(validate_unit_text)
-]
-
-
 @pydantic_dataclass(frozen=True, slots=True, config=_CHART_DATACLASS_CONFIG)
 class ChartStyle:
     """Visual styling tokens for native OpenXML charts."""
@@ -298,7 +290,7 @@ class ChartStyle:
     highlight_series_index: NonNegativeInt | None = None
     highlight_category_index: NonNegativeInt | None = None
     decimal_places: StrictIntLiteral[DecimalPlaces] | None = None
-    unit: _ChartUnit | None = None
+    unit: UnitText | None = None
     subtitle: SafeText | None = None
 
     @model_validator(mode="after")
@@ -320,8 +312,8 @@ class ChartStyle:
 class ComboChartStyle:
     """Visual styling tokens for native OpenXML dual-axis bar+line combo charts."""
 
-    unit: _ChartUnit
-    secondary_unit: _ChartUnit
+    unit: UnitText
+    secondary_unit: UnitText
     data_label_mode: ComboDataLabelMode = "line_endpoints"
     line_decimal_places: StrictIntLiteral[DecimalPlaces] | None = None
     subtitle: SafeText | None = None

@@ -17,7 +17,7 @@ from dataclasses import replace
 from functools import partial
 from itertools import combinations, count, pairwise, product
 from pathlib import Path
-from typing import Annotated, Any, Final, cast
+from typing import Annotated, Any, Final, Literal, cast
 
 import anyio
 import pytest
@@ -68,10 +68,10 @@ from slide_engine.models import (
     Quota,
     SafeText,
     SlideLayoutType,
+    StrictIntLiteral,
     TemplateSpec,
     UnitText,
     clean_text_lines,
-    validate_unit_text,
     validate_xml_text,
 )
 
@@ -1245,6 +1245,11 @@ def test_xml_and_numeric_safety_invariants() -> None:
     with pytest.raises(ValidationError):
         ff.validate_json("1" + "0" * 400)
 
+    strict_lit: TypeAdapter[Literal[0, 1, 2]] = TypeAdapter(StrictIntLiteral[Literal[0, 1, 2]])
+    for bad_lit in (True, False, 1.0, 0.0, "1"):
+        with pytest.raises(ValidationError):
+            strict_lit.validate_python(bad_lit)
+
 
 def _visible_chars(text: str) -> list[str]:
     return [c for c in text if not c.isspace() and c not in _STRIPPED_INVISIBLE_CHARS]
@@ -1336,21 +1341,21 @@ def test_text_normalization_and_unit_boundary_invariants() -> None:
 
 def test_models_text_validator_fail_fast_contracts() -> None:
     """Verify Fail-Fast type/bound contracts on public text validators and unit-only boundaries."""
+    unit_adapter: TypeAdapter[str] = TypeAdapter(UnitText)
     for bad_str in (123, None):
-        with pytest.raises(ValueError, match="Expected str"):
+        with pytest.raises(ValueError):
             validate_xml_text(cast(Any, bad_str))
-        with pytest.raises(ValueError, match="Expected str"):
+        with pytest.raises(ValueError):
             clean_text_lines(cast(Any, bad_str))
-        with pytest.raises(ValueError, match="non-empty string"):
-            validate_unit_text(cast(Any, bad_str))
+        with pytest.raises(ValidationError):
+            unit_adapter.validate_python(bad_str)
 
-    for bad_max in (True, False, 0, -1, "10"):
-        with pytest.raises(ValueError, match="max_raw_len"):
-            clean_text_lines("abc", max_raw_len=cast(Any, bad_max))
     for bad_flag in (1, "yes"):
-        with pytest.raises(ValueError, match="keep_blank_lines"):
+        with pytest.raises(ValueError):
             clean_text_lines("abc", keep_blank_lines=cast(Any, bad_flag))
+
     for bad_unit in (
+        123,
         " \u200b ",
         "\ufeff",
         "億円\n万円",
@@ -1359,10 +1364,9 @@ def test_models_text_validator_fail_fast_contracts() -> None:
         "A" * (MAX_TEXT_LEN + 1),
     ):
         with pytest.raises(ValueError):
-            ChartStyle(unit=bad_unit)
-        if len(bad_unit) <= MAX_TEXT_LEN:
-            with pytest.raises(ValueError):
-                validate_unit_text(bad_unit)
+            ChartStyle(unit=cast(Any, bad_unit))
+        with pytest.raises(ValidationError):
+            unit_adapter.validate_python(bad_unit)
 
 
 def _assert_chart_axis_invariants(

@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import groupby, pairwise
 from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
@@ -15,10 +16,9 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
-    WithJsonSchema,
     model_validator,
+    validate_call,
 )
-from pydantic import FiniteFloat as _PydanticFiniteFloat
 
 __all__ = [
     "ASCII_PRINTABLE_PATTERN",
@@ -39,19 +39,18 @@ __all__ = [
     "UnitText",
     "clean_text_lines",
     "normalize_key",
-    "validate_unit_text",
     "validate_xml_text",
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 _UNIT_FORBIDDEN_CHARS: Final[str] = "()（）"
 _UNIT_TEXT_PATTERN: Final[str] = f"^[^{_UNIT_FORBIDDEN_CHARS}]+$"
-_UNIT_FORBIDDEN_SET: Final[frozenset[str]] = frozenset(_UNIT_FORBIDDEN_CHARS)
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
-_INVISIBLE_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\u00ad\u200b\u2060\ufeff]")
+_INVISIBLE_TRANS: Final[dict[int, int | None]] = str.maketrans("", "", "\u00ad\u200b\u2060\ufeff")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
+_STRICT_CALL_CONFIG: Final[ConfigDict] = ConfigDict(strict=True)
 
 
 MAX_TEXT_LEN: Final[int] = 1000
@@ -61,103 +60,91 @@ _NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
 _NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
 
 
+@validate_call(config=_STRICT_CALL_CONFIG)
 def validate_xml_text(text: str) -> None:
     """Fail fast when text is not str or contains characters forbidden in XML 1.0."""
-    if not isinstance(text, str):
-        raise ValueError(f"Expected str, got {type(text).__name__}.")
     if _INVALID_XML_CHAR_RE.search(text):
         raise ValueError("Text contains characters forbidden in XML 1.0.")
 
 
-def clean_text_lines(
-    value: str,
-    *,
-    max_raw_len: int | None = None,
-    keep_blank_lines: bool = False,
-) -> tuple[str, ...]:
-    """Validate XML 1.0 safety and normalize invisible chars, tabs, and blank lines into clean lines."""
-    if not isinstance(value, str):
-        raise ValueError(f"Expected str, got {type(value).__name__}.")
-    if not isinstance(keep_blank_lines, bool):
-        raise ValueError(f"keep_blank_lines must be a bool, got {keep_blank_lines!r}.")
-    if max_raw_len is not None:
-        if isinstance(max_raw_len, bool) or not isinstance(max_raw_len, int) or max_raw_len < 1:
-            raise ValueError(f"max_raw_len must be an int >= 1, got {max_raw_len!r}.")
-        if len(value) > max_raw_len:
-            raise ValueError(
-                f"Raw text exceeds maximum allowed length of {max_raw_len} characters."
-            )
+def _check_raw_str(value: str, max_len: int) -> str:
+    raw_cap = max_len * _MAX_RAW_LEN_MULTIPLIER
+    if len(value) > raw_cap:
+        raise ValueError(f"Raw text exceeds maximum allowed length of {raw_cap} characters.")
     validate_xml_text(value)
-    lines: list[str] = []
-    for line in value.splitlines():
-        cleaned = _TAB_RUN_RE.sub(" ", _INVISIBLE_CHAR_RE.sub("", line)).strip()
-        if cleaned:
-            lines.append(cleaned)
-        elif keep_blank_lines and lines and lines[-1]:
-            lines.append("")
-    if lines and not lines[-1]:
-        lines.pop()
-    return tuple(lines)
+    return value
 
 
-def _normalize_line_breaks(value: Any) -> Any:
+def _clean_lines(value: str, *, keep_blank_lines: bool) -> tuple[str, ...]:
+    cleaned = _TAB_RUN_RE.sub(" ", value.translate(_INVISIBLE_TRANS))
+    if not keep_blank_lines:
+        return tuple(s for line in cleaned.splitlines() if (s := line.strip()))
+    blocks = [
+        tuple(grp)
+        for has_text, grp in groupby((line.strip() for line in cleaned.splitlines()), key=bool)
+        if has_text
+    ]
+    if not blocks:
+        return ()
+    result: list[str] = list(blocks[0])
+    for blk in blocks[1:]:
+        result.append("")
+        result.extend(blk)
+    return tuple(result)
+
+
+@validate_call(config=_STRICT_CALL_CONFIG)
+def clean_text_lines(value: str, *, keep_blank_lines: bool = False) -> tuple[str, ...]:
+    """Validate XML 1.0 safety and normalize invisible chars, tabs, and blank lines into clean lines."""
+    validate_xml_text(value)
+    return _clean_lines(value, keep_blank_lines=keep_blank_lines)
+
+
+def _needs_ascii_space(prev_ch: str, next_ch: str) -> bool:
+    return (
+        prev_ch.isascii()
+        and next_ch.isascii()
+        and prev_ch not in _NO_SPACE_AFTER_ASCII
+        and next_ch not in _NO_SPACE_BEFORE_ASCII
+    )
+
+
+def _normalize_single_line(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    parts = clean_text_lines(value, max_raw_len=MAX_TEXT_LEN * _MAX_RAW_LEN_MULTIPLIER)
+    parts = _clean_lines(_check_raw_str(value, MAX_TEXT_LEN), keep_blank_lines=False)
     if not parts:
         return ""
-    merged = [parts[0]]
-    for part in parts[1:]:
-        prev_ch, next_ch = merged[-1][-1], part[0]
-        if (
-            prev_ch.isascii()
-            and next_ch.isascii()
-            and prev_ch not in _NO_SPACE_AFTER_ASCII
-            and next_ch not in _NO_SPACE_BEFORE_ASCII
-        ):
-            merged.append(" ")
-        merged.append(part)
-    return "".join(merged)
+    return parts[0] + "".join(
+        f" {b}" if _needs_ascii_space(a[-1], b[0]) else b for a, b in pairwise(parts)
+    )
 
 
 def _normalize_notes(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    return "\n".join(
-        clean_text_lines(
-            value, max_raw_len=MAX_NOTES_LEN * _MAX_RAW_LEN_MULTIPLIER, keep_blank_lines=True
-        )
-    )
+    return "\n".join(_clean_lines(_check_raw_str(value, MAX_NOTES_LEN), keep_blank_lines=True))
 
 
-def validate_unit_text(value: str) -> str:
-    """Validate non-empty single-line XML-safe unit string without parentheses."""
+def _normalize_unit(value: Any) -> Any:
     if not isinstance(value, str):
-        raise ValueError("Unit text must be a non-empty string.")
-    lines = clean_text_lines(value)
-    if not lines:
-        raise ValueError("Unit text must be a non-empty string.")
-    if len(lines) > 1 or "\n" in value or "\r" in value:
+        return value
+    _check_raw_str(value, MAX_TEXT_LEN)
+    if value.splitlines() != value.splitlines(keepends=True):
         raise ValueError("Unit text must be a single-line string.")
-    if any(ch in _UNIT_FORBIDDEN_SET for ch in value):
-        raise ValueError("Unit text must not contain parentheses '()' or '（）'.")
-    return value
+    parts = _clean_lines(value, keep_blank_lines=False)
+    return parts[0] if parts else ""
 
 
+@validate_call(config=_STRICT_CALL_CONFIG)
 def normalize_key(text: str) -> str:
     """Normalize text for duplicate/equality checks using NFKC, stripping, and casefolding."""
     return unicodedata.normalize("NFKC", text).strip().casefold()
 
 
-def _require_list_or_tuple(value: Any) -> Any:
-    if not isinstance(value, (list, tuple)):
-        raise ValueError("Expected a list or tuple.")
-    return value
-
-
-def _reject_bool(value: Any) -> Any:
-    if isinstance(value, bool):
-        raise ValueError("Boolean is not allowed for numeric literal field.")
+def _require_strict_int(value: Any) -> Any:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("Expected strict integer (bool and float are not allowed).")
     return value
 
 
@@ -168,49 +155,41 @@ class Quota:
     min_chars: int
 
 
-type ImmutableSeq[T] = Annotated[
-    Sequence[T],
-    BeforeValidator(_require_list_or_tuple),
-    AfterValidator(tuple),
-]
+type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
 type SafeText = Annotated[
     str,
-    BeforeValidator(_normalize_line_breaks),
-    StringConstraints(min_length=1, max_length=MAX_TEXT_LEN),
+    StringConstraints(strict=True, min_length=1, max_length=MAX_TEXT_LEN),
+    BeforeValidator(_normalize_single_line),
 ]
 type NotesText = Annotated[
     str,
+    StringConstraints(strict=True, min_length=1, max_length=MAX_NOTES_LEN),
     BeforeValidator(_normalize_notes),
-    StringConstraints(min_length=1, max_length=MAX_NOTES_LEN),
 ]
 type AsciiText = Annotated[
-    SafeText,
-    StringConstraints(pattern=ASCII_PRINTABLE_PATTERN),
-    WithJsonSchema(
-        {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": MAX_TEXT_LEN,
-            "pattern": ASCII_PRINTABLE_PATTERN,
-        }
+    str,
+    StringConstraints(
+        strict=True,
+        min_length=1,
+        max_length=MAX_TEXT_LEN,
+        pattern=ASCII_PRINTABLE_PATTERN,
     ),
+    BeforeValidator(_normalize_single_line),
 ]
 type UnitText = Annotated[
-    SafeText,
-    AfterValidator(validate_unit_text),
-    WithJsonSchema(
-        {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": MAX_TEXT_LEN,
-            "pattern": _UNIT_TEXT_PATTERN,
-        }
+    str,
+    StringConstraints(
+        strict=True,
+        min_length=1,
+        max_length=MAX_TEXT_LEN,
+        pattern=_UNIT_TEXT_PATTERN,
     ),
+    BeforeValidator(_normalize_unit),
 ]
-type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
+type FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 # Pydantic V2 strict=True still allows bool for int Literals because bool subclasses int (True == 1).
-type StrictIntLiteral[T: int] = Annotated[T, BeforeValidator(_reject_bool)]
+type StrictIntLiteral[T: int] = Annotated[T, BeforeValidator(_require_strict_int)]
 type SlideLayoutType = Literal["cover", "section", "body"]
 
 
@@ -255,12 +234,14 @@ class TemplateSpec(StrictModel):
         """Enforce structural consistency on declared plugin metadata."""
         if self.payload_type is BasePayload or not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
-        if self.supports_split and not self.renders_header:
-            raise ValueError("supports_split requires layout_type='body'.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
-        if self.supports_takeaway and not self.renders_header:
-            raise ValueError("supports_takeaway requires layout_type='body'.")
-        if self.uses_chart_rules and not self.renders_header:
-            raise ValueError("uses_chart_rules requires layout_type='body'.")
+        if not self.renders_header:
+            for flag, enabled in (
+                ("supports_split", self.supports_split),
+                ("supports_takeaway", self.supports_takeaway),
+                ("uses_chart_rules", self.uses_chart_rules),
+            ):
+                if enabled:
+                    raise ValueError(f"{flag} requires layout_type='body'.")
         return self
