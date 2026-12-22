@@ -27,6 +27,7 @@ from pydantic import (
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from slide_engine._ooxml import (
+    OoxmlBorder,
     OoxmlColor,
     add_text_paragraph,
     apply_native_bullet_xml,
@@ -34,7 +35,6 @@ from slide_engine._ooxml import (
     configure_font,
     insert_slidenum_field_xml,
     pt_length,
-    reset_notes_text_frame,
     rgb_color,
     set_fill,
     set_first_slide_number_xml,
@@ -587,8 +587,8 @@ class TableCell:
     col_span: PositiveInt = 1
 
 
-def _border_pair(spec: TableBorderSpec | None) -> tuple[float, OoxmlColor] | None:
-    return None if spec is None else (spec.width_pt, SlideMaster.COLORS[spec.color])
+def _border_pair(spec: TableBorderSpec | None) -> OoxmlBorder | None:
+    return None if spec is None else OoxmlBorder(spec.width_pt, SlideMaster.COLORS[spec.color])
 
 
 def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
@@ -756,7 +756,8 @@ class ShapeBuilder:
         p.alignment = PP_ALIGN.RIGHT
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         apply_master_font(p.font, SlideMaster.FONT_PT_CAPTION, SlideMaster.COLORS["text_muted"])
-        insert_slidenum_field_xml(p, slide.slide_id)
+        fld_font = insert_slidenum_field_xml(p, slide.slide_id)
+        apply_master_font(fld_font, SlideMaster.FONT_PT_CAPTION, SlideMaster.COLORS["text_muted"])
 
     @staticmethod
     def add_shape(
@@ -844,7 +845,10 @@ class ShapeBuilder:
         """Write styled speaker notes paragraphs to slide's native notesSlide without layout observation."""
         lines = clean_text_lines(notes, keep_blank_lines=True)
         _require(bool(lines), "Speaker notes must be a non-empty string.")
-        tf = reset_notes_text_frame(slide)
+        tf = slide.notes_slide.notes_text_frame
+        if tf is None:
+            raise ValueError("Slide notes text frame is unavailable.")
+        tf.text = ""
         last_idx = len(lines) - 1
         specs = tuple(
             ParagraphSpec(
