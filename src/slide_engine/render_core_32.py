@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, override
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -91,6 +91,7 @@ class Core32Payload(BasePayload):
             subtitle=self.subtitle,
         )
 
+    @override
     def validate_split_payload(self) -> None:
         """Restrict category count in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
@@ -99,6 +100,7 @@ class Core32Payload(BasePayload):
                 f"got {len(self.categories)}."
             )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn when multi-series line charts enable data_label_mode='all'."""
         _ = is_split

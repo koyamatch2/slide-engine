@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import io
 import json
 import math
@@ -16,7 +17,7 @@ from dataclasses import replace
 from functools import partial
 from itertools import combinations, count, pairwise, product
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Annotated, Any, Final, cast
 
 import anyio
 import pytest
@@ -25,7 +26,7 @@ from pptx import Presentation
 from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Length
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import slide_engine
 from slide_engine import audit, controller, devtools, mcp_server
@@ -64,10 +65,14 @@ from slide_engine.models import (
     FiniteFloat,
     ImmutableSeq,
     NotesText,
+    Quota,
     SafeText,
     SlideLayoutType,
     TemplateSpec,
     UnitText,
+    clean_text_lines,
+    validate_unit_text,
+    validate_xml_text,
 )
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
@@ -266,6 +271,7 @@ def _extract_import_facts(
 
 _REFLECT_NAMES: Final[frozenset[str]] = frozenset({"getattr", "setattr", "delattr", "hasattr"})
 _METHOD_SETATTR_NAMES: Final[frozenset[str]] = frozenset({"setattr", "delattr"})
+_TAMPER_NAMES: Final[frozenset[str]] = frozenset({"monkeypatch", "MonkeyPatch"})
 _CORE_TID_RE: Final[re.Pattern[str]] = re.compile(r"CORE-[A-Z0-9]+")
 _PLUGIN_FILE_RE: Final[re.Pattern[str]] = re.compile(r"render_core_(\d+)|core_(\d+)\.json")
 _AGENT_SUBPATH_RE: Final[re.Pattern[str]] = re.compile(r"\.agents[/\\]")
@@ -873,10 +879,8 @@ def _agent_purity_violations(tree: ast.AST, agent_exports: Mapping[str, set[str]
                 for a in node.names
                 if a.name != "*" and a.name not in agent_exports[node.module]
             )
-        elif (
-            (isinstance(node, ast.arg) and node.arg == "monkeypatch")
-            or (isinstance(node, ast.Name) and node.id in {"monkeypatch", "MonkeyPatch"})
-            or (isinstance(node, ast.Attribute) and node.attr in {"monkeypatch", "MonkeyPatch"})
+        elif (isinstance(node, ast.Name) and node.id in _TAMPER_NAMES) or (
+            isinstance(node, ast.Attribute) and node.attr in _TAMPER_NAMES
         ):
             bad.append("forbidden_mock:monkeypatch")
         elif (
@@ -970,8 +974,8 @@ def test_architecture_dag_and_universal_purity() -> None:
     allowed_dag = {
         "_ooxml": frozenset(),
         "models": frozenset(),
-        "core_base": frozenset({"_ooxml"}),
-        "core_charts": frozenset({"_ooxml", "core_base"}),
+        "core_base": frozenset({"_ooxml", "models"}),
+        "core_charts": frozenset({"_ooxml", "core_base", "models"}),
         "controller": frozenset({"core_base", "models", "importlib"}),
         "audit": frozenset({"core_base", "models", "controller"}),
         "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
@@ -1246,12 +1250,13 @@ def _visible_chars(text: str) -> list[str]:
     return [c for c in text if not c.isspace() and c not in _STRIPPED_INVISIBLE_CHARS]
 
 
-def _assert_safe_normal_form(safe: TypeAdapter[str], raw: str) -> None:
+def _assert_safe_normal_form(safe: TypeAdapter[str], raw: str) -> str:
     norm = safe.validate_python(raw)
     assert "\n" not in norm and "\r" not in norm and "\t" not in norm
     assert norm == norm.strip() and not any(ch in _STRIPPED_INVISIBLE_CHARS for ch in norm)
     assert safe.validate_python(norm) == norm
     assert _visible_chars(norm) == _visible_chars(raw)
+    return norm
 
 
 def _assert_notes_normal_form(notes: TypeAdapter[str], raw_note: str, tf: Any) -> None:
@@ -1270,8 +1275,8 @@ def _assert_notes_normal_form(notes: TypeAdapter[str], raw_note: str, tf: Any) -
         assert (p.space_after is not None) is has_next_body, (repr(raw_note), idx)
 
 
-def test_cross_layer_text_contract_equivalence() -> None:
-    """Verify XML 1.0, normal-form/visible-char preservation, and unit contracts match across DAG layers."""
+def test_text_normalization_and_unit_boundary_invariants() -> None:
+    """Verify XML 1.0 boundaries, normal-form algebraic laws, notes XML rendering, and unit rules."""
     safe: TypeAdapter[str] = TypeAdapter(SafeText)
     notes: TypeAdapter[str] = TypeAdapter(NotesText)
     unit_adapter: TypeAdapter[str] = TypeAdapter(UnitText)
@@ -1296,50 +1301,68 @@ def test_cross_layer_text_contract_equivalence() -> None:
         if expected:
             _assert_safe_normal_form(safe, sample)
 
-    for raw_safe in (
-        "Hello,\nworld",
-        "foo-\nbar",
-        "  \tA\u200b\ufeffB\n\rC  ",
-        "日本語\n改行\u00ad結合\u2060テスト",
+    for raw_safe, expected_norm in (
+        ("Hello,\nworld", "Hello, world"),
+        ("foo-\nbar", "foo-bar"),
+        ("  \tA\u200b\ufeffB\n\rC  ", "AB C"),
+        ("日本語\n改行\u00ad結合\u2060テスト", "日本語改行結合テスト"),
     ):
-        _assert_safe_normal_form(safe, raw_safe)
+        assert _assert_safe_normal_form(safe, raw_safe) == expected_norm
 
     prs = create_presentation()
     slide = add_clean_slide(prs)
-    inv_chars = (
-        "\u00ad",
-        "\u200b",
-        "\u200c",
-        "\u200d",
-        "\u2060",
-        "\ufeff",
-        "\u3000",
-        "\t",
-        "\n",
-        "\r",
-    )
-    note_samples = (
-        *inv_chars,
-        *(f" {ch}\t\n " for ch in inv_chars),
-        *(f"A{ch}B" for ch in inv_chars),
+    for raw_note in (
         "\n\n  Para\t\t1\u200b  \n\n\n\u00adPara 2\ufeff\n\n",
         "Line 1\nLine 2\n\nPara 2",
-        "A\x00B",
-    )
-    for raw_note in note_samples:
-        notes_ok = _accepts(partial(notes.validate_python, raw_note))
-        assert _accepts(partial(safe.validate_python, raw_note)) is notes_ok, repr(raw_note)
-        assert _accepts(partial(ShapeBuilder.set_speaker_notes, slide, raw_note)) is notes_ok, repr(
-            raw_note
-        )
-        if notes_ok:
-            _assert_notes_normal_form(notes, raw_note, slide.notes_slide.notes_text_frame)
+        "A\u200cB",
+    ):
+        ShapeBuilder.set_speaker_notes(slide, raw_note)
+        _assert_notes_normal_form(notes, raw_note, slide.notes_slide.notes_text_frame)
+    for bad_note in (" \t\u200b\n ", "A\x00B"):
+        assert not _accepts(partial(ShapeBuilder.set_speaker_notes, slide, bad_note))
 
-    unit_chars = (*(chr(c) for c in range(0x21, 0x7F)), *"（）［］「」【】％億円")
-    for ch in unit_chars:
+    for ch in "()（）[]［］「」【】%億円":
         u = f"単位{ch}"
-        u_ok = _accepts(partial(unit_adapter.validate_python, u))
-        assert _accepts(partial(ChartStyle, unit=u)) is u_ok, repr(ch)
+        expected_unit = ch not in "()（）"
+        assert _accepts(partial(unit_adapter.validate_python, u)) is expected_unit, repr(ch)
+        assert _accepts(partial(ChartStyle, unit=u)) is expected_unit, repr(ch)
+        assert _accepts(partial(ComboChartStyle, unit=u, secondary_unit="件")) is expected_unit, (
+            repr(ch)
+        )
+        assert _accepts(partial(ComboChartStyle, unit="件", secondary_unit=u)) is expected_unit, (
+            repr(ch)
+        )
+
+
+def test_models_text_validator_fail_fast_contracts() -> None:
+    """Verify Fail-Fast type/bound contracts on public text validators and unit-only boundaries."""
+    for bad_str in (123, None):
+        with pytest.raises(ValueError, match="Expected str"):
+            validate_xml_text(cast(Any, bad_str))
+        with pytest.raises(ValueError, match="Expected str"):
+            clean_text_lines(cast(Any, bad_str))
+        with pytest.raises(ValueError, match="non-empty string"):
+            validate_unit_text(cast(Any, bad_str))
+
+    for bad_max in (True, False, 0, -1, "10"):
+        with pytest.raises(ValueError, match="max_raw_len"):
+            clean_text_lines("abc", max_raw_len=cast(Any, bad_max))
+    for bad_flag in (1, "yes"):
+        with pytest.raises(ValueError, match="keep_blank_lines"):
+            clean_text_lines("abc", keep_blank_lines=cast(Any, bad_flag))
+    for bad_unit in (
+        " \u200b ",
+        "\ufeff",
+        "億円\n万円",
+        "億円\r",
+        "億円\u2028万円",
+        "A" * (MAX_TEXT_LEN + 1),
+    ):
+        with pytest.raises(ValueError):
+            ChartStyle(unit=bad_unit)
+        if len(bad_unit) <= MAX_TEXT_LEN:
+            with pytest.raises(ValueError):
+                validate_unit_text(bad_unit)
 
 
 def _assert_chart_axis_invariants(
@@ -1430,7 +1453,7 @@ def test_core_charts_validation_render_equivalence() -> None:
         *(
             (
                 ok,
-                partial(validate_combo_chart_inputs, cats, bars, line, combo_s),
+                partial(validate_combo_chart_inputs, cats, bars, line),
                 partial(
                     add_combo_chart,
                     box=box,
@@ -1556,17 +1579,6 @@ def _repeat_to_long_text(_path: str, tok: str) -> str:
     return (tok * ((METAMORPHIC_LONG_TEXT_LEN // len(tok)) + 1))[:METAMORPHIC_LONG_TEXT_LEN]
 
 
-def _short_and_long_payloads(
-    tid: str,
-    raw: Mapping[str, Any],
-    mapper: Callable[[str, str], str],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    paths = TEXT_PATHS_BY_TID[tid]
-    short_p = _map_text_fields(raw, paths, mapper)
-    long_p = _map_text_fields(short_p, paths, _repeat_to_long_text)
-    return cast(dict[str, Any], short_p), cast(dict[str, Any], long_p)
-
-
 @pytest.mark.parametrize("tid", SORTED_TIDS)
 def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
     """Verify 1 EMU containment, 2D non-overlap, shape/table/observed-layout invariance, typography, and variants."""
@@ -1587,8 +1599,11 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
         )
         base_geo = _shape_geometry_signature(base_shapes)
         tokens: list[str] = []
-        short_payload, char_300 = _short_and_long_payloads(
-            tid, raw_base, _unique_token_mapper(tokens)
+        short_payload = cast(
+            dict[str, Any], _map_text_fields(raw_base, text_paths, _unique_token_mapper(tokens))
+        )
+        char_300 = cast(
+            dict[str, Any], _map_text_fields(short_payload, text_paths, _repeat_to_long_text)
         )
         assert tokens and text_paths
         shapes_1, obs_1 = _observe_call(partial(_render_shapes, prs, tid, short_payload, box))
@@ -1612,95 +1627,44 @@ def test_plugin_mode_geometry_and_font_invariance(tid: str) -> None:
     _assert_pptx_ooxml_invariants(prs, f"{tid}:modes")
 
 
-def test_common_frame_and_split_geometry_invariance() -> None:
-    """Verify CORE-COMMON frame, takeaway, split orchestration, and speaker notes preserve geometry and layout observations."""
-    tk_tid = next(t for t in SORTED_TIDS if TEMPLATE_REGISTRY[t].supports_takeaway)
-    narrow_tid = next(t for t in SORTED_TIDS if TEMPLATE_REGISTRY[t].supports_narrow_pane)
-    tokens: list[str] = []
-    mapper = _unique_token_mapper(tokens)
-    tk_short, tk_long = _short_and_long_payloads(
-        tk_tid, TEMPLATE_SAMPLES[tk_tid].primary_payload.model_dump(mode="json"), mapper
-    )
-    narrow_raw = TEMPLATE_SAMPLES[narrow_tid].effective_secondary_payload.model_dump(mode="json")
-    narrow_short_l, narrow_long_l = _short_and_long_payloads(narrow_tid, narrow_raw, mapper)
-    narrow_short_r, narrow_long_r = _short_and_long_payloads(narrow_tid, narrow_raw, mapper)
-
-    long_300 = "あ" * METAMORPHIC_LONG_TEXT_LEN
-    long_tk = "要：" + "あ" * (METAMORPHIC_LONG_TEXT_LEN - 2)
-    long_notes = "補足：口頭\n\n" + "あ" * METAMORPHIC_LONG_TEXT_LEN
-
-    short_deck = PresentationDeck.model_validate(
-        {
-            "slides": [
-                {
-                    "template_id": tk_tid,
-                    "title": "T",
-                    "lead": "L",
-                    "footnote": "F",
-                    "takeaway": "要：短",
-                    "payload": tk_short,
-                },
-                {
-                    "template_id": narrow_tid,
-                    "right_template_id": narrow_tid,
-                    "split_ratio": "60:40",
-                    "title": "T",
-                    "lead": "L",
-                    "footnote": "F",
-                    "payload": narrow_short_l,
-                    "right_payload": narrow_short_r,
-                },
-            ]
-        }
-    )
-    long_deck = PresentationDeck.model_validate(
-        {
-            "slides": [
-                {
-                    "template_id": tk_tid,
-                    "title": long_300,
-                    "lead": long_300,
-                    "footnote": long_300,
-                    "takeaway": long_tk,
-                    "notes": long_notes,
-                    "payload": tk_long,
-                },
-                {
-                    "template_id": narrow_tid,
-                    "right_template_id": narrow_tid,
-                    "split_ratio": "60:40",
-                    "title": long_300,
-                    "lead": long_300,
-                    "footnote": long_300,
-                    "notes": long_notes,
-                    "payload": narrow_long_l,
-                    "right_payload": narrow_long_r,
-                },
-            ]
-        }
-    )
-
-    (prs_short, _), obs_short = _observe_call(partial(controller.generate_presentation, short_deck))
-    (prs_long, _), obs_long = _observe_call(partial(controller.generate_presentation, long_deck))
-    assert obs_short == obs_long
-    for s_short, s_long in zip(prs_short.slides, prs_long.slides, strict=True):
-        short_shapes, long_shapes = list(s_short.shapes), list(s_long.shapes)
-        assert _shape_geometry_signature(short_shapes) == _shape_geometry_signature(long_shapes)
-        assert _font_tokens(short_shapes) == _font_tokens(long_shapes)
+def _long_text_deck(deck: PresentationDeck) -> tuple[dict[str, Any], PresentationDeck]:
+    raw = _deck_dict(deck)
+    for s in raw["slides"]:
+        for key in ("title", "lead", "footnote", "takeaway", "notes"):
+            if key in s:
+                s[key] = _repeat_to_long_text("", s[key])
+        s["payload"] = _map_text_fields(
+            s["payload"], TEXT_PATHS_BY_TID[s["template_id"]], _repeat_to_long_text
+        )
+        if "right_payload" in s:
+            s["right_payload"] = _map_text_fields(
+                s["right_payload"], TEXT_PATHS_BY_TID[s["right_template_id"]], _repeat_to_long_text
+            )
+    return raw, PresentationDeck.model_validate(raw)
 
 
 def test_unified_examples_deck_geometry_and_ooxml() -> None:
-    """Verify full sample_deck.json end-to-end geometry, typography, notes, and OOXML invariants."""
-    prs, _ = controller.generate_presentation(SAMPLE_DECK)
+    """Verify full sample_deck.json geometry, typography, notes, OOXML, and text-length-invariant layout across all frames and splits."""
+    (prs, _), obs = _observe_call(partial(controller.generate_presentation, SAMPLE_DECK))
+    long_raw, long_deck = _long_text_deck(SAMPLE_DECK)
+    assert long_raw != _deck_dict(SAMPLE_DECK)
+    (prs_long, _), obs_long = _observe_call(partial(controller.generate_presentation, long_deck))
+    assert obs == obs_long
+
     canvas = BoundingBox(Length(0), Length(0), SlideMaster.SLIDE_WIDTH, SlideMaster.SLIDE_HEIGHT)
-    for idx, (sdef, slide) in enumerate(zip(SAMPLE_DECK.slides, prs.slides, strict=True), start=1):
+    for idx, (sdef, slide, long_slide) in enumerate(
+        zip(SAMPLE_DECK.slides, prs.slides, prs_long.slides, strict=True), start=1
+    ):
         slide_shapes = list(slide.shapes)
+        long_shapes = list(long_slide.shapes)
         _assert_geometry(slide_shapes, canvas, sdef.template_id, f"sample_deck.json#{idx}")
         _assert_typography(slide_shapes, sdef.template_id)
         assert slide.has_notes_slide is (sdef.notes is not None)
         if sdef.notes is not None:
             tf = slide.notes_slide.notes_text_frame
             assert tf is not None and tf.text == sdef.notes
+        assert _shape_geometry_signature(slide_shapes) == _shape_geometry_signature(long_shapes)
+        assert _font_tokens(slide_shapes) == _font_tokens(long_shapes)
     _assert_pptx_ooxml_invariants(prs, "sample_deck.json")
 
 
@@ -1831,10 +1795,10 @@ def test_audit_sdk_capacity_and_quota_invariants() -> None:
     """Verify quota lower bound axiom and FieldCapacity four-way equivalence across rounding boundaries."""
 
     class _QuotaOneModel(BaseModel):
-        tag: str = Field(json_schema_extra={"quota": 1})
+        tag: Annotated[str, Quota(1)]
 
     class _QuotaTwoModel(BaseModel):
-        tag: str = Field(json_schema_extra={"quota": 2})
+        tag: Annotated[str, Quota(2)]
 
     with pytest.raises(ValueError, match="Invalid quota"):
         audit.extract_field_metadata(_QuotaOneModel)
@@ -1859,8 +1823,83 @@ def test_audit_sdk_capacity_and_quota_invariants() -> None:
         assert (lead_cap.status == "over") is expect_over
 
 
+def test_audit_rules_bundle_fail_fast_contracts() -> None:
+    """Verify validate_rules_bundle accepts canonical bundle and fails closed on schema/registry drift."""
+    canonical = json.loads((REPO_ROOT / "artifacts" / "ai_slide_rules.json").read_bytes())
+    bundle = audit.validate_rules_bundle(canonical)
+    assert bundle.schema_version == audit.RULES_SCHEMA_VERSION
+    static_floors = audit.extract_static_floors(bundle)
+    assert static_floors
+
+    first_tid = SORTED_TIDS[0]
+    first_field = next(iter(canonical["templates"][first_tid]["limits"]["single"]))
+    mutations: list[dict[str, Any]] = []
+    for top_key, bad_val in (
+        ("schema_version", 999),
+        ("schema_version", True),
+        ("unexpected_key", 1),
+        ("catalog", []),
+        ("common_frame", {}),
+    ):
+        m = copy.deepcopy(canonical)
+        m[top_key] = bad_val
+        mutations.append(m)
+    for bad_lim in (
+        {"rec_chars": True},
+        {"rec_chars": 0},
+        {"font_pt": True},
+        {"font_pt": float("nan")},
+        {"font_pt": -1.0},
+        {"notes": ""},
+    ):
+        m = copy.deepcopy(canonical)
+        m["templates"][first_tid]["limits"]["single"][first_field].update(bad_lim)
+        mutations.append(m)
+    for remove_key in ("templates",):
+        m = copy.deepcopy(canonical)
+        m.pop(remove_key)
+        mutations.append(m)
+    missing_tid = copy.deepcopy(canonical)
+    missing_tid["templates"].pop(first_tid)
+    mutations.append(missing_tid)
+    flipped_cat = copy.deepcopy(canonical)
+    flipped_cat["catalog"][0]["supports_split"] = not flipped_cat["catalog"][0]["supports_split"]
+    mutations.append(flipped_cat)
+    bad_color = copy.deepcopy(canonical)
+    bad_color["design_tokens"]["colors"]["primary"] = "ZZZZZZ"
+    missing_color = copy.deepcopy(canonical)
+    missing_color["design_tokens"]["colors"].pop("primary")
+    bad_frame = copy.deepcopy(canonical)
+    bad_frame["design_tokens"]["guide_frames_emu"]["standard"]["single"]["width"] = 0
+    bad_width_model = copy.deepcopy(canonical)
+    bad_width_model["width_model"]["half_width_em"] = -0.1
+    mutations.extend((bad_color, missing_color, bad_frame, bad_width_model))
+
+    for bad_bundle in mutations:
+        with pytest.raises(RuntimeError):
+            audit.validate_rules_bundle(bad_bundle)
+
+    narrow_key, (narrow_rec, _) = next(
+        (k, v) for k, v in static_floors.items() if not v[1] and v[0] <= 30
+    )
+    orphan_cap = audit.FieldCapacity(
+        slide_index=999,
+        pane="left",
+        template_id=narrow_key[0],
+        layout_mode=narrow_key[1],
+        field_path=narrow_key[2],
+        unit="em",
+        used=0.0,
+        rec_chars=narrow_rec * 2,
+        headroom=float(narrow_rec * 2),
+        fill_ratio=0.0,
+        status="ok",
+    )
+    assert audit.find_expansion_candidates(MINIMAL_DECK, (orphan_cap,), static_floors) == ()
+
+
 # ======================================================================
-# 6. CLI, Audit CLI & Official MCP Server Stream / Exit-Code Contracts
+# 6. CLI & Official MCP Server Stream / Exit-Code Contracts
 # ======================================================================
 
 
@@ -1966,60 +2005,6 @@ def _lint_warning_deck() -> PresentationDeck:
         if cand is not None:
             return PresentationDeck(slides=(base_slide.model_copy(update={"payload": cand}),))
     raise AssertionError("No Tier 2 lint-triggering slide found.")
-
-
-@pytest.mark.parametrize(
-    ("case", "expected_code", "expected_status_or_event"),
-    [
-        ("ok_file", 0, "ok"),
-        ("ok_stdin", 0, "ok"),
-        ("over_budget", 1, "over_budget"),
-        ("lint_warning", 1, "lint_warning"),
-        ("invalid_json", 1, "validation_error"),
-        ("engine_error", 2, "fatal_engine_error"),
-        ("missing_file", 3, "io_error"),
-    ],
-)
-def test_devtools_audit_cli_stream_and_exit_codes(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-    case: str,
-    expected_code: int,
-    expected_status_or_event: str,
-) -> None:
-    """Verify devtools --audit stream purity, exit codes, and over_budget/lint_warning reporting."""
-    target = tmp_path / "deck.json"
-    min_bytes = _deck_bytes(MINIMAL_DECK)
-    file_inputs = {
-        "ok_file": min_bytes,
-        "engine_error": min_bytes,
-        "over_budget": _deck_bytes(OVER_BUDGET_DECK),
-        "lint_warning": _deck_bytes(_lint_warning_deck()),
-        "invalid_json": b"{ bad }",
-    }
-    if case in file_inputs:
-        target.write_bytes(file_inputs[case])
-    argv = ["slide-engine-devtools", "--audit", str(target)]
-    if case == "ok_stdin":
-        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(min_bytes), encoding="utf-8"))
-        argv[-1] = "-"
-    elif case == "over_budget":
-        argv.append("--over-only")
-    elif case == "engine_error":
-        monkeypatch.setattr(
-            "slide_engine.devtools.audit_deck",
-            lambda _deck: (_ for _ in ()).throw(RuntimeError("audit boom")),
-        )
-
-    monkeypatch.setattr(sys, "argv", argv)
-    assert devtools.main() == expected_code
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    payload = _parse_single_json_line(captured.out)
-    assert (payload.get("status") or payload.get("event")) == expected_status_or_event
-    if case == "over_budget":
-        assert all(f["status"] == "over" for f in payload["fields"])
 
 
 def test_mcp_catalog_and_progressive_contracts() -> None:

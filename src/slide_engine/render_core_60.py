@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Annotated, Final, override
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -24,6 +24,7 @@ from slide_engine.models import (
     AsciiText,
     BasePayload,
     ImmutableSeq,
+    Quota,
     SafeText,
     StrictModel,
     TemplateSpec,
@@ -40,10 +41,9 @@ class KpiMetric(StrictModel):
     value: AsciiText = Field(
         description="KPI実績数値 (ビッグナンバー・半角英数記号のみ、マイナスは半角-を使用・単位はunitへ分離)",
     )
-    unit: UnitText | None = Field(
+    unit: Annotated[UnitText | None, Quota(4)] = Field(
         default=None,
         description="数値単位表記 (億円, %等・指標名へ括弧書きで統合・括弧不可)",
-        json_schema_extra={"quota": 4},
     )
     label: SafeText = Field(
         description="KPI指標名ラベル (2行以内)",
@@ -70,6 +70,7 @@ class Core60Payload(BasePayload):
         description="KPIカードリスト (2〜3枚・縦積み横長カード)",
     )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn when trend polarity is specified while trend label is omitted."""
         _ = is_split

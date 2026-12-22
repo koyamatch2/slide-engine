@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
@@ -18,12 +17,24 @@ from pydantic import BaseModel, ValidationError
 from slide_engine.audit import (
     BODY_SAFETY,
     HEADING_SAFETY,
+    RULES_SCHEMA_VERSION,
     WIDE_EAW_CLASSES,
     ZERO_WIDTH_CATEGORIES,
+    CatalogEntry,
+    ChartTokensContract,
     DeckAuditResult,
+    DesignTokensContract,
     FieldCapacity,
     FieldLimit,
+    FieldLimitEntry,
+    FontTokensContract,
+    FrameBoxEmu,
+    GuideFramesEmu,
+    GuideFrameSet,
     LayoutMode,
+    RulesBundle,
+    TemplateRuleContract,
+    WidthModelContract,
     audit_deck,
     calculate_template_limits,
     exceeds_limit,
@@ -32,7 +43,9 @@ from slide_engine.audit import (
     modes_for_spec,
     observe_header_limits,
     slide_pane_modes,
+    strip_field_indices,
     text_width_em,
+    validate_rules_bundle,
     walk_payload_strings,
 )
 from slide_engine.controller import (
@@ -42,17 +55,16 @@ from slide_engine.controller import (
     SlideDefinition,
     StrictArgumentParser,
     discover_core_files,
-    format_deck_load_error,
-    format_engine_error,
     generate_presentation,
     get_template_registry,
-    load_deck_bounded,
     natural_sort_key,
+    split_pane_boxes,
 )
 from slide_engine.core_base import (
     BoundingBox,
     SlideMaster,
     create_presentation,
+    split_guide_frame,
 )
 from slide_engine.core_charts import (
     CHART_BASELINE_COLOR,
@@ -79,7 +91,6 @@ _SPEC_SUMMARY_END: Final[str] = "<!-- END_SPEC_SUMMARY -->"
 _CATALOG_START: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
 _CATALOG_END: Final[str] = "<!-- END_TEMPLATE_CATALOG -->"
 _SEED_ROTATE_STEP: Final[int] = 11
-_FIELD_INDEX_RE: Final[re.Pattern[str]] = re.compile(r"\[\d+\]")
 
 _JA_SEED: Final[str] = (
     "DX2026統合データ基盤刷新と段階的移行計画の策定により、KPI+15%の業務効率化と"
@@ -729,11 +740,11 @@ def _fill_payload_to_limits(
     return walk_payload_strings(raw_payload, metas, _fill)
 
 
-def _build_visual_audit_deck() -> PresentationDeck:
-    registry = get_template_registry()
-    samples = load_template_samples()
-    limits_map = {(r.template_id, r.layout_mode, r.field_path): r for r in collect_all_rules()}
-    sample_deck = _build_sample_deck(registry, samples)
+def _build_visual_audit_deck(
+    registry: Mapping[str, TemplateSpec],
+    sample_deck: PresentationDeck,
+    limits_map: Mapping[tuple[str, LayoutMode, str], FieldLimit],
+) -> PresentationDeck:
     hdr_chars = {
         key: limits_map[("CORE-COMMON", "single", key)].rec_chars
         for key in ("title", "lead", "footnote", "takeaway")
@@ -802,17 +813,6 @@ _WRITING_PRINCIPLES: Final[tuple[str, ...]] = (
 )
 
 
-def _strip_schema_key(node: Any, forbidden_key: str) -> Any:
-    """Recursively remove internal non-standard JSON Schema keys (e.g., build-time 'quota')."""
-    if isinstance(node, dict):
-        return {
-            k: _strip_schema_key(v, forbidden_key) for k, v in node.items() if k != forbidden_key
-        }
-    if isinstance(node, list):
-        return [_strip_schema_key(v, forbidden_key) for v in node]
-    return node
-
-
 def _schema_has_ref(node: Any, ref: str) -> bool:
     if isinstance(node, dict):
         return node.get("$ref") == ref or any(_schema_has_ref(v, ref) for v in node.values())
@@ -848,67 +848,60 @@ def _build_deck_schema(ordered_tids: Sequence[str]) -> dict[str, Any]:
     return schema
 
 
-def _limit_entry(lim: FieldLimit) -> dict[str, Any]:
-    return {
-        "rec_chars": lim.rec_chars,
-        "unit": lim.unit,
-        "font_pt": lim.font_pt,
-        "is_heading": lim.is_heading,
-        "notes": lim.notes,
-    }
-
-
-def _guide_frame_geometry(box: BoundingBox) -> dict[str, int]:
-    """Return canonical visual-guide frame coordinates (excluding caption) in EMUs."""
-    frame_box, _ = box.split_vertical_bottom(
-        SlideMaster.GUIDE_CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP
+def _limit_entry(lim: FieldLimit) -> FieldLimitEntry:
+    return FieldLimitEntry(
+        rec_chars=lim.rec_chars,
+        unit=lim.unit,
+        font_pt=lim.font_pt,
+        is_heading=lim.is_heading,
+        notes=lim.notes,
     )
-    return {
-        "left": int(frame_box.left),
-        "top": int(frame_box.top),
-        "width": int(frame_box.width),
-        "height": int(frame_box.height),
-    }
 
 
-def _build_design_tokens() -> dict[str, Any]:
+def _guide_frame_geometry(box: BoundingBox) -> FrameBoxEmu:
+    """Return canonical visual-guide frame coordinates (excluding caption) in EMUs."""
+    frame_box, _ = split_guide_frame(box)
+    return FrameBoxEmu(
+        left=int(frame_box.left),
+        top=int(frame_box.top),
+        width=int(frame_box.width),
+        height=int(frame_box.height),
+    )
+
+
+def _build_guide_frame_set(base_box: BoundingBox) -> GuideFrameSet:
+    split_wide_left, _ = split_pane_boxes(base_box, "60:40")
+    _, split_wide_right = split_pane_boxes(base_box, "40:60")
+    split_half_left, split_half_right = split_pane_boxes(base_box, "50:50")
+    return GuideFrameSet(
+        single=_guide_frame_geometry(base_box),
+        split_wide_left=_guide_frame_geometry(split_wide_left),
+        split_wide_right=_guide_frame_geometry(split_wide_right),
+        split_half_left=_guide_frame_geometry(split_half_left),
+        split_half_right=_guide_frame_geometry(split_half_right),
+    )
+
+
+def _build_design_tokens() -> DesignTokensContract:
     """Build universal SlideMaster, chart, and guide-frame design tokens for Layer 3 tools."""
-    guide_frames: dict[str, dict[str, dict[str, int]]] = {}
-    for variant, base_box in (
-        ("standard", SlideMaster.CONTENT_BOX),
-        ("with_takeaway", SlideMaster.TAKEAWAY_CONTENT_BOX),
-    ):
-        split_wide_left, _ = base_box.split_horizontal_weights(
-            SPLIT_RATIO_WEIGHTS["60:40"], SlideMaster.SPLIT_GAP
-        )
-        _, split_wide_right = base_box.split_horizontal_weights(
-            SPLIT_RATIO_WEIGHTS["40:60"], SlideMaster.SPLIT_GAP
-        )
-        split_half_left, split_half_right = base_box.split_horizontal_weights(
-            SPLIT_RATIO_WEIGHTS["50:50"], SlideMaster.SPLIT_GAP
-        )
-        guide_frames[variant] = {
-            "single": _guide_frame_geometry(base_box),
-            "split_wide_left": _guide_frame_geometry(split_wide_left),
-            "split_wide_right": _guide_frame_geometry(split_wide_right),
-            "split_half_left": _guide_frame_geometry(split_half_left),
-            "split_half_right": _guide_frame_geometry(split_half_right),
-        }
-    return {
-        "fonts": {
-            "ea": SlideMaster.FONT_FAMILY_PRIMARY,
-            "latin": SlideMaster.FONT_FAMILY_SECONDARY,
-            "caption_pt": SlideMaster.FONT_PT_CAPTION,
-            "label_pt": SlideMaster.FONT_PT_LABEL,
-        },
-        "colors": {key: str(color).upper() for key, color in SlideMaster.COLORS.items()},
-        "chart": {
-            "baseline_color": str(CHART_BASELINE_COLOR).upper(),
-            "baseline_width_pt": SlideMaster.BORDER_WIDTH_THIN_PT,
-            "gridline_width_pt": SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
-        },
-        "guide_frames_emu": guide_frames,
-    }
+    return DesignTokensContract(
+        fonts=FontTokensContract(
+            ea=SlideMaster.FONT_FAMILY_PRIMARY,
+            latin=SlideMaster.FONT_FAMILY_SECONDARY,
+            caption_pt=SlideMaster.FONT_PT_CAPTION,
+            label_pt=SlideMaster.FONT_PT_LABEL,
+        ),
+        colors={key: str(color).upper() for key, color in SlideMaster.COLORS.items()},
+        chart=ChartTokensContract(
+            baseline_color=str(CHART_BASELINE_COLOR).upper(),
+            baseline_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
+            gridline_width_pt=SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
+        ),
+        guide_frames_emu=GuideFramesEmu(
+            standard=_build_guide_frame_set(SlideMaster.CONTENT_BOX),
+            with_takeaway=_build_guide_frame_set(SlideMaster.TAKEAWAY_CONTENT_BOX),
+        ),
+    )
 
 
 def _generate_rules_json(
@@ -918,63 +911,65 @@ def _generate_rules_json(
 ) -> str:
     """Build machine-readable progressive-disclosure rules and per-template JSON Schemas."""
     ordered = sorted(registry, key=natural_sort_key)
-    limits_by_tid: dict[str, dict[str, dict[str, dict[str, Any]]]] = {
+    limits_by_tid: dict[str, dict[LayoutMode, dict[str, FieldLimitEntry]]] = {
         tid: {mode: {} for mode in modes_for_spec(registry[tid])} for tid in ordered
     }
     for lim in all_limits:
         if lim.template_id == "CORE-COMMON":
             continue
         limits_by_tid[lim.template_id][lim.layout_mode][lim.field_path] = _limit_entry(lim)
-    document: dict[str, Any] = {
-        "schema_version": 2,
-        "width_model": {
-            "full_width_em": 1.0,
-            "half_width_em": SlideMaster.FONT_WIDTH_RATIO_SECONDARY,
-            "full_width_eaw": sorted(WIDE_EAW_CLASSES),
-            "zero_width_categories": sorted(ZERO_WIDTH_CATEGORIES),
-            "normalization": "NFC",
-            "ascii_only_unit": "char",
-        },
-        "safety_factors": {"heading": HEADING_SAFETY, "body": BODY_SAFETY},
-        "max_text_len": MAX_TEXT_LEN,
-        "max_notes_len": MAX_NOTES_LEN,
-        "split_ratios": list(SPLIT_RATIO_WEIGHTS),
-        "design_tokens": _build_design_tokens(),
-        "writing_principles": list(_WRITING_PRINCIPLES),
-        "chart_prompt_rules": list(_CHART_PROMPT_RULES),
-        "common_frame": {fld: _limit_entry(lim) for fld, lim in sorted(hdr.items())},
-        "deck_schema": _build_deck_schema(ordered),
-        "catalog": [
-            {
-                "template_id": tid,
-                "description": registry[tid].description,
-                "summary_ja": registry[tid].summary_ja,
-                "layout_type": registry[tid].layout_type,
-                "renders_header": registry[tid].renders_header,
-                "supports_split": registry[tid].supports_split,
-                "supports_narrow_pane": registry[tid].supports_narrow_pane,
-                "supports_takeaway": registry[tid].supports_takeaway,
-                "uses_chart_rules": registry[tid].uses_chart_rules,
-                "layout_modes": list(modes_for_spec(registry[tid])),
-            }
-            for tid in ordered
-        ],
-        "templates": {
-            tid: {
-                "uses_chart_rules": registry[tid].uses_chart_rules,
-                "prompt_rules": list(registry[tid].prompt_rules),
-                "limits": limits_by_tid[tid],
-                "payload_schema": _strip_schema_key(
-                    registry[tid].payload_type.model_json_schema(), "quota"
-                ),
-            }
-            for tid in ordered
-        },
-    }
-    return json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    bundle = validate_rules_bundle(
+        RulesBundle(
+            schema_version=RULES_SCHEMA_VERSION,
+            width_model=WidthModelContract(
+                full_width_em=1.0,
+                half_width_em=SlideMaster.FONT_WIDTH_RATIO_SECONDARY,
+                full_width_eaw=sorted(WIDE_EAW_CLASSES),
+                zero_width_categories=sorted(ZERO_WIDTH_CATEGORIES),
+                normalization="NFC",
+                ascii_only_unit="char",
+            ),
+            safety_factors={"heading": HEADING_SAFETY, "body": BODY_SAFETY},
+            max_text_len=MAX_TEXT_LEN,
+            max_notes_len=MAX_NOTES_LEN,
+            split_ratios=tuple(SPLIT_RATIO_WEIGHTS),
+            design_tokens=_build_design_tokens(),
+            writing_principles=_WRITING_PRINCIPLES,
+            chart_prompt_rules=_CHART_PROMPT_RULES,
+            common_frame={fld: _limit_entry(lim) for fld, lim in sorted(hdr.items())},
+            deck_schema=_build_deck_schema(ordered),
+            catalog=tuple(
+                CatalogEntry(
+                    template_id=tid,
+                    description=registry[tid].description,
+                    summary_ja=registry[tid].summary_ja,
+                    layout_type=registry[tid].layout_type,
+                    renders_header=registry[tid].renders_header,
+                    supports_split=registry[tid].supports_split,
+                    supports_narrow_pane=registry[tid].supports_narrow_pane,
+                    supports_takeaway=registry[tid].supports_takeaway,
+                    uses_chart_rules=registry[tid].uses_chart_rules,
+                    layout_modes=modes_for_spec(registry[tid]),
+                )
+                for tid in ordered
+            ),
+            templates={
+                tid: TemplateRuleContract(
+                    uses_chart_rules=registry[tid].uses_chart_rules,
+                    prompt_rules=tuple(registry[tid].prompt_rules),
+                    limits=limits_by_tid[tid],
+                    payload_schema=registry[tid].payload_type.model_json_schema(),
+                )
+                for tid in ordered
+            },
+        )
+    )
+    return json.dumps(bundle.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
 
 
-def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
+def _prepare_sync_bundle(
+    repo_root: Path,
+) -> tuple[dict[Path, str | None], PresentationDeck, PresentationDeck, tuple[FieldLimit, ...]]:
     registry = get_template_registry()
     samples = load_template_samples()
     all_limits = collect_all_rules()
@@ -982,8 +977,9 @@ def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
     limits_map = {(r.template_id, r.layout_mode, r.field_path): r for r in all_limits}
     sample_deck = _build_sample_deck(registry, samples)
     _validate_deck_limits(sample_deck, registry, hdr, limits_map)
+    visual_deck = _build_visual_audit_deck(registry, sample_deck, limits_map)
     readme_path = repo_root / "README.md"
-    return {
+    expected: dict[Path, str | None] = {
         repo_root / "artifacts" / "AI_SLIDE_RULES.md": _generate_rules_markdown(
             registry, all_limits, hdr
         ),
@@ -1004,45 +1000,7 @@ def _expected_text_artifacts(repo_root: Path) -> dict[Path, str | None]:
             else None
         ),
     }
-
-
-def _emit_audit_json(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-
-
-def _run_audit_cli(audit_target: str, *, over_only: bool = False) -> int:
-    """Run non-destructive pre-flight layout audit on a deck JSON file or '-' (STDIN)."""
-    source = sys.stdin.buffer if audit_target == "-" else Path(audit_target)
-    try:
-        deck = load_deck_bounded(source)
-    except Exception as exc:
-        code, payload = format_deck_load_error(exc)
-        _emit_audit_json(payload)
-        return code
-
-    try:
-        result = audit_deck(deck)
-    except Exception as exc:
-        code, payload = format_engine_error(exc)
-        _emit_audit_json(payload)
-        return code
-
-    reported = (
-        [f for f in result.fields if f.status == "over"] if over_only else list(result.fields)
-    )
-    _emit_audit_json(
-        {
-            "event": "deck_audit_report",
-            "status": result.status,
-            "total_slides": len(deck.slides),
-            "over_budget_count": result.over_budget_count,
-            "lint_issue_count": result.lint_issue_count,
-            "fields": [asdict(f) for f in reported],
-            "lint_issues": [asdict(issue) for issue in result.lint_issues],
-        }
-    )
-    return 0 if result.is_ok else 1
+    return expected, sample_deck, visual_deck, all_limits
 
 
 def _fill_leaf_for_capacity(cap: FieldCapacity, *, occ: int, overflow: bool) -> str:
@@ -1107,7 +1065,7 @@ def _verify_audit_fixed_point(
             f"lint={sample_audit.lint_issue_count}."
         )
     for fc in sample_audit.fields:
-        base_path = _FIELD_INDEX_RE.sub("", fc.field_path)
+        base_path = strip_field_indices(fc.field_path)
         floor = static_floor[(fc.template_id, fc.layout_mode, base_path)]
         if fc.rec_chars < floor:
             raise ValueError(
@@ -1133,40 +1091,33 @@ def _verify_audit_fixed_point(
         )
 
 
+def _verify_and_render_visual_deck(
+    sample_deck: PresentationDeck,
+    visual_deck: PresentationDeck,
+    all_limits: Sequence[FieldLimit],
+) -> tuple[Any, Mapping[str, Any]]:
+    _verify_audit_fixed_point(sample_deck, visual_deck, all_limits)
+    return generate_presentation(visual_deck)
+
+
 def main() -> int:
-    """Execute devtools CLI: synchronize, check drift, or run pre-flight deck audit."""
+    """Execute devtools CLI: synchronize derived artifacts or verify zero drift."""
     parser = StrictArgumentParser(
-        description="Slide Engine Devtools - Artifact sync & pre-flight layout audit CLI"
+        description="Slide Engine Devtools - Reverse calculation & derived artifact sync CLI"
     )
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument(
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Verify zero-drift across derived files without modifying disk (exit 1 on drift)",
     )
-    group.add_argument(
-        "--audit",
-        metavar="PATH",
-        help="Run pre-flight layout capacity audit on a deck JSON file (or '-' for STDIN)",
-    )
-    parser.add_argument(
-        "--over-only",
-        action="store_true",
-        help="With --audit, emit only over-budget fields to reduce JSON size",
-    )
     try:
         args = parser.parse_args()
     except CliUsageError as exc:
-        _emit_audit_json({"event": "cli_usage_error", "message": str(exc)})
-        return 1
-    if args.audit is not None:
-        return _run_audit_cli(args.audit, over_only=args.over_only)
-    if args.over_only:
-        _emit_audit_json({"event": "cli_usage_error", "message": "--over-only requires --audit."})
+        sys.stderr.write(f"Error: {exc}\n")
         return 1
 
     repo_root = _resolve_repo_root()
-    expected = _expected_text_artifacts(repo_root)
+    expected, sample_deck, visual_deck, all_limits = _prepare_sync_bundle(repo_root)
 
     if args.check:
         drifted = [
@@ -1180,25 +1131,19 @@ def main() -> int:
                 f"{', '.join(drifted)}\n"
             )
             return 1
-        visual_deck = _build_visual_audit_deck()
-        sample_deck = _build_sample_deck(get_template_registry(), load_template_samples())
-        _verify_audit_fixed_point(sample_deck, visual_deck, collect_all_rules())
-        prs, _ = generate_presentation(visual_deck)
+        prs, _ = _verify_and_render_visual_deck(sample_deck, visual_deck, all_limits)
         prs.save(io.BytesIO())
         print("[OK] All derived files are synchronized (zero drift & audit fixed-point verified).")
         return 0
 
     print(">>> Slide Engine Devtools: Running reverse calculations and synchronizing artifacts...")
-    visual_deck = _build_visual_audit_deck()
-    sample_deck = _build_sample_deck(get_template_registry(), load_template_samples())
-    _verify_audit_fixed_point(sample_deck, visual_deck, collect_all_rules())
+    prs, summary = _verify_and_render_visual_deck(sample_deck, visual_deck, all_limits)
     for file_path, content in expected.items():
         if content is None:
             raise FileNotFoundError(f"Required tracked file missing: {file_path}")
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8", newline="\n")
         print(f"[OK] Synchronized: {file_path.resolve()}")
-    prs, summary = generate_presentation(visual_deck)
     deck_path = repo_root / "artifacts" / "visual_check_deck.pptx"
     deck_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(deck_path))

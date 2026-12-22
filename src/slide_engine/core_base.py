@@ -3,42 +3,54 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import KW_ONLY, dataclass, replace
 from itertools import accumulate, pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, cast, final, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self, cast, final, get_args
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
+from pptx.shapes.autoshape import AutoShapeType
 from pptx.util import Inches, Length
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    model_validator,
+)
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from slide_engine._ooxml import (
     OoxmlColor,
     add_text_paragraph,
     apply_native_bullet_xml,
-    apply_table_cell_tc_pr,
+    apply_table_cell_borders,
     configure_font,
     insert_slidenum_field_xml,
     pt_length,
-    purge_slide_shapes,
     reset_notes_text_frame,
     rgb_color,
+    set_fill,
     set_first_slide_number_xml,
-    set_solid_fill,
-    shape_supports_adjustment,
     strip_table_style_id,
+)
+from slide_engine.models import (
+    FiniteFloat,
+    ImmutableSeq,
+    clean_text_lines,
     validate_xml_text,
 )
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
     from pptx.slide import Slide
-    from pptx.text.text import TextFrame
+    from pptx.text.text import Font, TextFrame
 
 __all__ = [
     "BoundingBox",
@@ -50,12 +62,13 @@ __all__ = [
     "TableCell",
     "TableCellStyle",
     "add_clean_slide",
+    "apply_master_font",
     "create_presentation",
     "has_layout_observers",
     "notify_layout",
     "observe_layout",
     "render_standard_frame",
-    "set_first_slide_number",
+    "split_guide_frame",
 ]
 
 
@@ -72,13 +85,13 @@ def _int(value: int, min_val: int = 0) -> int:
     return int(value)
 
 
-def _finite_float(value: float, *, gt_zero: bool = False) -> float:
+def _finite_float(value: float) -> float:
     _require(
         not isinstance(value, bool)
         and isinstance(value, (int, float))
         and math.isfinite(value)
-        and (value > 0.0 if gt_zero else value >= 0.0),
-        f"Expected finite float {'> 0' if gt_zero else '>= 0'}, got {value!r}.",
+        and value >= 0.0,
+        f"Expected finite float >= 0, got {value!r}.",
     )
     return float(value)
 
@@ -135,10 +148,6 @@ class BoundingBox:
     @property
     def right(self) -> Length:
         return Length(self.left + self.width)
-
-    @property
-    def bottom(self) -> Length:
-        return Length(self.top + self.height)
 
     def inset(self, pad_x: Length | tuple[Length, Length], pad_y: Length) -> BoundingBox:
         """Create an inner bounding box reduced by padding, failing fast if padding exceeds bounds."""
@@ -356,43 +365,53 @@ if (
 # ======================================================================
 
 
-@dataclass(frozen=True, slots=True)
+_DATACLASS_CONFIG: Final[ConfigDict] = ConfigDict(
+    extra="forbid",
+    allow_inf_nan=False,
+    strict=True,
+    arbitrary_types_allowed=True,
+)
+
+
+def _check_xml_text_opt(value: str | None) -> str | None:
+    if value is not None:
+        validate_xml_text(value)
+    return value
+
+
+def _check_allowed_font_pt(value: float) -> float:
+    if isinstance(value, bool) or value not in SlideMaster.ALLOWED_FONT_PTS:
+        raise ValueError(f"Forbidden font_pt={value}; use SlideMaster.FONT_PT_*.")
+    return float(value)
+
+
+type _XmlTextOpt = Annotated[str | None, AfterValidator(_check_xml_text_opt)]
+type _AllowedFontPt = Annotated[float, AfterValidator(_check_allowed_font_pt)]
+
+
+@pydantic_dataclass(frozen=True, slots=True, config=_DATACLASS_CONFIG)
 class ParagraphSpec:
     """Specification for an individual paragraph inside a text stack."""
 
-    text: str | None
-    font_pt: float = SlideMaster.FONT_PT_BODY
+    text: _XmlTextOpt
+    font_pt: _AllowedFontPt = SlideMaster.FONT_PT_BODY
     color_key: ColorKey = "text_dark"
     _: KW_ONLY
     bold: bool = False
     bold_lead_in: bool = False
     alignment: PP_ALIGN | None = None
-    space_after_pt: float | None = None
-    max_lines: int | None = None
+    space_after_pt: FiniteFloat | None = Field(default=None, ge=0.0)
+    max_lines: PositiveInt | None = None
     is_heading: bool = False
     is_bullet: bool = False
 
-    def __post_init__(self) -> None:
-        if self.text is not None:
-            _check_type(self.text, str, "text")
-            validate_xml_text(self.text)
-        _check_color(self.color_key)
-        _require(
-            not isinstance(self.font_pt, bool) and self.font_pt in SlideMaster.ALLOWED_FONT_PTS,
-            f"Forbidden font_pt={self.font_pt}; use SlideMaster.FONT_PT_*.",
-        )
-        for flag_name in ("bold", "bold_lead_in", "is_heading", "is_bullet"):
-            _check_type(getattr(self, flag_name), bool, flag_name)
+    @model_validator(mode="after")
+    def _validate_role_exclusivity(self) -> Self:
         _require(
             not (self.is_heading and self.is_bullet),
             "ParagraphSpec cannot set both is_heading and is_bullet.",
         )
-        if self.alignment is not None:
-            _check_type(self.alignment, PP_ALIGN, "alignment")
-        if self.space_after_pt is not None:
-            _finite_float(self.space_after_pt)
-        if self.max_lines is not None:
-            _int(self.max_lines, 1)
+        return self
 
     @property
     def has_content(self) -> bool:
@@ -433,25 +452,17 @@ def has_layout_observers() -> bool:
     return bool(_LAYOUT_OBSERVERS.get())
 
 
-def _check_paragraph_specs(
-    specs: Sequence[ParagraphSpec], *, allow_empty: bool = False
-) -> tuple[ParagraphSpec, ...]:
+def notify_layout(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[ParagraphSpec, ...]:
+    """Validate non-empty specs, extract active paragraphs, and notify layout observers."""
+    _check_type(box, BoundingBox, "box")
     _require(
         isinstance(specs, Sequence) and not isinstance(specs, (str, bytes)),
         f"Invalid specs sequence: {specs!r}.",
     )
-    items = tuple(specs)
-    if not allow_empty:
-        _require(bool(items), "Paragraph stack specs cannot be empty.")
-    for item in items:
+    validated = tuple(specs)
+    _require(bool(validated), "Paragraph stack specs cannot be empty.")
+    for item in validated:
         _check_type(item, ParagraphSpec, "ParagraphSpec")
-    return items
-
-
-def notify_layout(box: BoundingBox, specs: Sequence[ParagraphSpec]) -> tuple[ParagraphSpec, ...]:
-    """Validate non-empty specs, extract active paragraphs, and notify layout observers."""
-    _check_type(box, BoundingBox, "box")
-    validated = _check_paragraph_specs(specs)
     active = tuple(s for s in validated if s.has_content)
     if active:
         for observer in _LAYOUT_OBSERVERS.get():
@@ -467,8 +478,6 @@ def _split_lead_in(text: str) -> tuple[str, str] | None:
     return head + sep, rest
 
 
-_TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
-_INVISIBLE_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\u00ad\u200b\u2060\ufeff]")
 _ZERO_LEN: Final[Length] = Length(0)
 
 
@@ -485,6 +494,17 @@ def _init_text_frame(
     return tf
 
 
+def apply_master_font(
+    font: Font,
+    font_pt: float,
+    color: OoxmlColor,
+    *,
+    bold: bool = False,
+) -> None:
+    """Apply SlideMaster EA/Latin font typefaces, point size, color, and bold weight."""
+    configure_font(font, font_pt, color, typefaces=SlideMaster.FONT_TYPEFACES, bold=bold)
+
+
 def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
     """Enable word wrap and write all styled paragraphs into a TextFrame."""
     tf.word_wrap = True
@@ -492,14 +512,7 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
     for idx, spec in enumerate(specs):
         p = tf.paragraphs[0] if idx == 0 else add_text_paragraph(tf)
         color = SlideMaster.COLORS[spec.color_key]
-        configure_font(
-            p.font,
-            spec.font_pt,
-            color,
-            ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
-            latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
-            bold=spec.bold,
-        )
+        apply_master_font(p.font, spec.font_pt, color, bold=spec.bold)
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         raw_text = spec.text or ""
         lead = _split_lead_in(raw_text) if spec.bold_lead_in and not spec.bold else None
@@ -507,14 +520,7 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
         for text_part, is_bold in runs:
             run = p.add_run()
             run.text = text_part
-            configure_font(
-                run.font,
-                spec.font_pt,
-                color,
-                ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
-                latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
-                bold=is_bold,
-            )
+            apply_master_font(run.font, spec.font_pt, color, bold=is_bold)
         p.alignment = PP_ALIGN.LEFT if spec.alignment is None else spec.alignment
         if (space_after := spec.effective_space_after_pt(is_last=idx == last_idx)) is not None:
             p.space_after = pt_length(space_after)
@@ -534,19 +540,23 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
 _EMU_TOL: Final[int] = 1
 
 
-@dataclass(frozen=True, slots=True)
+def _validate_non_neg_length(value: Any) -> Length:
+    return Length(_int(value))
+
+
+type _NonNegLength = Annotated[Length, BeforeValidator(_validate_non_neg_length)]
+type _PadPair = Annotated[Length | tuple[Length, Length], BeforeValidator(_pad_pair)]
+
+
+@pydantic_dataclass(frozen=True, slots=True, config=_DATACLASS_CONFIG)
 class TableBorderSpec:
     """Visual styling token for an individual OpenXML table cell border."""
 
     color: ColorKey
-    width_pt: float = SlideMaster.BORDER_WIDTH_THIN_PT
-
-    def __post_init__(self) -> None:
-        _check_color(self.color)
-        _finite_float(self.width_pt, gt_zero=True)
+    width_pt: FiniteFloat = Field(default=SlideMaster.BORDER_WIDTH_THIN_PT, gt=0.0)
 
 
-@dataclass(frozen=True, slots=True)
+@pydantic_dataclass(frozen=True, slots=True, config=_DATACLASS_CONFIG)
 class TableCellStyle:
     """Visual styling tokens for an individual native PowerPoint table cell."""
 
@@ -555,19 +565,9 @@ class TableCellStyle:
     border_bottom: TableBorderSpec | None = None
     border_left: TableBorderSpec | None = None
     border_right: TableBorderSpec | None = None
-    pad_x: Length | tuple[Length, Length] = SlideMaster.CARD_PADDING_X
-    pad_y: Length = SlideMaster.CARD_PADDING_Y
+    pad_x: _PadPair = SlideMaster.CARD_PADDING_X
+    pad_y: _NonNegLength = SlideMaster.CARD_PADDING_Y
     vertical_anchor: MSO_ANCHOR = MSO_ANCHOR.MIDDLE
-
-    def __post_init__(self) -> None:
-        if self.bg_color is not None:
-            _check_color(self.bg_color)
-        for edge in ("border_top", "border_bottom", "border_left", "border_right"):
-            if (border := getattr(self, edge)) is not None:
-                _check_type(border, TableBorderSpec, edge)
-        _check_type(self.vertical_anchor, MSO_ANCHOR, "vertical_anchor")
-        object.__setattr__(self, "pad_x", _pad_pair(self.pad_x))
-        object.__setattr__(self, "pad_y", Length(_int(self.pad_y)))
 
     @property
     def pad_lr(self) -> tuple[Length, Length]:
@@ -578,18 +578,13 @@ class TableCellStyle:
 _DEFAULT_TABLE_CELL_STYLE: Final[TableCellStyle] = TableCellStyle()
 
 
-@dataclass(frozen=True, slots=True)
+@pydantic_dataclass(frozen=True, slots=True, config=_DATACLASS_CONFIG)
 class TableCell:
     """Immutable content and style definition for a single native table cell."""
 
-    specs: Sequence[ParagraphSpec] = ()
+    specs: ImmutableSeq[ParagraphSpec] = ()
     style: TableCellStyle = _DEFAULT_TABLE_CELL_STYLE
-    col_span: int = 1
-
-    def __post_init__(self) -> None:
-        _check_type(self.style, TableCellStyle, "style")
-        _int(self.col_span, 1)
-        object.__setattr__(self, "specs", _check_paragraph_specs(self.specs, allow_empty=True))
+    col_span: PositiveInt = 1
 
 
 def _border_pair(spec: TableBorderSpec | None) -> tuple[float, OoxmlColor] | None:
@@ -601,15 +596,14 @@ def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
     cell.margin_left, cell.margin_right = style.pad_lr
     cell.margin_top = cell.margin_bottom = style.pad_y
     cell.vertical_anchor = style.vertical_anchor
-    fill_color = SlideMaster.COLORS[style.bg_color] if style.bg_color is not None else None
-    apply_table_cell_tc_pr(
+    apply_table_cell_borders(
         cell,
         left=_border_pair(style.border_left),
         right=_border_pair(style.border_right),
         top=_border_pair(style.border_top),
         bottom=_border_pair(style.border_bottom),
-        fill_color=fill_color,
     )
+    set_fill(cell.fill, SlideMaster.COLORS[style.bg_color] if style.bg_color is not None else None)
 
 
 def _merge_border(
@@ -725,26 +719,21 @@ def _prepare_table(
 # ======================================================================
 
 
-def create_presentation() -> PresentationType:
+def create_presentation(*, first_slide_number: int | None = None) -> PresentationType:
     """Create a blank 16:9 presentation in memory."""
     prs = Presentation()
     prs.slide_width = SlideMaster.SLIDE_WIDTH
     prs.slide_height = SlideMaster.SLIDE_HEIGHT
+    if first_slide_number is not None:
+        set_first_slide_number_xml(prs, _int(first_slide_number))
     return prs
 
 
 def add_clean_slide(prs: PresentationType) -> Slide:
-    """Append a blank slide and purge default placeholder shapes."""
-    layouts = prs.slide_layouts
-    layout_idx = _DEFAULT_BLANK_LAYOUT_INDEX if len(layouts) > _DEFAULT_BLANK_LAYOUT_INDEX else 0
-    slide: Slide = prs.slides.add_slide(layouts[layout_idx])
-    purge_slide_shapes(slide)
+    """Append a blank slide and verify it has zero default placeholder shapes."""
+    slide: Slide = prs.slides.add_slide(prs.slide_layouts[_DEFAULT_BLANK_LAYOUT_INDEX])
+    _require(len(slide.shapes) == 0, "Blank slide layout must contain zero default shapes.")
     return slide
-
-
-def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
-    """Set the starting slide number attribute (firstSlideNum) on presentation XML."""
-    set_first_slide_number_xml(prs, _int(first_num))
 
 
 # ======================================================================
@@ -766,13 +755,7 @@ class ShapeBuilder:
         p = tf.paragraphs[0]
         p.alignment = PP_ALIGN.RIGHT
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
-        configure_font(
-            p.font,
-            SlideMaster.FONT_PT_CAPTION,
-            SlideMaster.COLORS["text_muted"],
-            ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
-            latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
-        )
+        apply_master_font(p.font, SlideMaster.FONT_PT_CAPTION, SlideMaster.COLORS["text_muted"])
         insert_slidenum_field_xml(p, slide.slide_id)
 
     @staticmethod
@@ -790,13 +773,13 @@ class ShapeBuilder:
         adj = _finite_float(adjustment) if adjustment is not None else None
         if adj is not None:
             _require(
-                adj <= 1.0 and shape_supports_adjustment(shape_type),
+                adj <= 1.0 and bool(AutoShapeType.default_adjustment_values(shape_type)),
                 f"Invalid adjustment {adjustment!r} for {shape_type!r}.",
             )
         shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
         shape.shadow.inherit = False
-        set_solid_fill(shape.fill, SlideMaster.COLORS[bg_color])
-        shape.line.fill.background()
+        set_fill(shape.fill, SlideMaster.COLORS[bg_color])
+        set_fill(shape.line.fill)
         if adj is not None:
             shape.adjustments[0] = adj
 
@@ -859,17 +842,7 @@ class ShapeBuilder:
     @staticmethod
     def set_speaker_notes(slide: Slide, notes: str) -> None:
         """Write styled speaker notes paragraphs to slide's native notesSlide without layout observation."""
-        _require(isinstance(notes, str), "Speaker notes must be a string.")
-        validate_xml_text(notes)
-        lines: list[str] = []
-        for raw_line in notes.splitlines():
-            cleaned = _TAB_RUN_RE.sub(" ", _INVISIBLE_CHAR_RE.sub("", raw_line)).strip()
-            if cleaned:
-                lines.append(cleaned)
-            elif lines and lines[-1]:
-                lines.append("")
-        if lines and not lines[-1]:
-            lines.pop()
+        lines = clean_text_lines(notes, keep_blank_lines=True)
         _require(bool(lines), "Speaker notes must be a non-empty string.")
         tf = reset_notes_text_frame(slide)
         last_idx = len(lines) - 1
@@ -950,3 +923,9 @@ def render_standard_frame(
         row_heights=(SlideMaster.TAKEAWAY_BOX.height,),
     )
     return SlideMaster.TAKEAWAY_CONTENT_BOX
+
+
+def split_guide_frame(box: BoundingBox) -> tuple[BoundingBox, BoundingBox]:
+    """Split a bounding box into an upper visual-guide frame and lower caption box."""
+    _check_type(box, BoundingBox, "box")
+    return box.split_vertical_bottom(SlideMaster.GUIDE_CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP)

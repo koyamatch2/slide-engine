@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, override
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -27,6 +26,7 @@ from slide_engine.models import (
     SafeText,
     StrictModel,
     TemplateSpec,
+    normalize_key,
 )
 
 if TYPE_CHECKING:
@@ -72,6 +72,7 @@ class Core04Payload(BasePayload):
         ),
     )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn when more than one agenda item is marked as current simultaneously."""
         _ = is_split
@@ -95,11 +96,11 @@ class Core04Payload(BasePayload):
         seen_numbers: set[str] = set()
         seen_titles: set[str] = set()
         for item in self.agenda_items:
-            norm_num = unicodedata.normalize("NFKC", item.number).casefold()
+            norm_num = normalize_key(item.number)
             if norm_num in seen_numbers:
                 raise ValueError(f"Duplicate agenda_items.number: {item.number!r}.")
             seen_numbers.add(norm_num)
-            norm_title = unicodedata.normalize("NFKC", item.title).casefold()
+            norm_title = normalize_key(item.title)
             if norm_title in seen_titles:
                 raise ValueError(f"Duplicate agenda_items.title: {item.title!r}.")
             seen_titles.add(norm_title)

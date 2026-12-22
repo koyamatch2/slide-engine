@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, override
 
 from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Inches, Length
@@ -52,6 +52,7 @@ class Core90Payload(BasePayload):
         min_length=2, max_length=3, description="構造化キーメッセージブロック (2〜3項目)"
     )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn when more than one takeaway block is highlighted simultaneously."""
         _ = is_split

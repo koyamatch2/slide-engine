@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, override
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -98,6 +98,7 @@ class Core30Payload(BasePayload):
             subtitle=self.subtitle,
         )
 
+    @override
     def validate_split_payload(self) -> None:
         """Restrict category count in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
@@ -106,6 +107,7 @@ class Core30Payload(BasePayload):
                 f"got {len(self.categories)}."
             )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn when multi-series all-point labels exceed readable density."""
         max_points = MAX_SPLIT_ALL_LABELS_POINTS if is_split else MAX_ALL_LABELS_POINTS

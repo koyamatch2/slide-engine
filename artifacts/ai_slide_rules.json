@@ -2604,9 +2604,6 @@
             ],
             "type": "integer"
           },
-          "FiniteFloat": {
-            "type": "number"
-          },
           "ImmutableSeq_ComboBarSeries__MinLen_min_length_1_": {
             "items": {
               "$ref": "#/$defs/ComboBarSeries"
@@ -2626,8 +2623,8 @@
             "type": "array"
           },
           "NonNegativeFiniteFloat": {
-            "$ref": "#/$defs/FiniteFloat",
-            "ge": 0.0
+            "minimum": 0.0,
+            "type": "number"
           },
           "SafeText": {
             "maxLength": 1000,
@@ -2821,9 +2818,6 @@
             ],
             "type": "integer"
           },
-          "FiniteFloat": {
-            "type": "number"
-          },
           "ImmutableSeq_NonNegativeFiniteFloat__MinLen_min_length_2_": {
             "items": {
               "$ref": "#/$defs/NonNegativeFiniteFloat"
@@ -2843,8 +2837,8 @@
             "type": "array"
           },
           "NonNegativeFiniteFloat": {
-            "$ref": "#/$defs/FiniteFloat",
-            "ge": 0.0
+            "minimum": 0.0,
+            "type": "number"
           },
           "SafeText": {
             "maxLength": 1000,
@@ -3074,9 +3068,6 @@
             ],
             "type": "string"
           },
-          "FiniteFloat": {
-            "type": "number"
-          },
           "ImmutableSeq_CompositionSeries__MinLen_min_length_2_": {
             "items": {
               "$ref": "#/$defs/CompositionSeries"
@@ -3096,8 +3087,8 @@
             "type": "array"
           },
           "NonNegativeFiniteFloat": {
-            "$ref": "#/$defs/FiniteFloat",
-            "ge": 0.0
+            "minimum": 0.0,
+            "type": "number"
           },
           "PercentDecimals": {
             "enum": [

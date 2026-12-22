@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, override
 
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -66,6 +66,7 @@ class Core20Payload(BasePayload):
         description="プロセスステップリスト (2〜5ステップ)",
     )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn on multi-step highlighting or inconsistent sub_heading presence across steps."""
         _ = is_split

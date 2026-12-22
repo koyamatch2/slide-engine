@@ -21,18 +21,20 @@ from typing import (
     get_origin,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 
 from slide_engine.controller import (
-    SPLIT_RATIO_WEIGHTS,
     PresentationDeck,
     SlideDefinition,
     SplitRatio,
     build_dynamic_dispatch_table,
     get_template_registry,
+    natural_sort_key,
+    split_pane_boxes,
 )
 from slide_engine.core_base import (
     BoundingBox,
+    ColorKey,
     ParagraphSpec,
     SlideMaster,
     add_clean_slide,
@@ -43,31 +45,54 @@ from slide_engine.core_base import (
 from slide_engine.models import (
     ASCII_PRINTABLE_PATTERN,
     BasePayload,
+    FiniteFloat,
+    ImmutableSeq,
+    Quota,
+    SafeText,
+    SlideLayoutType,
+    StrictIntLiteral,
+    StrictModel,
     TemplateSpec,
 )
 
 __all__ = [
     "BODY_SAFETY",
+    "CATALOG_KEYS",
+    "EXPANSION_GUIDANCE",
     "HEADING_SAFETY",
+    "RULES_SCHEMA_VERSION",
     "WIDE_EAW_CLASSES",
     "ZERO_WIDTH_CATEGORIES",
+    "CatalogEntry",
+    "ChartTokensContract",
     "DeckAuditResult",
+    "DesignTokensContract",
     "FieldCapacity",
     "FieldLimit",
-    "FieldMeta",
+    "FieldLimitEntry",
+    "FontTokensContract",
+    "FrameBoxEmu",
+    "GuideFrameSet",
+    "GuideFramesEmu",
     "LayoutMode",
     "LintIssue",
-    "WidthUnit",
+    "RulesBundle",
+    "TemplateRuleContract",
+    "WidthModelContract",
     "audit_deck",
     "calculate_template_limits",
     "exceeds_limit",
     "extract_field_metadata",
+    "extract_static_floors",
+    "find_expansion_candidates",
     "measure_text",
     "modes_for_spec",
     "observe_header_limits",
     "pane_box",
     "slide_pane_modes",
+    "strip_field_indices",
     "text_width_em",
+    "validate_rules_bundle",
     "walk_payload_strings",
 ]
 
@@ -89,12 +114,43 @@ _MIN_OVER_FILL_RATIO: Final[float] = 1.01
 _MIN_QUOTA: Final[int] = math.ceil(1 / min(HEADING_SAFETY, BODY_SAFETY))
 _MIN_WRAP_DEDUCT_CAPACITY: Final[int] = 2
 
-_MODE_SPLITS: Final[Mapping[LayoutMode, tuple[tuple[int, int], int] | None]] = MappingProxyType(
+RULES_SCHEMA_VERSION: Final[Literal[2]] = 2
+CATALOG_KEYS: Final[tuple[str, ...]] = (
+    "schema_version",
+    "width_model",
+    "safety_factors",
+    "max_text_len",
+    "max_notes_len",
+    "split_ratios",
+    "writing_principles",
+    "common_frame",
+    "catalog",
+)
+_FIELD_INDEX_RE: Final[re.Pattern[str]] = re.compile(r"\[\d+\]")
+_NUMERIC_ONLY_RE: Final[re.Pattern[str]] = re.compile(r"^[\d.,+\-%〜~¥$€\s/()（）]+$")
+_NARROW_STATIC_FLOOR: Final[int] = 30
+_EXPANSION_RATIO: Final[float] = 1.5
+_LOW_FILL_THRESHOLD: Final[float] = 0.45
+_COMMON_FRAME_FIELDS: Final[frozenset[str]] = frozenset({"title", "lead", "footnote", "takeaway"})
+EXPANSION_GUIDANCE: Final[str] = (
+    f"These non-heading cells have a narrow static floor (<={_NARROW_STATIC_FLOOR} em), "
+    f"expanded >={_EXPANSION_RATIO:g}x in actual geometry, and currently use <{_LOW_FILL_THRESHOLD:.0%} of real-box capacity. "
+    "Keep concise labels and schedule bars brief; optionally enrich descriptive body cells to 1-2 natural lines "
+    "(there is no requirement to fill up to 80%)."
+)
+
+
+def strip_field_indices(field_path: str) -> str:
+    """Remove list index brackets (e.g., '[0]') from an indexed field path."""
+    return _FIELD_INDEX_RE.sub("", field_path)
+
+
+_MODE_SPLITS: Final[Mapping[LayoutMode, tuple[SplitRatio, int] | None]] = MappingProxyType(
     {
         "single": None,
-        "split_wide": (SPLIT_RATIO_WEIGHTS["60:40"], 0),
-        "split_half": (SPLIT_RATIO_WEIGHTS["50:50"], 1),
-        "split_narrow": (SPLIT_RATIO_WEIGHTS["60:40"], 1),
+        "split_wide": ("60:40", 0),
+        "split_half": ("50:50", 1),
+        "split_narrow": ("60:40", 1),
     }
 )
 _SPLIT_PANE_MODES: Final[Mapping[SplitRatio, tuple[LayoutMode, LayoutMode]]] = MappingProxyType(
@@ -133,7 +189,7 @@ def pane_box(
     )
     if (split_cfg := _MODE_SPLITS[layout_mode]) is None:
         return base_box
-    return base_box.split_horizontal_weights(split_cfg[0], SlideMaster.SPLIT_GAP)[split_cfg[1]]
+    return split_pane_boxes(base_box, split_cfg[0])[split_cfg[1]]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -161,8 +217,7 @@ class FieldLimit:
     notes: str = ""
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class FieldCapacity:
+class FieldCapacity(StrictModel):
     """Capacity and fill-ratio feedback for a single text field from pre-flight auditing."""
 
     slide_index: int
@@ -178,8 +233,7 @@ class FieldCapacity:
     status: Literal["ok", "over"]
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class LintIssue:
+class LintIssue(StrictModel):
     """Single non-fatal aesthetic or density lint finding from pre-flight auditing."""
 
     slide_index: int
@@ -189,8 +243,7 @@ class LintIssue:
     message: str
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DeckAuditResult:
+class DeckAuditResult(StrictModel):
     """Complete pre-flight audit result combining capacity telemetry and lint issues."""
 
     fields: tuple[FieldCapacity, ...]
@@ -289,17 +342,19 @@ def extract_field_metadata(model_cls: type[BaseModel], prefix: str = "") -> Mapp
     pfx = f"{prefix}." if prefix else ""
     for name, finfo in model_cls.model_fields.items():
         path = f"{pfx}{name}"
-        extra = finfo.json_schema_extra if isinstance(finfo.json_schema_extra, dict) else {}
+        quotas = [m for m in finfo.metadata if isinstance(m, Quota)]
+        if len(quotas) > 1:
+            raise ValueError(f"Field '{path}' cannot declare multiple Quota markers.")
         leaf, ann_ascii = _unwrap_field_type(finfo.annotation)
         if isinstance(leaf, type) and issubclass(leaf, BaseModel):
-            if "quota" in extra:
-                raise ValueError(f"Sub-model field '{path}' cannot declare 'quota'.")
+            if quotas:
+                raise ValueError(f"Sub-model field '{path}' cannot declare 'Quota'.")
             results.update(extract_field_metadata(leaf, path))
             continue
         is_text = leaf is str
-        if not is_text and "quota" in extra:
-            raise ValueError(f"Non-text field '{path}' cannot declare 'quota'.")
-        raw_q = extra.get("quota")
+        if not is_text and quotas:
+            raise ValueError(f"Non-text field '{path}' cannot declare 'Quota'.")
+        raw_q = quotas[0].min_chars if quotas else None
         if raw_q is not None and (
             isinstance(raw_q, bool) or not isinstance(raw_q, int) or raw_q < _MIN_QUOTA
         ):
@@ -712,3 +767,293 @@ def audit_deck(deck: PresentationDeck) -> DeckAuditResult:
             fields.extend(pane_fields)
             lint_issues.extend(pane_lints)
     return DeckAuditResult(fields=tuple(fields), lint_issues=tuple(lint_issues))
+
+
+class FieldLimitEntry(StrictModel):
+    """Serializable per-field reverse-calculated limit entry in the rules bundle."""
+
+    rec_chars: int = Field(ge=1)
+    unit: WidthUnit
+    font_pt: FiniteFloat = Field(gt=0)
+    is_heading: bool
+    notes: SafeText
+
+
+class CatalogEntry(StrictModel):
+    """Lightweight template catalog entry exposed in progressive disclosure."""
+
+    template_id: SafeText
+    description: SafeText
+    summary_ja: SafeText
+    layout_type: SlideLayoutType
+    renders_header: bool
+    supports_split: bool
+    supports_narrow_pane: bool
+    supports_takeaway: bool
+    uses_chart_rules: bool
+    layout_modes: ImmutableSeq[LayoutMode]
+
+
+class TemplateRuleContract(StrictModel):
+    """Per-template rules, static floor limits, and JSON Schema contract."""
+
+    uses_chart_rules: bool
+    prompt_rules: ImmutableSeq[SafeText]
+    limits: dict[LayoutMode, dict[str, FieldLimitEntry]]
+    payload_schema: dict[str, Any]
+
+
+type HexColor = Annotated[SafeText, Field(pattern=r"^[0-9A-F]{6}$")]
+
+
+class WidthModelContract(StrictModel):
+    """Serializable character-width measurement specification in the rules bundle."""
+
+    full_width_em: FiniteFloat = Field(gt=0)
+    half_width_em: FiniteFloat = Field(gt=0)
+    full_width_eaw: ImmutableSeq[SafeText]
+    zero_width_categories: ImmutableSeq[SafeText]
+    normalization: Literal["NFC"]
+    ascii_only_unit: Literal["char"]
+
+
+class FontTokensContract(StrictModel):
+    """Serializable SlideMaster font tokens in the rules bundle."""
+
+    ea: SafeText
+    latin: SafeText
+    caption_pt: FiniteFloat = Field(gt=0)
+    label_pt: FiniteFloat = Field(gt=0)
+
+
+class ChartTokensContract(StrictModel):
+    """Serializable chart stroke and color tokens in the rules bundle."""
+
+    baseline_color: HexColor
+    baseline_width_pt: FiniteFloat = Field(gt=0)
+    gridline_width_pt: FiniteFloat = Field(gt=0)
+
+
+class FrameBoxEmu(StrictModel):
+    """Serializable bounding box coordinates in EMUs."""
+
+    left: int = Field(ge=0)
+    top: int = Field(ge=0)
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+
+
+class GuideFrameSet(StrictModel):
+    """Guide-frame bounding boxes across supported pane layouts."""
+
+    single: FrameBoxEmu
+    split_wide_left: FrameBoxEmu
+    split_wide_right: FrameBoxEmu
+    split_half_left: FrameBoxEmu
+    split_half_right: FrameBoxEmu
+
+
+class GuideFramesEmu(StrictModel):
+    """Guide-frame bounding boxes with and without the takeaway band."""
+
+    standard: GuideFrameSet
+    with_takeaway: GuideFrameSet
+
+
+class DesignTokensContract(StrictModel):
+    """Serializable universal design tokens in the rules bundle."""
+
+    fonts: FontTokensContract
+    colors: dict[ColorKey, HexColor]
+    chart: ChartTokensContract
+    guide_frames_emu: GuideFramesEmu
+
+
+class RulesBundle(StrictModel):
+    """SSOT contract for build-time generated and runtime consumed ai_slide_rules.json."""
+
+    schema_version: StrictIntLiteral[Literal[2]]
+    width_model: WidthModelContract
+    safety_factors: dict[str, FiniteFloat]
+    max_text_len: int = Field(ge=1)
+    max_notes_len: int = Field(ge=1)
+    split_ratios: ImmutableSeq[SafeText]
+    design_tokens: DesignTokensContract
+    writing_principles: ImmutableSeq[SafeText]
+    chart_prompt_rules: ImmutableSeq[SafeText]
+    common_frame: dict[str, FieldLimitEntry]
+    deck_schema: dict[str, Any]
+    catalog: ImmutableSeq[CatalogEntry]
+    templates: dict[str, TemplateRuleContract]
+
+
+if not set(CATALOG_KEYS) <= set(RulesBundle.model_fields):
+    raise RuntimeError("CATALOG_KEYS contains unknown RulesBundle fields.")
+
+
+def _verify_catalog_entry(entry: CatalogEntry, spec: TemplateSpec) -> None:
+    """Verify a catalog entry matches live TemplateSpec flags and layout modes."""
+    actual = (
+        entry.layout_type,
+        entry.renders_header,
+        entry.supports_split,
+        entry.supports_narrow_pane,
+        entry.supports_takeaway,
+        entry.uses_chart_rules,
+        tuple(entry.layout_modes),
+    )
+    expected = (
+        spec.layout_type,
+        spec.renders_header,
+        spec.supports_split,
+        spec.supports_narrow_pane,
+        spec.supports_takeaway,
+        spec.uses_chart_rules,
+        modes_for_spec(spec),
+    )
+    if actual != expected:
+        raise RuntimeError(f"Rules bundle catalog entry out of sync for '{entry.template_id}'.")
+
+
+def _verify_template_contract(tid: str, spec: TemplateSpec, contract: TemplateRuleContract) -> None:
+    """Verify a single template rules contract matches live TemplateSpec metadata."""
+    if contract.uses_chart_rules is not spec.uses_chart_rules:
+        raise RuntimeError(f"Rules bundle chart flag out of sync for '{tid}'.")
+    expected_modes = list(modes_for_spec(spec))
+    if list(contract.limits) != expected_modes:
+        raise RuntimeError(f"Rules bundle layout modes out of sync for '{tid}'.")
+    expected_fields = {p for p, m in extract_field_metadata(spec.payload_type).items() if m.is_text}
+    for mode in expected_modes:
+        if set(contract.limits[mode]) != expected_fields:
+            raise RuntimeError(f"Rules bundle fields out of sync for '{tid}' ({mode}).")
+
+
+def validate_rules_bundle(data: Any) -> RulesBundle:
+    """Validate rules bundle structure and verify 1-to-1 sync with live template registry."""
+    if isinstance(data, RulesBundle):
+        bundle = data
+    else:
+        try:
+            bundle = (
+                RulesBundle.model_validate_json(data)
+                if isinstance(data, (bytes, bytearray, str))
+                else RulesBundle.model_validate(data)
+            )
+        except ValidationError as exc:
+            raise RuntimeError(f"Invalid rules bundle: {exc}") from exc
+    if set(bundle.common_frame) != _COMMON_FRAME_FIELDS:
+        raise RuntimeError(
+            f"Rules bundle common_frame keys out of sync: {sorted(bundle.common_frame)}."
+        )
+    if set(bundle.design_tokens.colors) != set(SlideMaster.COLORS):
+        raise RuntimeError(
+            f"Rules bundle design_tokens.colors keys out of sync: {sorted(bundle.design_tokens.colors)}."
+        )
+    registry = get_template_registry()
+    if set(bundle.templates) != set(registry):
+        missing = sorted(set(registry) - set(bundle.templates))
+        extra = sorted(set(bundle.templates) - set(registry))
+        raise RuntimeError(
+            f"Rules bundle templates out of sync with registry: missing={missing}, extra={extra}."
+        )
+    expected_order = sorted(registry, key=natural_sort_key)
+    if [c.template_id for c in bundle.catalog] != expected_order:
+        raise RuntimeError("Rules bundle catalog template order out of sync with registry.")
+    for entry in bundle.catalog:
+        _verify_catalog_entry(entry, registry[entry.template_id])
+    for tid, spec in registry.items():
+        _verify_template_contract(tid, spec, bundle.templates[tid])
+    return bundle
+
+
+def extract_static_floors(
+    bundle: RulesBundle,
+) -> Mapping[tuple[str, LayoutMode, str], tuple[int, bool]]:
+    """Build immutable (template_id, layout_mode, field_path) -> (rec_chars, is_heading) lookup."""
+    floors: dict[tuple[str, LayoutMode, str], tuple[int, bool]] = {}
+    for tid, contract in bundle.templates.items():
+        for mode, mode_limits in contract.limits.items():
+            for path, entry in mode_limits.items():
+                floors[(tid, mode, path)] = (entry.rec_chars, entry.is_heading)
+    return MappingProxyType(floors)
+
+
+class ExpansionCandidate(StrictModel):
+    """Low-fill descriptive cell whose narrow static floor expanded >=1.5x in actual layout."""
+
+    slide_index: int
+    pane: Literal["left", "right"]
+    template_id: str
+    layout_mode: LayoutMode
+    field_path: str
+    unit: WidthUnit
+    used: float
+    static_rec_chars: int
+    actual_rec_chars: int
+    headroom: float
+    fill_ratio: float
+
+
+def _collect_leaf_texts(deck: PresentationDeck) -> dict[tuple[int, str, str], str]:
+    """Collect actual leaf text strings keyed by (slide_index, pane, indexed_field_path)."""
+    registry = get_template_registry()
+    leaves: dict[tuple[int, str, str], str] = {}
+    for idx, slide_def in enumerate(deck.slides):
+        panes: list[tuple[str, str, Any]] = [("left", slide_def.template_id, slide_def.payload)]
+        if slide_def.right_template_id is not None and slide_def.right_payload is not None:
+            panes.append(("right", slide_def.right_template_id, slide_def.right_payload))
+        for pane_name, tid, payload in panes:
+            metas = extract_field_metadata(registry[tid].payload_type)
+
+            def _record(_sp: str, ip: str, val: str, si: int = idx, pn: str = pane_name) -> str:
+                leaves[(si, pn, ip)] = val
+                return val
+
+            walk_payload_strings(payload, metas, _record)
+    return leaves
+
+
+def find_expansion_candidates(
+    deck: PresentationDeck,
+    fields: Sequence[FieldCapacity],
+    static_floors: Mapping[tuple[str, LayoutMode, str], tuple[int, bool]],
+) -> tuple[ExpansionCandidate, ...]:
+    """Identify low-fill descriptive cells whose narrow static floor expanded >=1.5x in actual layout."""
+    leaf_texts = _collect_leaf_texts(deck)
+    candidates: list[ExpansionCandidate] = []
+    for cap in fields:
+        if cap.pane == "frame":
+            continue
+        if cap.status != "ok" or cap.unit != "em" or cap.fill_ratio >= _LOW_FILL_THRESHOLD:
+            continue
+        floor_entry = static_floors.get(
+            (cap.template_id, cap.layout_mode, strip_field_indices(cap.field_path))
+        )
+        if floor_entry is None:
+            continue
+        static_rec, is_heading = floor_entry
+        if (
+            is_heading
+            or static_rec > _NARROW_STATIC_FLOOR
+            or cap.rec_chars < static_rec * _EXPANSION_RATIO
+        ):
+            continue
+        leaf_text = leaf_texts.get((cap.slide_index, cap.pane, cap.field_path))
+        if leaf_text is None or _NUMERIC_ONLY_RE.fullmatch(leaf_text):
+            continue
+        candidates.append(
+            ExpansionCandidate(
+                slide_index=cap.slide_index,
+                pane=cap.pane,
+                template_id=cap.template_id,
+                layout_mode=cap.layout_mode,
+                field_path=cap.field_path,
+                unit=cap.unit,
+                used=cap.used,
+                static_rec_chars=static_rec,
+                actual_rec_chars=cap.rec_chars,
+                headroom=cap.headroom,
+                fill_ratio=cap.fill_ratio,
+            )
+        )
+    return tuple(candidates)

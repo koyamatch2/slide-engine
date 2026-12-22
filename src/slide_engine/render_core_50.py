@@ -21,6 +21,7 @@ from slide_engine.core_base import (
     TableBorderSpec,
     TableCell,
     TableCellStyle,
+    split_guide_frame,
 )
 from slide_engine.models import BasePayload, SafeText, TemplateSpec
 
@@ -72,9 +73,7 @@ WIP_CELL_STYLE: Final[TableCellStyle] = TableCellStyle(
 def render_core_50(slide: Slide, payload: Core50Payload, box: BoundingBox) -> None:
     """Render visual guide frame for manual screenshot/diagram paste."""
     if payload.caption:
-        frame_box, caption_box = box.split_vertical_bottom(
-            SlideMaster.GUIDE_CAPTION_HEIGHT, SlideMaster.FOOTNOTE_GAP
-        )
+        frame_box, caption_box = split_guide_frame(box)
     else:
         frame_box = box
         caption_box = None

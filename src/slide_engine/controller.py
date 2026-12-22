@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import importlib
 import inspect
+import io
+import json
 import re
+import sys
 import time
 import traceback
 from collections.abc import Callable, Iterable, Mapping
@@ -23,6 +26,7 @@ from typing import (
     Self,
     TypedDict,
     cast,
+    override,
 )
 
 from pptx.slide import Slide
@@ -44,7 +48,6 @@ from slide_engine.core_base import (
     add_clean_slide,
     create_presentation,
     render_standard_frame,
-    set_first_slide_number,
 )
 from slide_engine.models import (
     BasePayload,
@@ -65,18 +68,20 @@ __all__ = [
     "DeckGenerationSummary",
     "InputSizeError",
     "PresentationDeck",
-    "RenderFunction",
     "SlideDefinition",
     "SplitRatio",
     "StrictArgumentParser",
     "build_dynamic_dispatch_table",
     "discover_core_files",
+    "emit_stderr_json",
     "format_deck_load_error",
     "format_engine_error",
     "generate_presentation",
     "get_template_registry",
     "load_deck_bounded",
     "natural_sort_key",
+    "serialize_presentation_bytes",
+    "split_pane_boxes",
 ]
 
 type RenderFunction = Callable[[Slide, BasePayload, BoundingBox], None]
@@ -88,6 +93,20 @@ _MAX_SLIDES_PER_DECK: Final[int] = 100
 SPLIT_RATIO_WEIGHTS: Final[Mapping[SplitRatio, tuple[int, int]]] = MappingProxyType(
     {"50:50": (1, 1), "60:40": (3, 2), "40:60": (2, 3)}
 )
+
+
+def split_pane_boxes(
+    body_box: BoundingBox, ratio: SplitRatio = "50:50"
+) -> tuple[BoundingBox, BoundingBox]:
+    """Split a body bounding box horizontally into left and right panes."""
+    if not isinstance(body_box, BoundingBox):
+        raise ValueError(f"Invalid body_box: {body_box!r}.")
+    if ratio not in SPLIT_RATIO_WEIGHTS:
+        raise ValueError(f"Unsupported split ratio: {ratio!r}.")
+    left_box, right_box = body_box.split_horizontal_weights(
+        SPLIT_RATIO_WEIGHTS[ratio], SlideMaster.SPLIT_GAP
+    )
+    return left_box, right_box
 
 
 class InputSizeError(ValueError):
@@ -105,8 +124,22 @@ class CliUsageError(Exception):
 class StrictArgumentParser(argparse.ArgumentParser):
     """ArgumentParser subclass routing parse errors to CliUsageError instead of exit code 2."""
 
+    @override
     def error(self, message: str) -> NoReturn:
         raise CliUsageError(message)
+
+
+def emit_stderr_json(payload: Mapping[str, Any]) -> None:
+    """Emit a single-line JSON telemetry event to stderr."""
+    sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stderr.flush()
+
+
+def serialize_presentation_bytes(prs: PresentationType) -> bytes:
+    """Serialize an in-memory Presentation to raw .pptx bytes."""
+    buffer = io.BytesIO()
+    prs.save(buffer)
+    return buffer.getvalue()
 
 
 def format_engine_error(
@@ -415,10 +448,9 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
     """Generate a PowerPoint presentation deck from validated specification."""
     start_time = time.perf_counter()
     registry, dispatch = _load_plugins()
-    prs = create_presentation()
     # Cover slide occupies page 0 so the first content slide starts at page 1.
-    if registry[deck.slides[0].template_id].layout_type == "cover":
-        set_first_slide_number(prs, 0)
+    first_num = 0 if registry[deck.slides[0].template_id].layout_type == "cover" else None
+    prs = create_presentation(first_slide_number=first_num)
 
     for s in deck.slides:
         slide = add_clean_slide(prs)
@@ -433,9 +465,7 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
         if s.right_template_id is None or s.right_payload is None:
             dispatch[s.template_id](slide, s.payload, body_box)
         else:
-            left_box, right_box = body_box.split_horizontal_weights(
-                SPLIT_RATIO_WEIGHTS[s.split_ratio or "50:50"], SlideMaster.SPLIT_GAP
-            )
+            left_box, right_box = split_pane_boxes(body_box, s.split_ratio or "50:50")
             dispatch[s.template_id](slide, s.payload, left_box)
             dispatch[s.right_template_id](slide, s.right_payload, right_box)
         if s.notes is not None:

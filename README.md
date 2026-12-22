@@ -19,7 +19,7 @@
 1. **第1層 SSOT (`_ooxml.py`, `core_base.py`, `core_charts.py`, `models.py`, `render_core_*.py`)**:
    OpenXML 低レベル操作の腐敗防止層（`_ooxml.py`）、`SlideMaster`・図形・表プリミティブ（`core_base.py`）、6種ネイティブチャート描画サブシステム（`core_charts.py`）、プラグイン基底契約（`models.py`）、および各テンプレート定義（`render_core_*.py`）を一元管理します。
 2. **第2層 Build-time 逆算・Pre-flight 監査 (`audit.py`, `devtools.py`, `examples/core_*.json`)**:
-   純粋インメモリ監査モジュール（`audit.py`）が実寸枠と固定フォントサイズから安全率（見出し90%・本文/セル80%）適用後の上限文字数（`rec_chars`）を逆算し、`devtools.py` が `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` カタログ・目視確認用スライド（`artifacts/visual_check_deck.pptx`、Git 未追跡）を一括同期します。また `audit_deck` / `devtools --audit` により実枠容量・Tier 2 審美/密度 Lint の非破壊監査を提供します。
+   純粋インメモリ監査モジュール（`audit.py`）が実寸枠と固定フォントサイズから安全率（見出し90%・本文/セル80%）適用後の上限文字数（`rec_chars`）を逆算し、`devtools.py` が `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` カタログ・目視確認用スライド（`artifacts/visual_check_deck.pptx`、Git 未追跡）を一括同期します。また `audit_deck` / `audit_and_render` により実枠容量・Tier 2 審美/密度 Lint の非破壊監査を提供します。
 3. **第3層 上流 LLM・プレイブック (`AI_SLIDE_RULES.md`, `slide-engine-mcp`, `.agents/skills/`)**:
    生成AIは `artifacts/AI_SLIDE_RULES.md`・`ai_slide_rules.json` または公式 MCP Server（`slide-engine-mcp`）の段階的開示ツールを参照し、上限文字数内に要約した構造化 JSON を生成します（リポジトリ同梱の `.agents/skills/` には上流スライド構成プレイブックと出力後 Visual QA 補助手順を収録）。
 4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`, `mcp_server.py`)**:
@@ -54,7 +54,7 @@ slide-engine/
 │   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec)
 │   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・プラグイン探索/統合レジストリ (discover_core_files / get_template_registry)・描画オーケストレーター
 │   ├── audit.py                  # [SDK] 純粋インメモリ実枠容量計算・加重幅計測 (text_width_em)・Pre-flight 監査 (audit_deck / FieldCapacity / LintIssue)
-│   ├── devtools.py               # [Build-time] サンプル包絡検証・AIルール/サンプルJSON/READMEカタログ一括同期・監査不動点検証・`--audit` CLI
+│   ├── devtools.py               # [Build-time] サンプル包絡検証・AIルール/サンプルJSON/READMEカタログ一括同期・監査不動点検証
 │   ├── mcp_server.py             # [Agent/MCP] 公式 MCP Server (`slide-engine-mcp`, オプション `[mcp]` 依存): 段階的スキーマ配信＆実枠監査・確定出力
 │   └── render_core_*.py          # [SSOT] 標準テンプレートプラグイン群 (動的ディスカバリ対象)
 ├── tests/
@@ -140,15 +140,7 @@ pytest -o pythonpath= .agents/ -v
 }
 ```
 
-生成されたJSONは、本番レンダリング前に `devtools --audit`（または Python SDK の `slide_engine.audit_deck`）で実寸フレームに対する非破壊レイアウト監査を行えます（Run-time は文字数超過や審美・密度規律を素通し描画する一方、監査では全テキストフィールドの実枠容量 `rec_chars`・使用量 `used`・残余 `headroom`・充填率 `fill_ratio`・判定 `status`・計測単位 `unit` [`em`/`char`] を `fields`、審美・密度警告を `lint_issues` として単一行 JSON で返却。超過のみ出力したい場合は `--over-only` を併用可能。全項目枠内かつ警告ゼロなら Exit `0`、超過・警告・引数不正・入力サイズ超過・スキーマ不正なら Exit `1`、エンジン障害なら Exit `2`、I/O エラーなら Exit `3`）。
-
-```bash
-# ファイル指定での Pre-flight 監査（全フィールドの容量・充填率を出力）
-python -m slide_engine.devtools --audit examples/sample_deck.json
-
-# STDIN パイプでの Pre-flight 監査（エージェント自己修正ループ向け・超過項目のみ出力）
-cat draft_deck.json | python -m slide_engine.devtools --audit - --over-only
-```
+生成されたJSONは、本番レンダリング前に公式 MCP サーバー（`audit_and_render`）または Python SDK（`slide_engine.audit_deck`）で実寸フレームに対する非破壊レイアウト監査を行えます（Run-time は文字数超過や審美・密度規律を素通し描画する一方、監査では全テキストフィールドの実枠容量 `rec_chars`・使用量 `used`・残余 `headroom`・充填率 `fill_ratio`・判定 `status`・計測単位 `unit` [`em`/`char`] を `fields`、審美・密度警告を `lint_issues` として返却します）。
 
 ### Step 2: CLI / Docker による `.pptx` ファイルの生成
 

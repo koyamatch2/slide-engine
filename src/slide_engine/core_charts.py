@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import math
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
 
 from pptx.chart.plot import BarPlot
 from pptx.chart.series import BarSeries, LineSeries
 from pptx.enum.chart import (
+    XL_AXIS_CROSSES,
     XL_CHART_TYPE,
     XL_LABEL_POSITION,
     XL_LEGEND_POSITION,
@@ -22,20 +22,25 @@ from pptx.enum.chart import (
 )
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
+from pydantic import (
+    AfterValidator,
+    ConfigDict,
+    NonNegativeInt,
+    StringConstraints,
+    model_validator,
+)
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from slide_engine._ooxml import (
     OoxmlColor,
     build_chart_data,
-    configure_d_lbl_xml,
-    configure_font,
     disable_point_invert_if_negative,
-    pin_category_axis_crosses_max,
     rgb_color,
-    set_bar_plot_overlap,
+    set_d_lbls_fill_xml,
+    set_fill,
     set_line_style,
-    set_solid_fill,
     split_combo_bar_line_chart,
-    validate_xml_text,
+    style_point_d_lbl_xml,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -43,8 +48,17 @@ from slide_engine.core_base import (
     ParagraphSpec,
     ShapeBuilder,
     SlideMaster,
+    apply_master_font,
     has_layout_observers,
     notify_layout,
+)
+from slide_engine.models import (
+    MAX_TEXT_LEN,
+    SafeText,
+    StrictIntLiteral,
+    normalize_key,
+    validate_unit_text,
+    validate_xml_text,
 )
 
 if TYPE_CHECKING:
@@ -74,10 +88,6 @@ __all__ = [
 type DataLabelMode = Literal["all", "highlight_only", "endpoints", "none"]
 type ComboDataLabelMode = Literal["line_all", "line_endpoints"]
 type DecimalPlaces = Literal[0, 1, 2]
-
-_DATA_LABEL_MODES: Final[tuple[str, ...]] = get_args(DataLabelMode.__value__)
-_COMBO_DATA_LABEL_MODES: Final[tuple[str, ...]] = get_args(ComboDataLabelMode.__value__)
-_DECIMAL_PLACES: Final[tuple[int, ...]] = get_args(DecimalPlaces.__value__)
 
 # ======================================================================
 # Palette & Typography
@@ -232,7 +242,6 @@ _CHART_HBAR_CAT_WIDTH_RATIO: Final[float] = 0.25
 _CHART_LEGEND_WIDTH_RATIO: Final[float] = 0.90
 _CHART_LEGEND_ITEM_OVERHEAD: Final[Length] = Inches(0.320)
 _CHART_SUBTITLE_UNIT_GAP: Final[Length] = Inches(0.080)
-_UNIT_FORBIDDEN_PARENS: Final[frozenset[str]] = frozenset("()（）")
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,42 +254,17 @@ class _UnitHeaderSpec:
     bold: bool = False
 
 
-def _norm_key(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).strip().casefold()
-
-
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
 
 
-def _validate_optional_text(owner: str, field_name: str, value: str | None) -> None:
-    if value is not None:
-        _require(
-            isinstance(value, str) and bool(value.strip()),
-            f"{owner} {field_name} must be a non-empty string when specified, got {value!r}.",
-        )
-        validate_xml_text(value)
-
-
-def _validate_unit_text(owner: str, field_name: str, value: str) -> None:
-    _require(
-        isinstance(value, str) and bool(value.strip()),
-        f"{owner} {field_name} must be a non-empty string, got {value!r}.",
-    )
-    validate_xml_text(value)
-    _require(
-        not any(ch in _UNIT_FORBIDDEN_PARENS for ch in value),
-        f"{owner} {field_name} must not contain parentheses '()' or '（）', got {value!r}.",
-    )
-
-
-def _validate_decimal_places(decimal_places: DecimalPlaces | None) -> None:
-    _require(
-        decimal_places is None
-        or (not isinstance(decimal_places, bool) and decimal_places in _DECIMAL_PLACES),
-        f"decimal_places must be None, {', '.join(str(d) for d in _DECIMAL_PLACES[:-1])}, or {_DECIMAL_PLACES[-1]}, got {decimal_places!r}.",
-    )
+_CHART_DATACLASS_CONFIG: Final[ConfigDict] = ConfigDict(
+    extra="forbid",
+    allow_inf_nan=False,
+    strict=True,
+    arbitrary_types_allowed=True,
+)
 
 
 def _chart_color(color: ColorKey | OoxmlColor) -> OoxmlColor:
@@ -298,73 +282,49 @@ def _chart_font(
     size_pt: float = SlideMaster.FONT_PT_CAPTION,
     bold: bool = False,
 ) -> None:
-    configure_font(
-        font,
-        size_pt,
-        _chart_color(color),
-        ea_typeface=SlideMaster.FONT_FAMILY_PRIMARY,
-        latin_typeface=SlideMaster.FONT_FAMILY_SECONDARY,
-        bold=bold,
-    )
+    apply_master_font(font, size_pt, _chart_color(color), bold=bold)
 
 
-@dataclass(frozen=True, slots=True)
+type _ChartUnit = Annotated[
+    str, StringConstraints(max_length=MAX_TEXT_LEN), AfterValidator(validate_unit_text)
+]
+
+
+@pydantic_dataclass(frozen=True, slots=True, config=_CHART_DATACLASS_CONFIG)
 class ChartStyle:
     """Visual styling tokens for native OpenXML charts."""
 
     data_label_mode: DataLabelMode = "all"
-    highlight_series_index: int | None = None
-    highlight_category_index: int | None = None
-    decimal_places: DecimalPlaces | None = None
-    unit: str | None = None
-    subtitle: str | None = None
+    highlight_series_index: NonNegativeInt | None = None
+    highlight_category_index: NonNegativeInt | None = None
+    decimal_places: StrictIntLiteral[DecimalPlaces] | None = None
+    unit: _ChartUnit | None = None
+    subtitle: SafeText | None = None
 
-    def __post_init__(self) -> None:
-        _require(
-            self.data_label_mode in _DATA_LABEL_MODES,
-            f"data_label_mode must be one of {sorted(_DATA_LABEL_MODES)}, got {self.data_label_mode!r}.",
-        )
-        _validate_optional_text("ChartStyle", "subtitle", self.subtitle)
-        if self.unit is not None:
-            _validate_unit_text("ChartStyle", "unit", self.unit)
+    @model_validator(mode="after")
+    def _validate_highlight_mode(self) -> Self:
         _require(
             self.highlight_series_index is None or self.highlight_category_index is None,
             "Cannot specify both highlight_series_index and highlight_category_index.",
         )
-        for idx in (self.highlight_series_index, self.highlight_category_index):
-            if idx is not None:
-                _require(
-                    not isinstance(idx, bool) and isinstance(idx, int) and idx >= 0,
-                    f"Highlight index must be an int >= 0, got {idx!r}.",
-                )
         _require(
             self.data_label_mode != "highlight_only"
             or self.highlight_series_index is not None
             or self.highlight_category_index is not None,
             "data_label_mode='highlight_only' requires highlight_series_index or highlight_category_index.",
         )
-        _validate_decimal_places(self.decimal_places)
+        return self
 
 
-@dataclass(frozen=True, slots=True)
+@pydantic_dataclass(frozen=True, slots=True, config=_CHART_DATACLASS_CONFIG)
 class ComboChartStyle:
     """Visual styling tokens for native OpenXML dual-axis bar+line combo charts."""
 
-    unit: str
-    secondary_unit: str
+    unit: _ChartUnit
+    secondary_unit: _ChartUnit
     data_label_mode: ComboDataLabelMode = "line_endpoints"
-    line_decimal_places: DecimalPlaces | None = None
-    subtitle: str | None = None
-
-    def __post_init__(self) -> None:
-        _validate_unit_text("ComboChartStyle", "unit", self.unit)
-        _validate_unit_text("ComboChartStyle", "secondary_unit", self.secondary_unit)
-        _validate_optional_text("ComboChartStyle", "subtitle", self.subtitle)
-        _require(
-            self.data_label_mode in _COMBO_DATA_LABEL_MODES,
-            f"data_label_mode must be one of {sorted(_COMBO_DATA_LABEL_MODES)}, got {self.data_label_mode!r}.",
-        )
-        _validate_decimal_places(self.line_decimal_places)
+    line_decimal_places: StrictIntLiteral[DecimalPlaces] | None = None
+    subtitle: SafeText | None = None
 
 
 def _resolve_chart_series_colors(series_count: int, style: ChartStyle) -> tuple[OoxmlColor, ...]:
@@ -408,8 +368,11 @@ def resolve_label_decimals(
     decimal_places: DecimalPlaces | None,
 ) -> int:
     """Resolve deterministic decimal places for data labels."""
-    _validate_decimal_places(decimal_places)
     if decimal_places is not None:
+        _require(
+            not isinstance(decimal_places, bool) and decimal_places in _CHART_GENERAL_FORMATS,
+            f"decimal_places must be None or one of {sorted(_CHART_GENERAL_FORMATS)}, got {decimal_places!r}.",
+        )
         return decimal_places
     _require(
         all(
@@ -469,7 +432,6 @@ def _style_category_axis(
         )
     if profile.horizontal_bar:
         cat_axis.reverse_order = True
-        pin_category_axis_crosses_max(cat_axis)
 
 
 def _style_value_axis_ticks_and_grid(
@@ -484,7 +446,7 @@ def _style_value_axis_ticks_and_grid(
     val_axis.tick_labels.number_format = axis_number_format
     val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
     _chart_font(val_axis.tick_labels.font, color_key)
-    val_axis.format.line.fill.background()
+    set_fill(val_axis.format.line.fill)
     val_axis.has_major_gridlines = show_gridlines
     if show_gridlines:
         set_line_style(
@@ -504,6 +466,8 @@ def _style_value_axis(
     axis_number_format: str,
 ) -> None:
     """Pin value axis bounds/crossing, hide when redundant, or style visible gridlines."""
+    if profile.horizontal_bar:
+        val_axis.crosses = XL_AXIS_CROSSES.MAXIMUM
     if profile.zero_baseline:
         if min_val >= 0.0:
             val_axis.minimum_scale = 0.0
@@ -535,12 +499,12 @@ def _style_bar_plot_geometry(
     cat_count = len(plot.categories)
     if is_stacked:
         plot.gap_width = _STACKED_GAP_BY_CATS.get(cat_count, _CHART_MULTI_GAP_WIDTH)
-        set_bar_plot_overlap(plot, _CHART_STACKED_OVERLAP)
+        plot.overlap = _CHART_STACKED_OVERLAP
     elif series_count == 1:
         plot.gap_width = single_gap_by_cats.get(cat_count, _CHART_SINGLE_GAP_WIDTH)
     else:
         plot.gap_width = _CHART_MULTI_GAP_WIDTH
-        set_bar_plot_overlap(plot, _CHART_CLUSTER_OVERLAP)
+        plot.overlap = _CHART_CLUSTER_OVERLAP
 
 
 def _configure_top_legend(chart: Chart) -> None:
@@ -566,7 +530,7 @@ def _style_line_series_appearance(
     series.marker.style = XL_MARKER_STYLE.CIRCLE
     series.marker.size = marker_size
     set_line_style(series.format.line, color, line_w)
-    set_solid_fill(series.marker.format.fill, color)
+    set_fill(series.marker.format.fill, color)
     border_color = SlideMaster.COLORS["bg_white"] if marker_halo else color
     border_w = (
         SlideMaster.BORDER_WIDTH_HIGHLIGHT_PT
@@ -579,7 +543,7 @@ def _style_line_series_appearance(
 def _style_bar_series_fill(series: Any, color: OoxmlColor) -> None:
     if isinstance(series, BarSeries):
         series.invert_if_negative = False
-    set_solid_fill(series.format.fill, color)
+    set_fill(series.format.fill, color)
 
 
 def _style_chart_series(
@@ -611,7 +575,7 @@ def _style_chart_series(
             )
         elif style.highlight_category_index is not None:
             pt = series.points[style.highlight_category_index]
-            set_solid_fill(pt.format.fill, SlideMaster.COLORS["accent"])
+            set_fill(pt.format.fill, SlideMaster.COLORS["accent"])
             disable_point_invert_if_negative(series, style.highlight_category_index)
 
 
@@ -626,11 +590,10 @@ def _style_point_data_label(
 ) -> None:
     """Style a single chart data-point label with explicit format, value flag, and optional white fill."""
     pt_dl.position = label_pos
-    configure_d_lbl_xml(
+    style_point_d_lbl_xml(
         pt_dl,
-        number_format=number_format,
+        number_format,
         fill_color=SlideMaster.COLORS["bg_white"] if white_bg else None,
-        show_val=True,
     )
     _chart_font(pt_dl.font, fg_key, size_pt=SlideMaster.FONT_PT_LABEL, bold=bold)
 
@@ -651,7 +614,7 @@ def _apply_series_data_labels(
     dl.number_format = number_format
     _chart_font(dl.font, fg_key, size_pt=SlideMaster.FONT_PT_LABEL, bold=bold)
     if white_bg:
-        configure_d_lbl_xml(dl, fill_color=SlideMaster.COLORS["bg_white"])
+        set_d_lbls_fill_xml(dl, SlideMaster.COLORS["bg_white"])
 
 
 def _resolve_label_fg_key(
@@ -873,11 +836,11 @@ def _validate_categories_and_series(
         "All chart series values must be finite numbers.",
     )
     _require(
-        len({_norm_key(c) for c in categories}) == len(categories),
+        len({normalize_key(c) for c in categories}) == len(categories),
         "Chart categories must be unique.",
     )
     _require(
-        len({_norm_key(name) for name, _ in series}) == len(series),
+        len({normalize_key(name) for name, _ in series}) == len(series),
         "Chart series names must be unique.",
     )
 
@@ -944,10 +907,8 @@ def validate_combo_chart_inputs(
     categories: Sequence[str],
     bar_series: Sequence[tuple[str, Sequence[float]]],
     line_series: tuple[str, Sequence[float]],
-    style: ComboChartStyle,
 ) -> None:
     """Validate dual-axis combo chart dimensions, series counts, and label constraints fail-fast."""
-    _ = style
     _require(
         1 <= len(bar_series) <= MAX_COMBO_BAR_SERIES,
         f"Combo bar_series count must be between 1 and {MAX_COMBO_BAR_SERIES}, got {len(bar_series)}.",
@@ -1234,7 +1195,7 @@ def add_combo_chart(
     style: ComboChartStyle,
 ) -> None:
     """Add styled native OpenXML dual-axis bar+line combo chart and notify label observers."""
-    validate_combo_chart_inputs(categories, bar_series, line_series, style)
+    validate_combo_chart_inputs(categories, bar_series, line_series)
     line_name, line_vals_seq = line_series
     series_names = [*(name for name, _ in bar_series), line_name]
     cat_w, ser_w = _resolve_chart_label_widths(

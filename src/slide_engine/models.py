@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import (
@@ -26,17 +28,25 @@ __all__ = [
     "BasePayload",
     "FiniteFloat",
     "ImmutableSeq",
+    "NonNegativeFiniteFloat",
     "NotesText",
+    "Quota",
     "SafeText",
     "SlideLayoutType",
     "StrictIntLiteral",
     "StrictModel",
     "TemplateSpec",
     "UnitText",
+    "clean_text_lines",
+    "normalize_key",
+    "validate_unit_text",
+    "validate_xml_text",
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
-_UNIT_TEXT_PATTERN: Final[str] = r"^[^()（）]+$"
+_UNIT_FORBIDDEN_CHARS: Final[str] = "()（）"
+_UNIT_TEXT_PATTERN: Final[str] = f"^[^{_UNIT_FORBIDDEN_CHARS}]+$"
+_UNIT_FORBIDDEN_SET: Final[frozenset[str]] = frozenset(_UNIT_FORBIDDEN_CHARS)
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVISIBLE_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\u00ad\u200b\u2060\ufeff]")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
@@ -51,11 +61,33 @@ _NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
 _NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
 
 
-def _clean_text_lines(value: str, *, max_raw_len: int, keep_blank_lines: bool = False) -> list[str]:
-    if len(value) > max_raw_len:
-        raise ValueError(f"Raw text exceeds maximum allowed length of {max_raw_len} characters.")
-    if _INVALID_XML_CHAR_RE.search(value):
+def validate_xml_text(text: str) -> None:
+    """Fail fast when text is not str or contains characters forbidden in XML 1.0."""
+    if not isinstance(text, str):
+        raise ValueError(f"Expected str, got {type(text).__name__}.")
+    if _INVALID_XML_CHAR_RE.search(text):
         raise ValueError("Text contains characters forbidden in XML 1.0.")
+
+
+def clean_text_lines(
+    value: str,
+    *,
+    max_raw_len: int | None = None,
+    keep_blank_lines: bool = False,
+) -> tuple[str, ...]:
+    """Validate XML 1.0 safety and normalize invisible chars, tabs, and blank lines into clean lines."""
+    if not isinstance(value, str):
+        raise ValueError(f"Expected str, got {type(value).__name__}.")
+    if not isinstance(keep_blank_lines, bool):
+        raise ValueError(f"keep_blank_lines must be a bool, got {keep_blank_lines!r}.")
+    if max_raw_len is not None:
+        if isinstance(max_raw_len, bool) or not isinstance(max_raw_len, int) or max_raw_len < 1:
+            raise ValueError(f"max_raw_len must be an int >= 1, got {max_raw_len!r}.")
+        if len(value) > max_raw_len:
+            raise ValueError(
+                f"Raw text exceeds maximum allowed length of {max_raw_len} characters."
+            )
+    validate_xml_text(value)
     lines: list[str] = []
     for line in value.splitlines():
         cleaned = _TAB_RUN_RE.sub(" ", _INVISIBLE_CHAR_RE.sub("", line)).strip()
@@ -65,13 +97,13 @@ def _clean_text_lines(value: str, *, max_raw_len: int, keep_blank_lines: bool = 
             lines.append("")
     if lines and not lines[-1]:
         lines.pop()
-    return lines
+    return tuple(lines)
 
 
 def _normalize_line_breaks(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    parts = _clean_text_lines(value, max_raw_len=MAX_TEXT_LEN * _MAX_RAW_LEN_MULTIPLIER)
+    parts = clean_text_lines(value, max_raw_len=MAX_TEXT_LEN * _MAX_RAW_LEN_MULTIPLIER)
     if not parts:
         return ""
     merged = [parts[0]]
@@ -92,10 +124,29 @@ def _normalize_notes(value: Any) -> Any:
     if not isinstance(value, str):
         return value
     return "\n".join(
-        _clean_text_lines(
+        clean_text_lines(
             value, max_raw_len=MAX_NOTES_LEN * _MAX_RAW_LEN_MULTIPLIER, keep_blank_lines=True
         )
     )
+
+
+def validate_unit_text(value: str) -> str:
+    """Validate non-empty single-line XML-safe unit string without parentheses."""
+    if not isinstance(value, str):
+        raise ValueError("Unit text must be a non-empty string.")
+    lines = clean_text_lines(value)
+    if not lines:
+        raise ValueError("Unit text must be a non-empty string.")
+    if len(lines) > 1 or "\n" in value or "\r" in value:
+        raise ValueError("Unit text must be a single-line string.")
+    if any(ch in _UNIT_FORBIDDEN_SET for ch in value):
+        raise ValueError("Unit text must not contain parentheses '()' or '（）'.")
+    return value
+
+
+def normalize_key(text: str) -> str:
+    """Normalize text for duplicate/equality checks using NFKC, stripping, and casefolding."""
+    return unicodedata.normalize("NFKC", text).strip().casefold()
 
 
 def _require_list_or_tuple(value: Any) -> Any:
@@ -110,13 +161,11 @@ def _reject_bool(value: Any) -> Any:
     return value
 
 
-def _coerce_strict_int_to_float(value: Any) -> Any:
-    if type(value) is not int:
-        return value
-    try:
-        return float(value)
-    except OverflowError as exc:
-        raise ValueError("Integer exceeds finite float range.") from exc
+@dataclass(frozen=True, slots=True)
+class Quota:
+    """Build-time minimum character-capacity metadata for annotated payload fields."""
+
+    min_chars: int
 
 
 type ImmutableSeq[T] = Annotated[
@@ -148,7 +197,7 @@ type AsciiText = Annotated[
 ]
 type UnitText = Annotated[
     SafeText,
-    StringConstraints(pattern=_UNIT_TEXT_PATTERN),
+    AfterValidator(validate_unit_text),
     WithJsonSchema(
         {
             "type": "string",
@@ -158,11 +207,8 @@ type UnitText = Annotated[
         }
     ),
 ]
-type FiniteFloat = Annotated[
-    _PydanticFiniteFloat,
-    Field(strict=True),
-    BeforeValidator(_coerce_strict_int_to_float),
-]
+type FiniteFloat = Annotated[_PydanticFiniteFloat, Field(strict=True)]
+type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 # Pydantic V2 strict=True still allows bool for int Literals because bool subclasses int (True == 1).
 type StrictIntLiteral[T: int] = Annotated[T, BeforeValidator(_reject_bool)]
 type SlideLayoutType = Literal["cover", "section", "body"]

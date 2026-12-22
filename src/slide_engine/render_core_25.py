@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from itertools import pairwise
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, override
 
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Length
@@ -139,6 +139,7 @@ class Core25Payload(BasePayload):
                 seen_periods.add(ms.period)
         return self
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn when highlight_legend is set without any highlighted roadmap item."""
         _ = is_split

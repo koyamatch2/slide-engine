@@ -7,32 +7,26 @@ and proper operating system exit codes (0: Success, 1: Validation Error, 2: Engi
 from __future__ import annotations
 
 import argparse
-import io
-import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from slide_engine.controller import (
     CliUsageError,
     PresentationDeck,
     StrictArgumentParser,
+    emit_stderr_json,
     format_deck_load_error,
     format_engine_error,
     generate_presentation,
     load_deck_bounded,
+    serialize_presentation_bytes,
 )
 
 if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
 
 __all__ = ["main"]
-
-
-def _emit_telemetry(payload: dict[str, Any]) -> None:
-    """Emit a single-line JSON telemetry event to stderr."""
-    sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stderr.flush()
 
 
 def _parse_args() -> argparse.Namespace:
@@ -64,9 +58,7 @@ def _load_deck(input_file: Path | None) -> PresentationDeck:
 
 def _save_presentation(prs: PresentationType, output_file: Path | None) -> None:
     """Save the Presentation to a file or stream to stdout buffer."""
-    buffer = io.BytesIO()
-    prs.save(buffer)
-    pptx_bytes = buffer.getvalue()
+    pptx_bytes = serialize_presentation_bytes(prs)
     if output_file is not None:
         with output_file.open("wb") as fh:
             fh.write(pptx_bytes)
@@ -80,27 +72,27 @@ def _run() -> int:
     try:
         args = _parse_args()
     except CliUsageError as exc:
-        _emit_telemetry({"event": "cli_usage_error", "message": str(exc)})
+        emit_stderr_json({"event": "cli_usage_error", "message": str(exc)})
         return 1
 
     try:
         deck = _load_deck(args.input_file)
     except Exception as exc:
         code, payload = format_deck_load_error(exc, include_stage=True, include_traceback=True)
-        _emit_telemetry(payload)
+        emit_stderr_json(payload)
         return code
 
     try:
         prs, summary = generate_presentation(deck)
     except Exception as exc:
         code, payload = format_engine_error(exc, include_traceback=True)
-        _emit_telemetry(payload)
+        emit_stderr_json(payload)
         return code
 
     try:
         _save_presentation(prs, args.output_file)
     except OSError as exc:
-        _emit_telemetry(
+        emit_stderr_json(
             {
                 "event": "io_error",
                 "stage": "output",
@@ -111,10 +103,10 @@ def _run() -> int:
         return 3
     except Exception as exc:
         code, payload = format_engine_error(exc, include_traceback=True)
-        _emit_telemetry(payload)
+        emit_stderr_json(payload)
         return code
 
-    _emit_telemetry(dict(summary))
+    emit_stderr_json(summary)
     return 0
 
 

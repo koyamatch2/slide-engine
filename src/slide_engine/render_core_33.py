@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import unicodedata
-from typing import TYPE_CHECKING, Annotated, Final, Self
+from typing import TYPE_CHECKING, Final, Self, override
 
 from pydantic import Field, model_validator
 
@@ -18,13 +17,14 @@ from slide_engine.core_charts import (
 )
 from slide_engine.models import (
     BasePayload,
-    FiniteFloat,
     ImmutableSeq,
+    NonNegativeFiniteFloat,
     SafeText,
     StrictIntLiteral,
     StrictModel,
     TemplateSpec,
     UnitText,
+    normalize_key,
 )
 
 if TYPE_CHECKING:
@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 MIN_CATEGORIES: Final[int] = 3
 MAX_CATEGORIES: Final[int] = 8
 MAX_SPLIT_CATEGORIES: Final[int] = 5
-
-type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 
 
 class ComboBarSeries(StrictModel):
@@ -103,6 +101,7 @@ class Core33Payload(BasePayload):
             subtitle=self.subtitle,
         )
 
+    @override
     def validate_split_payload(self) -> None:
         """Restrict category count in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
@@ -111,12 +110,13 @@ class Core33Payload(BasePayload):
                 f"got {len(self.categories)}."
             )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn on duplicate dual-axis units or multi-bar line_all label density."""
         _ = is_split
         issues: list[str] = []
-        norm_left = unicodedata.normalize("NFKC", self.unit).strip().casefold()
-        norm_right = unicodedata.normalize("NFKC", self.secondary_unit).strip().casefold()
+        norm_left = normalize_key(self.unit)
+        norm_right = normalize_key(self.secondary_unit)
         if norm_left == norm_right:
             issues.append(
                 f"Combo chart unit and secondary_unit should differ, got {self.unit!r} and {self.secondary_unit!r}."
@@ -134,7 +134,6 @@ class Core33Payload(BasePayload):
             self.categories,
             [(s.name, s.values) for s in self.bar_series],
             (self.line_series.name, self.line_series.values),
-            self.build_combo_style(),
         )
         return self
 

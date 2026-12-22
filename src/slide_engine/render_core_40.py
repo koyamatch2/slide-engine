@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Annotated, Final, override
 
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Length
@@ -21,7 +21,14 @@ from slide_engine.core_base import (
     TableCell,
     TableCellStyle,
 )
-from slide_engine.models import BasePayload, ImmutableSeq, SafeText, StrictModel, TemplateSpec
+from slide_engine.models import (
+    BasePayload,
+    ImmutableSeq,
+    Quota,
+    SafeText,
+    StrictModel,
+    TemplateSpec,
+)
 
 if TYPE_CHECKING:
     from pptx.slide import Slide
@@ -36,10 +43,9 @@ class MatrixQuadrant(StrictModel):
     points: ImmutableSeq[SafeText] = Field(
         min_length=1, max_length=3, description="象限の箇条書きポイント (1〜3点)"
     )
-    badge: SafeText | None = Field(
+    badge: Annotated[SafeText | None, Quota(5)] = Field(
         default=None,
         description="象限識別バッジ (P0等・設定する場合は全4象限で統一必須)",
-        json_schema_extra={"quota": 5},
     )
     is_highlighted: bool = Field(
         default=False,
@@ -77,6 +83,7 @@ class Core40Payload(BasePayload):
     bottom_left: MatrixQuadrant = Field(description="左下象限データ")
     bottom_right: MatrixQuadrant = Field(description="右下象限データ")
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn on multi-quadrant highlighting or inconsistent quadrant badge usage."""
         _ = is_split

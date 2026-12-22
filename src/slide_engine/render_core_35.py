@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
+from typing import TYPE_CHECKING, Final, Literal, Self, override
 
 from pptx.enum.chart import XL_CHART_TYPE
 from pydantic import Field, NonNegativeInt, model_validator
@@ -17,8 +17,8 @@ from slide_engine.core_charts import (
 )
 from slide_engine.models import (
     BasePayload,
-    FiniteFloat,
     ImmutableSeq,
+    NonNegativeFiniteFloat,
     SafeText,
     StrictIntLiteral,
     StrictModel,
@@ -33,8 +33,6 @@ MIN_CATEGORIES: Final[int] = 2
 MAX_CATEGORIES: Final[int] = 6
 MAX_SPLIT_CATEGORIES: Final[int] = 4
 MIN_SERIES: Final[int] = 2
-
-type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 
 
 class CompositionSeries(StrictModel):
@@ -89,6 +87,7 @@ class Core35Payload(BasePayload):
             subtitle=self.subtitle,
         )
 
+    @override
     def validate_split_payload(self) -> None:
         """Restrict category count in split panes."""
         if len(self.categories) > MAX_SPLIT_CATEGORIES:
@@ -97,6 +96,7 @@ class Core35Payload(BasePayload):
                 f"categories, got {len(self.categories)}."
             )
 
+    @override
     def lint_payload(self, *, is_split: bool = False) -> tuple[str, ...]:
         """Warn on middle-series highlight or dense 1-decimal split-pane all-labels."""
         issues: list[str] = []
