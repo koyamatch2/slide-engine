@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import groupby, pairwise
-from typing import Annotated, Any, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -15,7 +15,9 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictInt,
     StringConstraints,
+    TypeAdapter,
     model_validator,
     validate_call,
 )
@@ -43,15 +45,16 @@ __all__ = [
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
-_UNIT_FORBIDDEN_CHARS: Final[str] = "()（）"
-_UNIT_TEXT_PATTERN: Final[str] = f"^[^{_UNIT_FORBIDDEN_CHARS}]+$"
+_XML_LINE_BREAKS: Final[str] = r"\r\n\x85\u2028\u2029"
+_UNIT_TEXT_PATTERN: Final[str] = rf"^[^()（）{_XML_LINE_BREAKS}]+$"
+_LINE_BREAK_RE: Final[re.Pattern[str]] = re.compile(rf"[{_XML_LINE_BREAKS}]")
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVISIBLE_TRANS: Final[dict[int, int | None]] = str.maketrans("", "", "\u00ad\u200b\u2060\ufeff")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
 _STRICT_CALL_CONFIG: Final[ConfigDict] = ConfigDict(strict=True)
-
+_VALIDATE_STRICT_INT: Final[Callable[[object], int]] = TypeAdapter(StrictInt).validate_python
 
 MAX_TEXT_LEN: Final[int] = 1000
 MAX_NOTES_LEN: Final[int] = 4000
@@ -60,44 +63,37 @@ _NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
 _NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
 
 
-@validate_call(config=_STRICT_CALL_CONFIG)
-def validate_xml_text(text: str) -> None:
-    """Fail fast when text is not str or contains characters forbidden in XML 1.0."""
+def _check_xml_chars(text: str) -> None:
     if _INVALID_XML_CHAR_RE.search(text):
         raise ValueError("Text contains characters forbidden in XML 1.0.")
 
 
-def _check_raw_str(value: str, max_len: int) -> str:
-    raw_cap = max_len * _MAX_RAW_LEN_MULTIPLIER
-    if len(value) > raw_cap:
-        raise ValueError(f"Raw text exceeds maximum allowed length of {raw_cap} characters.")
-    validate_xml_text(value)
-    return value
+def _sanitize_inline(text: str) -> str:
+    _check_xml_chars(text)
+    return _TAB_RUN_RE.sub(" ", text.translate(_INVISIBLE_TRANS))
 
 
-def _clean_lines(value: str, *, keep_blank_lines: bool) -> tuple[str, ...]:
-    cleaned = _TAB_RUN_RE.sub(" ", value.translate(_INVISIBLE_TRANS))
-    if not keep_blank_lines:
-        return tuple(s for line in cleaned.splitlines() if (s := line.strip()))
-    blocks = [
-        tuple(grp)
+@validate_call(config=_STRICT_CALL_CONFIG)
+def validate_xml_text(text: str) -> None:
+    """Fail fast when text is not str or contains characters forbidden in XML 1.0."""
+    _check_xml_chars(text)
+
+
+def _format_notes_paragraphs(cleaned: str) -> str:
+    return "\n\n".join(
+        "\n".join(grp)
         for has_text, grp in groupby((line.strip() for line in cleaned.splitlines()), key=bool)
         if has_text
-    ]
-    if not blocks:
-        return ()
-    result: list[str] = list(blocks[0])
-    for blk in blocks[1:]:
-        result.append("")
-        result.extend(blk)
-    return tuple(result)
+    )
 
 
 @validate_call(config=_STRICT_CALL_CONFIG)
 def clean_text_lines(value: str, *, keep_blank_lines: bool = False) -> tuple[str, ...]:
     """Validate XML 1.0 safety and normalize invisible chars, tabs, and blank lines into clean lines."""
-    validate_xml_text(value)
-    return _clean_lines(value, keep_blank_lines=keep_blank_lines)
+    cleaned = _sanitize_inline(value)
+    if keep_blank_lines:
+        return tuple(_format_notes_paragraphs(cleaned).splitlines())
+    return tuple(s for line in cleaned.splitlines() if (s := line.strip()))
 
 
 def _needs_ascii_space(prev_ch: str, next_ch: str) -> bool:
@@ -109,10 +105,8 @@ def _needs_ascii_space(prev_ch: str, next_ch: str) -> bool:
     )
 
 
-def _normalize_single_line(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    parts = _clean_lines(_check_raw_str(value, MAX_TEXT_LEN), keep_blank_lines=False)
+def _format_single_line(cleaned: str) -> str:
+    parts = [s for line in cleaned.splitlines() if (s := line.strip())]
     if not parts:
         return ""
     return parts[0] + "".join(
@@ -120,32 +114,37 @@ def _normalize_single_line(value: Any) -> Any:
     )
 
 
-def _normalize_notes(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    return "\n".join(_clean_lines(_check_raw_str(value, MAX_NOTES_LEN), keep_blank_lines=True))
-
-
-def _normalize_unit(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    _check_raw_str(value, MAX_TEXT_LEN)
-    if value.splitlines() != value.splitlines(keepends=True):
+def _format_unit_line(cleaned: str) -> str:
+    if _LINE_BREAK_RE.search(cleaned):
         raise ValueError("Unit text must be a single-line string.")
-    parts = _clean_lines(value, keep_blank_lines=False)
-    return parts[0] if parts else ""
+    return cleaned.strip()
+
+
+def _text_validator(
+    formatter: Callable[[str], str], *, max_len: int = MAX_TEXT_LEN
+) -> BeforeValidator:
+    raw_cap = max_len * _MAX_RAW_LEN_MULTIPLIER
+
+    def _validate(value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        if len(value) > raw_cap:
+            raise ValueError(f"Raw text exceeds maximum allowed length of {raw_cap} characters.")
+        return formatter(_sanitize_inline(value))
+
+    return BeforeValidator(_validate)
+
+
+def _text_constraints(
+    *, max_len: int = MAX_TEXT_LEN, pattern: str | None = None
+) -> StringConstraints:
+    return StringConstraints(strict=True, min_length=1, max_length=max_len, pattern=pattern)
 
 
 @validate_call(config=_STRICT_CALL_CONFIG)
 def normalize_key(text: str) -> str:
     """Normalize text for duplicate/equality checks using NFKC, stripping, and casefolding."""
     return unicodedata.normalize("NFKC", text).strip().casefold()
-
-
-def _require_strict_int(value: Any) -> Any:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("Expected strict integer (bool and float are not allowed).")
-    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,40 +155,26 @@ class Quota:
 
 
 type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
-type SafeText = Annotated[
-    str,
-    StringConstraints(strict=True, min_length=1, max_length=MAX_TEXT_LEN),
-    BeforeValidator(_normalize_single_line),
-]
+type SafeText = Annotated[str, _text_constraints(), _text_validator(_format_single_line)]
 type NotesText = Annotated[
     str,
-    StringConstraints(strict=True, min_length=1, max_length=MAX_NOTES_LEN),
-    BeforeValidator(_normalize_notes),
+    _text_constraints(max_len=MAX_NOTES_LEN),
+    _text_validator(_format_notes_paragraphs, max_len=MAX_NOTES_LEN),
 ]
 type AsciiText = Annotated[
     str,
-    StringConstraints(
-        strict=True,
-        min_length=1,
-        max_length=MAX_TEXT_LEN,
-        pattern=ASCII_PRINTABLE_PATTERN,
-    ),
-    BeforeValidator(_normalize_single_line),
+    _text_constraints(pattern=ASCII_PRINTABLE_PATTERN),
+    _text_validator(_format_single_line),
 ]
 type UnitText = Annotated[
     str,
-    StringConstraints(
-        strict=True,
-        min_length=1,
-        max_length=MAX_TEXT_LEN,
-        pattern=_UNIT_TEXT_PATTERN,
-    ),
-    BeforeValidator(_normalize_unit),
+    _text_constraints(pattern=_UNIT_TEXT_PATTERN),
+    _text_validator(_format_unit_line),
 ]
 type FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 # Pydantic V2 strict=True still allows bool for int Literals because bool subclasses int (True == 1).
-type StrictIntLiteral[T: int] = Annotated[T, BeforeValidator(_require_strict_int)]
+type StrictIntLiteral[T: int] = Annotated[T, BeforeValidator(_VALIDATE_STRICT_INT)]
 type SlideLayoutType = Literal["cover", "section", "body"]
 
 
