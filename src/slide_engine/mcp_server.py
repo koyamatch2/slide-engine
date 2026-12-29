@@ -42,16 +42,9 @@ from slide_engine.controller import (
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
 
-__all__ = [
-    "MAX_CONTRACT_TEMPLATES",
-    "audit_and_render",
-    "create_mcp_server",
-    "get_slide_catalog",
-    "get_template_contracts",
-    "main",
-]
+__all__ = ["main"]
 
-MAX_CONTRACT_TEMPLATES: Final[int] = 10
+_MAX_CONTRACT_TEMPLATES: Final[int] = 10
 
 _BUNDLED_RULES_NAME: Final[str] = "_rules_bundle.json"
 _SERVER_INSTRUCTIONS: Final[str] = (
@@ -110,7 +103,7 @@ def get_slide_catalog() -> dict[str, Any]:
 
 
 def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
-    """Return deck schema, rules, and payload contracts for 1..MAX_CONTRACT_TEMPLATES templates."""
+    """Return deck schema, rules, and payload contracts for 1.._MAX_CONTRACT_TEMPLATES templates."""
     if (
         isinstance(template_ids, (str, bytes))
         or not isinstance(template_ids, Sequence)
@@ -143,14 +136,14 @@ def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
             "unknown_template_ids": unknown,
             "message": f"Unknown template_id(s): {', '.join(unknown)}.",
         }
-    if len(unique_ids) > MAX_CONTRACT_TEMPLATES:
+    if len(unique_ids) > _MAX_CONTRACT_TEMPLATES:
         return {
             "status": "error",
             "event": "too_many_templates",
-            "max_templates": MAX_CONTRACT_TEMPLATES,
+            "max_templates": _MAX_CONTRACT_TEMPLATES,
             "requested_count": len(unique_ids),
             "message": (
-                f"Requested {len(unique_ids)} templates; maximum per call is {MAX_CONTRACT_TEMPLATES}. "
+                f"Requested {len(unique_ids)} templates; maximum per call is {_MAX_CONTRACT_TEMPLATES}. "
                 "Select only the templates needed for the current deck."
             ),
         }

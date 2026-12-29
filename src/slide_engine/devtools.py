@@ -79,12 +79,7 @@ from slide_engine.models import (
     TemplateSpec,
 )
 
-__all__ = [
-    "TemplateSamples",
-    "collect_all_rules",
-    "load_template_samples",
-    "main",
-]
+__all__ = ["main"]
 
 _SPEC_SUMMARY_START: Final[str] = "<!-- BEGIN_SPEC_SUMMARY -->"
 _SPEC_SUMMARY_END: Final[str] = "<!-- END_SPEC_SUMMARY -->"

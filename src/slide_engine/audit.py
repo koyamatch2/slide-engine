@@ -88,7 +88,6 @@ __all__ = [
     "measure_text",
     "modes_for_spec",
     "observe_header_limits",
-    "pane_box",
     "slide_pane_modes",
     "strip_field_indices",
     "text_width_em",
@@ -178,7 +177,7 @@ def modes_for_spec(spec: TemplateSpec) -> tuple[LayoutMode, ...]:
     return ("single", "split_wide", "split_half")
 
 
-def pane_box(
+def _pane_box(
     spec: TemplateSpec, layout_mode: LayoutMode, *, with_takeaway: bool = False
 ) -> BoundingBox:
     """Return the canonical bounding box for a template and layout mode."""
@@ -601,7 +600,7 @@ def calculate_template_limits(
         raise ValueError(f"Template '{template_id}' does not support layout mode '{layout_mode}'.")
     if with_takeaway and not resolved_spec.supports_takeaway:
         raise ValueError(f"Template '{template_id}' does not support takeaway band.")
-    box = pane_box(resolved_spec, layout_mode, with_takeaway=with_takeaway)
+    box = _pane_box(resolved_spec, layout_mode, with_takeaway=with_takeaway)
     base_obj = (
         raw_payload
         if isinstance(raw_payload, resolved_spec.payload_type)
@@ -738,7 +737,7 @@ def audit_deck(deck: PresentationDeck) -> DeckAuditResult:
                     "left",
                     slide_def.template_id,
                     left_mode,
-                    pane_box(registry[slide_def.template_id], left_mode, with_takeaway=has_tk),
+                    _pane_box(registry[slide_def.template_id], left_mode, with_takeaway=has_tk),
                 ),
                 slide_def.payload,
             )
@@ -755,7 +754,7 @@ def audit_deck(deck: PresentationDeck) -> DeckAuditResult:
                         "right",
                         slide_def.right_template_id,
                         right_mode,
-                        pane_box(
+                        _pane_box(
                             registry[slide_def.right_template_id], right_mode, with_takeaway=has_tk
                         ),
                     ),

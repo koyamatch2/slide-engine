@@ -22,19 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final, NoReturn
 
-__all__ = [
-    "DEFAULT_TIMEOUT",
-    "DEFAULT_WIDTH",
-    "EXIT_IO_ERROR",
-    "EXIT_OK",
-    "EXIT_POWERPOINT_ERROR",
-    "EXIT_VALIDATION_ERROR",
-    "MAX_WIDTH",
-    "MIN_WIDTH",
-    "SlideExportError",
-    "export_slides_to_png",
-    "main",
-]
+__all__ = ["main"]
 
 EXIT_OK: Final[int] = 0
 EXIT_VALIDATION_ERROR: Final[int] = 1

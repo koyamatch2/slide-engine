@@ -26,15 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, NoReturn
 
-__all__ = [
-    "EXIT_IO_ERROR",
-    "EXIT_OK",
-    "EXIT_RUNTIME_ERROR",
-    "EXIT_VALIDATION_ERROR",
-    "BridgeSyncError",
-    "sync_or_check_bridge_template",
-    "main",
-]
+__all__ = ["main"]
 
 EXIT_OK: Final[int] = 0
 EXIT_VALIDATION_ERROR: Final[int] = 1
