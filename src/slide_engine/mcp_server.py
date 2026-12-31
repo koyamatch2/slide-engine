@@ -9,21 +9,15 @@ Exposes three progressive-disclosure and closed-loop tools over stdio transport:
 from __future__ import annotations
 
 import importlib.resources
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Sequence
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
 from slide_engine.audit import (
-    CATALOG_KEYS,
-    EXPANSION_GUIDANCE,
     DeckAuditResult,
-    LayoutMode,
-    RulesBundle,
     audit_deck,
-    extract_static_floors,
-    find_expansion_candidates,
-    validate_rules_bundle,
 )
 from slide_engine.controller import (
     MAX_INPUT_BYTES,
@@ -46,13 +40,27 @@ __all__ = ["main"]
 
 _MAX_CONTRACT_TEMPLATES: Final[int] = 10
 
+_CATALOG_KEYS: Final[tuple[str, ...]] = (
+    "schema_version",
+    "width_model",
+    "safety_factors",
+    "max_text_len",
+    "max_notes_len",
+    "split_ratios",
+    "writing_principles",
+    "common_frame",
+    "catalog",
+)
+_REQUIRED_BUNDLE_KEYS: Final[frozenset[str]] = frozenset(
+    {*_CATALOG_KEYS, "templates", "deck_schema", "chart_prompt_rules"}
+)
 _BUNDLED_RULES_NAME: Final[str] = "_rules_bundle.json"
 _SERVER_INSTRUCTIONS: Final[str] = (
     "Slide Engine MCP workflow: "
     "(1) Call get_slide_catalog to choose 3-5 templates and confirm deck grammar. "
     "(2) Call get_template_contracts with only the chosen template_ids (max 10) to load exact schemas and floor limits. "
     "(3) Call audit_and_render with the deck JSON object and optional output_path (.pptx) to inspect real-box capacities "
-    "(over_budget_fields, lint_issues, expansion_candidates), refine text in 1-2 turns, and write the final .pptx."
+    "(over_budget_fields, lint_issues), refine text in 1-2 turns, and write the final .pptx."
 )
 _LIMITS_NOTE: Final[str] = (
     "limits[*].rec_chars are worst-case static floors (max columns/items, shortest period span). "
@@ -62,8 +70,8 @@ _LIMITS_NOTE: Final[str] = (
 
 
 @cache
-def _load_rules_bundle_cached() -> RulesBundle:
-    """Read, validate, and cache immutable build-time rules bundle."""
+def _load_rules_bundle_cached() -> dict[str, Any]:
+    """Read, validate minimal shape, and cache build-time rules bundle."""
     raw_bytes: bytes | None = None
     bundled = importlib.resources.files("slide_engine").joinpath(_BUNDLED_RULES_NAME)
     if bundled.is_file():
@@ -77,13 +85,14 @@ def _load_rules_bundle_cached() -> RulesBundle:
         raise FileNotFoundError(
             "Slide Engine rules bundle not found. Run 'python -m slide_engine.devtools' or reinstall package."
         )
-    return validate_rules_bundle(raw_bytes)
-
-
-@cache
-def _load_static_floors() -> Mapping[tuple[str, LayoutMode, str], tuple[int, bool]]:
-    """Build cached (template_id, layout_mode, field_path) -> (rec_chars, is_heading) lookup."""
-    return extract_static_floors(_load_rules_bundle_cached())
+    data = json.loads(raw_bytes.decode("utf-8"))
+    if (
+        not isinstance(data, dict)
+        or not (data.keys() >= _REQUIRED_BUNDLE_KEYS)
+        or not isinstance(data["templates"], dict)
+    ):
+        raise RuntimeError("Invalid Slide Engine rules bundle.")
+    return data
 
 
 def get_slide_catalog() -> dict[str, Any]:
@@ -93,10 +102,9 @@ def get_slide_catalog() -> dict[str, Any]:
     except Exception as exc:
         _code, err = format_engine_error(exc)
         return {**err, "status": "error"}
-    dumped = rules.model_dump(mode="json", include=set(CATALOG_KEYS))
     payload: dict[str, Any] = {
         "status": "ok",
-        **{key: dumped[key] for key in CATALOG_KEYS},
+        **{key: rules[key] for key in _CATALOG_KEYS},
     }
     payload["workflow_hint"] = _SERVER_INSTRUCTIONS
     return payload
@@ -126,7 +134,7 @@ def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
     except Exception as exc:
         _code, err = format_engine_error(exc)
         return {**err, "status": "error"}
-    all_templates = rules.templates
+    all_templates: dict[str, Any] = rules["templates"]
     unique_ids = list(dict.fromkeys(template_ids))
     unknown = [tid for tid in unique_ids if tid not in all_templates]
     if unknown:
@@ -148,18 +156,17 @@ def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
             ),
         }
     ordered = sorted(unique_ids, key=natural_sort_key)
-    selected = {tid: all_templates[tid].model_dump(mode="json") for tid in ordered}
-    shared = rules.model_dump(mode="json", include={"deck_schema", "common_frame"})
+    selected = {tid: all_templates[tid] for tid in ordered}
     response: dict[str, Any] = {
         "status": "ok",
         "template_ids": ordered,
-        "deck_schema": shared["deck_schema"],
-        "common_frame": shared["common_frame"],
+        "deck_schema": rules["deck_schema"],
+        "common_frame": rules["common_frame"],
         "limits_note": _LIMITS_NOTE,
         "templates": selected,
     }
-    if any(all_templates[tid].uses_chart_rules for tid in ordered):
-        response["chart_prompt_rules"] = list(rules.chart_prompt_rules)
+    if any(all_templates[tid]["uses_chart_rules"] for tid in ordered):
+        response["chart_prompt_rules"] = list(rules["chart_prompt_rules"])
     return response
 
 
@@ -241,7 +248,6 @@ def _parse_deck_input(
 def _build_audit_report(
     deck: PresentationDeck,
     result: DeckAuditResult,
-    static_floors: Mapping[tuple[str, LayoutMode, str], tuple[int, bool]],
     *,
     include_all_fields: bool,
 ) -> dict[str, Any]:
@@ -251,7 +257,6 @@ def _build_audit_report(
         for f in result.fields
         if f.status == "over"
     ]
-    expansion = find_expansion_candidates(deck, result.fields, static_floors)
     report: dict[str, Any] = {
         "event": "deck_audit_and_render",
         "status": result.status,
@@ -261,11 +266,8 @@ def _build_audit_report(
         "lint_issue_count": result.lint_issue_count,
         "over_budget_fields": over_fields,
         "lint_issues": [issue.model_dump() for issue in result.lint_issues],
-        "expansion_candidates": [c.model_dump() for c in expansion],
         "rendered": False,
     }
-    if expansion:
-        report["expansion_guidance"] = EXPANSION_GUIDANCE
     if include_all_fields:
         report["fields"] = [f.model_dump() for f in result.fields]
     return report
@@ -311,15 +313,12 @@ def audit_and_render(
     assert validated_deck is not None
 
     try:
-        static_floors = _load_static_floors()
         result = audit_deck(validated_deck)
     except Exception as exc:
         _code, payload = format_engine_error(exc)
         return {**payload, "status": "error", "rendered": False}
 
-    report = _build_audit_report(
-        validated_deck, result, static_floors, include_all_fields=include_all_fields
-    )
+    report = _build_audit_report(validated_deck, result, include_all_fields=include_all_fields)
     if resolved_output is None:
         if not result.is_ok:
             report["next_action"] = _build_next_action(result, gated_output=False)

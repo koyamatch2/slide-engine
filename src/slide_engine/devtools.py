@@ -17,24 +17,12 @@ from pydantic import BaseModel, ValidationError
 from slide_engine.audit import (
     BODY_SAFETY,
     HEADING_SAFETY,
-    RULES_SCHEMA_VERSION,
     WIDE_EAW_CLASSES,
     ZERO_WIDTH_CATEGORIES,
-    CatalogEntry,
-    ChartTokensContract,
     DeckAuditResult,
-    DesignTokensContract,
     FieldCapacity,
     FieldLimit,
-    FieldLimitEntry,
-    FontTokensContract,
-    FrameBoxEmu,
-    GuideFramesEmu,
-    GuideFrameSet,
     LayoutMode,
-    RulesBundle,
-    TemplateRuleContract,
-    WidthModelContract,
     audit_deck,
     calculate_template_limits,
     exceeds_limit,
@@ -45,7 +33,6 @@ from slide_engine.audit import (
     slide_pane_modes,
     strip_field_indices,
     text_width_em,
-    validate_rules_bundle,
     walk_payload_strings,
 )
 from slide_engine.controller import (
@@ -81,6 +68,7 @@ from slide_engine.models import (
 
 __all__ = ["main"]
 
+_RULES_SCHEMA_VERSION: Final[int] = 2
 _SPEC_SUMMARY_START: Final[str] = "<!-- BEGIN_SPEC_SUMMARY -->"
 _SPEC_SUMMARY_END: Final[str] = "<!-- END_SPEC_SUMMARY -->"
 _CATALOG_START: Final[str] = "<!-- BEGIN_TEMPLATE_CATALOG -->"
@@ -436,7 +424,7 @@ def collect_all_rules() -> tuple[FieldLimit, ...]:
     registry = get_template_registry()
     samples = load_template_samples()
     prs = create_presentation()
-    all_limits = list(observe_header_limits(prs).values())
+    all_limits = list(observe_header_limits().values())
     for tid in sorted(registry, key=natural_sort_key):
         spec = registry[tid]
         sample_set = samples[tid]
@@ -843,60 +831,60 @@ def _build_deck_schema(ordered_tids: Sequence[str]) -> dict[str, Any]:
     return schema
 
 
-def _limit_entry(lim: FieldLimit) -> FieldLimitEntry:
-    return FieldLimitEntry(
-        rec_chars=lim.rec_chars,
-        unit=lim.unit,
-        font_pt=lim.font_pt,
-        is_heading=lim.is_heading,
-        notes=lim.notes,
-    )
+def _limit_entry(lim: FieldLimit) -> dict[str, Any]:
+    return {
+        "rec_chars": lim.rec_chars,
+        "unit": lim.unit,
+        "font_pt": lim.font_pt,
+        "is_heading": lim.is_heading,
+        "notes": lim.notes,
+    }
 
 
-def _guide_frame_geometry(box: BoundingBox) -> FrameBoxEmu:
+def _guide_frame_geometry(box: BoundingBox) -> dict[str, int]:
     """Return canonical visual-guide frame coordinates (excluding caption) in EMUs."""
     frame_box, _ = split_guide_frame(box)
-    return FrameBoxEmu(
-        left=int(frame_box.left),
-        top=int(frame_box.top),
-        width=int(frame_box.width),
-        height=int(frame_box.height),
-    )
+    return {
+        "left": int(frame_box.left),
+        "top": int(frame_box.top),
+        "width": int(frame_box.width),
+        "height": int(frame_box.height),
+    }
 
 
-def _build_guide_frame_set(base_box: BoundingBox) -> GuideFrameSet:
+def _build_guide_frame_set(base_box: BoundingBox) -> dict[str, dict[str, int]]:
     split_wide_left, _ = split_pane_boxes(base_box, "60:40")
     _, split_wide_right = split_pane_boxes(base_box, "40:60")
     split_half_left, split_half_right = split_pane_boxes(base_box, "50:50")
-    return GuideFrameSet(
-        single=_guide_frame_geometry(base_box),
-        split_wide_left=_guide_frame_geometry(split_wide_left),
-        split_wide_right=_guide_frame_geometry(split_wide_right),
-        split_half_left=_guide_frame_geometry(split_half_left),
-        split_half_right=_guide_frame_geometry(split_half_right),
-    )
+    return {
+        "single": _guide_frame_geometry(base_box),
+        "split_wide_left": _guide_frame_geometry(split_wide_left),
+        "split_wide_right": _guide_frame_geometry(split_wide_right),
+        "split_half_left": _guide_frame_geometry(split_half_left),
+        "split_half_right": _guide_frame_geometry(split_half_right),
+    }
 
 
-def _build_design_tokens() -> DesignTokensContract:
+def _build_design_tokens() -> dict[str, Any]:
     """Build universal SlideMaster, chart, and guide-frame design tokens for Layer 3 tools."""
-    return DesignTokensContract(
-        fonts=FontTokensContract(
-            ea=SlideMaster.FONT_FAMILY_PRIMARY,
-            latin=SlideMaster.FONT_FAMILY_SECONDARY,
-            caption_pt=SlideMaster.FONT_PT_CAPTION,
-            label_pt=SlideMaster.FONT_PT_LABEL,
-        ),
-        colors={key: str(color).upper() for key, color in SlideMaster.COLORS.items()},
-        chart=ChartTokensContract(
-            baseline_color=str(CHART_BASELINE_COLOR).upper(),
-            baseline_width_pt=SlideMaster.BORDER_WIDTH_THIN_PT,
-            gridline_width_pt=SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
-        ),
-        guide_frames_emu=GuideFramesEmu(
-            standard=_build_guide_frame_set(SlideMaster.CONTENT_BOX),
-            with_takeaway=_build_guide_frame_set(SlideMaster.TAKEAWAY_CONTENT_BOX),
-        ),
-    )
+    return {
+        "fonts": {
+            "ea": SlideMaster.FONT_FAMILY_PRIMARY,
+            "latin": SlideMaster.FONT_FAMILY_SECONDARY,
+            "caption_pt": SlideMaster.FONT_PT_CAPTION,
+            "label_pt": SlideMaster.FONT_PT_LABEL,
+        },
+        "colors": {key: str(color).upper() for key, color in SlideMaster.COLORS.items()},
+        "chart": {
+            "baseline_color": str(CHART_BASELINE_COLOR).upper(),
+            "baseline_width_pt": SlideMaster.BORDER_WIDTH_THIN_PT,
+            "gridline_width_pt": SlideMaster.BORDER_WIDTH_HAIRLINE_PT,
+        },
+        "guide_frames_emu": {
+            "standard": _build_guide_frame_set(SlideMaster.CONTENT_BOX),
+            "with_takeaway": _build_guide_frame_set(SlideMaster.TAKEAWAY_CONTENT_BOX),
+        },
+    }
 
 
 def _generate_rules_json(
@@ -906,60 +894,58 @@ def _generate_rules_json(
 ) -> str:
     """Build machine-readable progressive-disclosure rules and per-template JSON Schemas."""
     ordered = sorted(registry, key=natural_sort_key)
-    limits_by_tid: dict[str, dict[LayoutMode, dict[str, FieldLimitEntry]]] = {
+    limits_by_tid: dict[str, dict[LayoutMode, dict[str, dict[str, Any]]]] = {
         tid: {mode: {} for mode in modes_for_spec(registry[tid])} for tid in ordered
     }
     for lim in all_limits:
         if lim.template_id == "CORE-COMMON":
             continue
         limits_by_tid[lim.template_id][lim.layout_mode][lim.field_path] = _limit_entry(lim)
-    bundle = validate_rules_bundle(
-        RulesBundle(
-            schema_version=RULES_SCHEMA_VERSION,
-            width_model=WidthModelContract(
-                full_width_em=1.0,
-                half_width_em=SlideMaster.FONT_WIDTH_RATIO_SECONDARY,
-                full_width_eaw=sorted(WIDE_EAW_CLASSES),
-                zero_width_categories=sorted(ZERO_WIDTH_CATEGORIES),
-                normalization="NFC",
-                ascii_only_unit="char",
-            ),
-            safety_factors={"heading": HEADING_SAFETY, "body": BODY_SAFETY},
-            max_text_len=MAX_TEXT_LEN,
-            max_notes_len=MAX_NOTES_LEN,
-            split_ratios=tuple(SPLIT_RATIO_WEIGHTS),
-            design_tokens=_build_design_tokens(),
-            writing_principles=_WRITING_PRINCIPLES,
-            chart_prompt_rules=_CHART_PROMPT_RULES,
-            common_frame={fld: _limit_entry(lim) for fld, lim in sorted(hdr.items())},
-            deck_schema=_build_deck_schema(ordered),
-            catalog=tuple(
-                CatalogEntry(
-                    template_id=tid,
-                    description=registry[tid].description,
-                    summary_ja=registry[tid].summary_ja,
-                    layout_type=registry[tid].layout_type,
-                    renders_header=registry[tid].renders_header,
-                    supports_split=registry[tid].supports_split,
-                    supports_narrow_pane=registry[tid].supports_narrow_pane,
-                    supports_takeaway=registry[tid].supports_takeaway,
-                    uses_chart_rules=registry[tid].uses_chart_rules,
-                    layout_modes=modes_for_spec(registry[tid]),
-                )
-                for tid in ordered
-            ),
-            templates={
-                tid: TemplateRuleContract(
-                    uses_chart_rules=registry[tid].uses_chart_rules,
-                    prompt_rules=tuple(registry[tid].prompt_rules),
-                    limits=limits_by_tid[tid],
-                    payload_schema=registry[tid].payload_type.model_json_schema(),
-                )
-                for tid in ordered
-            },
-        )
-    )
-    return json.dumps(bundle.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
+    bundle: dict[str, Any] = {
+        "schema_version": _RULES_SCHEMA_VERSION,
+        "width_model": {
+            "full_width_em": 1.0,
+            "half_width_em": SlideMaster.FONT_WIDTH_RATIO_SECONDARY,
+            "full_width_eaw": sorted(WIDE_EAW_CLASSES),
+            "zero_width_categories": sorted(ZERO_WIDTH_CATEGORIES),
+            "normalization": "NFC",
+            "ascii_only_unit": "char",
+        },
+        "safety_factors": {"heading": HEADING_SAFETY, "body": BODY_SAFETY},
+        "max_text_len": MAX_TEXT_LEN,
+        "max_notes_len": MAX_NOTES_LEN,
+        "split_ratios": list(SPLIT_RATIO_WEIGHTS),
+        "design_tokens": _build_design_tokens(),
+        "writing_principles": list(_WRITING_PRINCIPLES),
+        "chart_prompt_rules": list(_CHART_PROMPT_RULES),
+        "common_frame": {fld: _limit_entry(lim) for fld, lim in sorted(hdr.items())},
+        "deck_schema": _build_deck_schema(ordered),
+        "catalog": [
+            {
+                "template_id": tid,
+                "description": registry[tid].description,
+                "summary_ja": registry[tid].summary_ja,
+                "layout_type": registry[tid].layout_type,
+                "renders_header": registry[tid].renders_header,
+                "supports_split": registry[tid].supports_split,
+                "supports_narrow_pane": registry[tid].supports_narrow_pane,
+                "supports_takeaway": registry[tid].supports_takeaway,
+                "uses_chart_rules": registry[tid].uses_chart_rules,
+                "layout_modes": list(modes_for_spec(registry[tid])),
+            }
+            for tid in ordered
+        ],
+        "templates": {
+            tid: {
+                "uses_chart_rules": registry[tid].uses_chart_rules,
+                "prompt_rules": list(registry[tid].prompt_rules),
+                "limits": limits_by_tid[tid],
+                "payload_schema": registry[tid].payload_type.model_json_schema(),
+            }
+            for tid in ordered
+        },
+    }
+    return json.dumps(bundle, ensure_ascii=False, indent=2) + "\n"
 
 
 def _prepare_sync_bundle(

@@ -153,6 +153,14 @@ class Quota:
 
     min_chars: int
 
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.min_chars, bool)
+            or not isinstance(self.min_chars, int)
+            or self.min_chars < 1
+        ):
+            raise ValueError(f"Quota.min_chars must be an int >= 1, got {self.min_chars!r}.")
+
 
 type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
 type SafeText = Annotated[str, _text_constraints(), _text_validator(_format_single_line)]

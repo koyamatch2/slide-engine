@@ -125,7 +125,7 @@ pytest -o pythonpath= .agents/ -v
 - **公式 MCP Server 運用（`slide-engine-mcp`・推奨）:** オプション依存 `pip install ".[mcp]"`（または `.[dev]`）を導入し、ローカル AI エージェント（VS Code Copilot / Claude Desktop 等）から `stdio` MCP サーバーとして直接接続する。
   - `get_slide_catalog()`: 軽量なテンプレート一覧・共通フレーム制約・執筆基本原則のみを返却（約 11 KB）。
   - `get_template_contracts(template_ids)`: 採用した 1〜10 種のスキーマ・下限 `rec_chars`・テンプレート規律のみを Progressive Disclosure で返却（チャート系を含む場合のみ `chart_prompt_rules` を自動同梱）。
-  - `audit_and_render(deck, output_path, allow_tier2_warnings=false, include_all_fields=false)`: Tier 1 構造検証＋実枠 `FieldCapacity` トリアージ（超過 `over_budget_fields`・Tier 2 警告 `lint_issues`・最小枠から1.5倍以上拡張された低充填本文セル `expansion_candidates`）を一括返却し、収束後（または明示 `allow_tier2_warnings=true` 時）に `--output-dir` 配下の `.pptx` を確定出力する。
+  - `audit_and_render(deck, output_path, allow_tier2_warnings=false, include_all_fields=false)`: Tier 1 構造検証＋実枠 `FieldCapacity` トリアージ（超過 `over_budget_fields`・Tier 2 警告 `lint_issues`）を一括返却し、収束後（または明示 `allow_tier2_warnings=true` 時）に `--output-dir` 配下の `.pptx` を確定出力する。
 - **独自オーケストレーター／2段階配信運用:** 機械可読な `artifacts/ai_slide_rules.json` を直接読み込み、段階的プロンプト配信を実装する。
 
 ```json

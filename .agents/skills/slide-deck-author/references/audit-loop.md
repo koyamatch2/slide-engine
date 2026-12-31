@@ -16,7 +16,7 @@ audit_and_render(
 ```
 
 - **`output_path`**: MCP サーバー起動時の `--output-dir` 配下の `.pptx` ファイルに厳格限定される。パストラバーサル、拡張子 `.pptx` 以外、親ディレクトリ未存在は Fail-Closed エラーになる。
-- **`include_all_fields`**: 既定は `false`（超過・Lint・拡張候補のみ返る）。全フィールドの充填率を詳細確認したい場合のみ `true` にする。
+- **`include_all_fields`**: 既定は `false`（超過・Lint のみ返る）。全フィールドの充填率を詳細確認したい場合のみ `true` にする。
 - **`allow_tier2_warnings`**: 既定は `false`。Tier 2 警告がある状態で書き出したい場合は、**必ずユーザーの事前同意を得た上で** `true` にする。
 
 ---
@@ -43,11 +43,7 @@ audit_and_render(
 ### C. `lint_issues`（審美・密度規律違反・Tier 2）
 返却された `lint_issues` のメッセージに従って修正する（例：複数箇所の同時ハイライトを 1 箇所へ絞る、ラベル過密を緩和する、強調設定を見直す等）。
 
-### D. `expansion_candidates`（任意・低充填本文セル）
-狭い静的枠から実枠が大きく広がり、かつ充填率が低い本文セルが一覧化される（併せて `expansion_guidance` が返る）。
-- **対応は任意**。見出しラベルやスケジュールバーは簡潔なまま保ち、スカスカで味気ない説明用本文セルのみ 1〜2 行の自然な説明へ補うと仕上がりが良くなる（80% まで埋める義務はない）。
-
-### E. 完了判定と `next_action`
+### D. 完了判定と `next_action`
 - `rendered: true` と `output_path` が返れば出力完了。
 - `rendered: false` の場合は `next_action` の指示に従って修正し、再実行する。
 
