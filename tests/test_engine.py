@@ -417,10 +417,11 @@ def test_architecture_dag_and_layer_isolation() -> None:
         "core_base": frozenset({"_ooxml", "models"}),
         "core_charts": frozenset({"_ooxml", "core_base", "models"}),
         "controller": frozenset({"core_base", "models", "importlib"}),
+        "cli": frozenset({"controller"}),
         "audit": frozenset({"core_base", "models", "controller"}),
-        "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit"}),
-        "mcp_server": frozenset({"controller", "audit", "importlib.resources"}),
-        "__main__": frozenset({"controller"}),
+        "devtools": frozenset({"core_base", "core_charts", "models", "controller", "audit", "cli"}),
+        "mcp_server": frozenset({"controller", "audit", "cli", "importlib.resources"}),
+        "__main__": frozenset({"controller", "cli"}),
         "__init__": frozenset({"controller", "audit"}),
     }
     pkg_files = sorted(PKG_DIR.rglob("*.py"))
@@ -533,7 +534,7 @@ def test_unified_examples_deck_geometry_and_ooxml() -> None:
     assert ok_proc.returncode == 0
     telemetry = _parse_single_json_line(ok_proc.stderr.decode("utf-8"))
     assert telemetry["event"] == "deck_generation_summary"
-    assert telemetry["rendered_slides"] == len(SAMPLE_RAW["slides"])
+    assert telemetry["total_slides"] == len(SAMPLE_RAW["slides"])
 
     long_raw = _long_text_deck_raw(SAMPLE_RAW)
     assert long_raw != SAMPLE_RAW

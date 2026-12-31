@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import argparse
 import importlib
 import inspect
 import io
-import json
 import re
-import sys
 import time
-import traceback
 from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 from pathlib import Path
@@ -22,11 +18,9 @@ from typing import (
     BinaryIO,
     Final,
     Literal,
-    NoReturn,
     Self,
     TypedDict,
     cast,
-    override,
 )
 
 from pptx.slide import Slide
@@ -34,7 +28,6 @@ from pydantic import (
     AfterValidator,
     Field,
     SerializeAsAny,
-    ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     field_validator,
@@ -64,18 +57,13 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_INPUT_BYTES",
     "SPLIT_RATIO_WEIGHTS",
-    "CliUsageError",
     "DeckGenerationSummary",
     "InputSizeError",
     "PresentationDeck",
     "SlideDefinition",
     "SplitRatio",
-    "StrictArgumentParser",
     "build_dynamic_dispatch_table",
     "discover_core_files",
-    "emit_stderr_json",
-    "format_deck_load_error",
-    "format_engine_error",
     "generate_presentation",
     "get_template_registry",
     "load_deck_bounded",
@@ -117,24 +105,6 @@ class InputSizeError(ValueError):
         self.max_bytes: int = max_bytes
 
 
-class CliUsageError(Exception):
-    """Raised when CLI arguments fail parsing so usage errors map to exit code 1."""
-
-
-class StrictArgumentParser(argparse.ArgumentParser):
-    """ArgumentParser subclass routing parse errors to CliUsageError instead of exit code 2."""
-
-    @override
-    def error(self, message: str) -> NoReturn:
-        raise CliUsageError(message)
-
-
-def emit_stderr_json(payload: Mapping[str, Any]) -> None:
-    """Emit a single-line JSON telemetry event to stderr."""
-    sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stderr.flush()
-
-
 def serialize_presentation_bytes(prs: PresentationType) -> bytes:
     """Serialize an in-memory Presentation to raw .pptx bytes."""
     buffer = io.BytesIO()
@@ -142,61 +112,10 @@ def serialize_presentation_bytes(prs: PresentationType) -> bytes:
     return buffer.getvalue()
 
 
-def format_engine_error(
-    exc: Exception, *, include_traceback: bool = False
-) -> tuple[int, dict[str, Any]]:
-    """Format an unexpected engine exception as an exit-code 2 JSON telemetry payload."""
-    payload: dict[str, Any] = {
-        "event": "fatal_engine_error",
-        "error_type": type(exc).__name__,
-        "message": str(exc),
-    }
-    if include_traceback:
-        payload["traceback"] = "".join(traceback.format_exception(exc))
-    return 2, payload
-
-
-def format_deck_load_error(
-    exc: Exception, *, include_stage: bool = False, include_traceback: bool = False
-) -> tuple[int, dict[str, Any]]:
-    """Map deck loading/validation exceptions to deterministic exit codes and JSON telemetry."""
-    if isinstance(exc, OSError):
-        payload: dict[str, Any] = {
-            "event": "io_error",
-            "error_type": type(exc).__name__,
-            "message": str(exc),
-        }
-        if include_stage:
-            payload["stage"] = "input"
-        return 3, payload
-    if isinstance(exc, InputSizeError):
-        return 1, {
-            "event": "input_size_error",
-            "max_bytes": exc.max_bytes,
-            "message": str(exc),
-        }
-    if isinstance(exc, ValidationError):
-        return 1, {
-            "event": "validation_error",
-            "errors": exc.errors(include_url=False, include_context=False, include_input=False),
-        }
-    return format_engine_error(exc, include_traceback=include_traceback)
-
-
 def _validate_template_id(value: str) -> str:
     if value not in get_template_registry():
         raise ValueError(f"Unknown template_id: '{value}'.")
     return value
-
-
-def _format_payload_validation_error(exc: ValidationError) -> str:
-    """Format inner payload ValidationError compactly without URLs or raw input dumps."""
-    parts: list[str] = []
-    for err in exc.errors(include_url=False, include_context=False, include_input=False):
-        loc = ".".join(str(segment) for segment in err["loc"])
-        msg = err["msg"]
-        parts.append(f"{loc}: {msg}" if loc else msg)
-    return "; ".join(parts)
 
 
 type TemplateId = Annotated[SafeText, AfterValidator(_validate_template_id)]
@@ -244,7 +163,7 @@ class SlideDefinition(StrictModel):
     def _coerce_pane_payload(
         cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
     ) -> Any:
-        """Validate pane payload against its registered schema while forwarding context."""
+        """Validate pane payload against its preceding template_id schema while forwarding context."""
         if value is None:
             return handler(None)
         tid_key = "template_id" if info.field_name == "payload" else "right_template_id"
@@ -252,6 +171,7 @@ class SlideDefinition(StrictModel):
             spec := get_template_registry().get(tid)
         ) is None:
             if isinstance(value, (Mapping, BasePayload)):
+                # Suppress secondary extra_forbidden errors when template_id is invalid or omitted.
                 return BasePayload()
             return handler(value)
         if isinstance(value, spec.payload_type) and info.context is None:
@@ -259,10 +179,7 @@ class SlideDefinition(StrictModel):
         raw_payload = (
             value.model_dump(mode="python") if isinstance(value, spec.payload_type) else value
         )
-        try:
-            return spec.payload_type.model_validate(raw_payload, context=info.context)
-        except ValidationError as exc:
-            raise ValueError(_format_payload_validation_error(exc)) from None
+        return spec.payload_type.model_validate(raw_payload, context=info.context)
 
     @model_validator(mode="after")
     def _validate_split_contract(self) -> Self:
@@ -437,7 +354,6 @@ class DeckGenerationSummary(TypedDict):
 
     event: Literal["deck_generation_summary"]
     total_slides: int
-    rendered_slides: int
     duration_ms: float
 
 
@@ -452,29 +368,37 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
     first_num = 0 if registry[deck.slides[0].template_id].layout_type == "cover" else None
     prs = create_presentation(first_slide_number=first_num)
 
-    for s in deck.slides:
+    for idx, s in enumerate(deck.slides):
         slide = add_clean_slide(prs)
-        if registry[s.template_id].renders_header:
-            if s.title is None or s.lead is None:
-                raise ValueError(f"Template '{s.template_id}' requires both 'title' and 'lead'.")
-            body_box = render_standard_frame(
-                slide, s.title, s.lead, s.footnote, takeaway=s.takeaway
-            )
-        else:
-            body_box = SlideMaster.FULL_CONTENT_BOX
-        if s.right_template_id is None or s.right_payload is None:
-            dispatch[s.template_id](slide, s.payload, body_box)
-        else:
-            left_box, right_box = split_pane_boxes(body_box, s.split_ratio or "50:50")
-            dispatch[s.template_id](slide, s.payload, left_box)
-            dispatch[s.right_template_id](slide, s.right_payload, right_box)
-        if s.notes is not None:
-            ShapeBuilder.set_speaker_notes(slide, s.notes)
+        pane = "frame"
+        tid = s.template_id
+        try:
+            if registry[tid].renders_header:
+                assert s.title is not None and s.lead is not None
+                body_box = render_standard_frame(
+                    slide, s.title, s.lead, s.footnote, takeaway=s.takeaway
+                )
+            else:
+                body_box = SlideMaster.FULL_CONTENT_BOX
+            pane = "left"
+            if s.right_template_id is None or s.right_payload is None:
+                dispatch[tid](slide, s.payload, body_box)
+            else:
+                left_box, right_box = split_pane_boxes(body_box, s.split_ratio or "50:50")
+                dispatch[tid](slide, s.payload, left_box)
+                pane = "right"
+                tid = s.right_template_id
+                dispatch[tid](slide, s.right_payload, right_box)
+            if s.notes is not None:
+                pane = "notes"
+                tid = s.template_id
+                ShapeBuilder.set_speaker_notes(slide, s.notes)
+        except Exception as exc:
+            exc.add_note(f"Slide {idx} ({pane}, {tid})")
+            raise
 
-    total_slides = len(deck.slides)
     return prs, {
         "event": "deck_generation_summary",
-        "total_slides": total_slides,
-        "rendered_slides": total_slides,
+        "total_slides": len(deck.slides),
         "duration_ms": round((time.perf_counter() - start_time) * _MS_PER_SECOND, 2),
     }

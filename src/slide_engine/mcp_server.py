@@ -19,15 +19,18 @@ from slide_engine.audit import (
     DeckAuditResult,
     audit_deck,
 )
-from slide_engine.controller import (
-    MAX_INPUT_BYTES,
+from slide_engine.cli import (
     CliUsageError,
-    InputSizeError,
-    PresentationDeck,
     StrictArgumentParser,
     emit_stderr_json,
     format_deck_load_error,
     format_engine_error,
+    format_io_error,
+)
+from slide_engine.controller import (
+    MAX_INPUT_BYTES,
+    InputSizeError,
+    PresentationDeck,
     generate_presentation,
     natural_sort_key,
     serialize_presentation_bytes,
@@ -100,8 +103,7 @@ def get_slide_catalog() -> dict[str, Any]:
     try:
         rules = _load_rules_bundle_cached()
     except Exception as exc:
-        _code, err = format_engine_error(exc)
-        return {**err, "status": "error"}
+        return {**format_engine_error(exc), "status": "error"}
     payload: dict[str, Any] = {
         "status": "ok",
         **{key: rules[key] for key in _CATALOG_KEYS},
@@ -132,8 +134,7 @@ def get_template_contracts(template_ids: Sequence[str]) -> dict[str, Any]:
     try:
         rules = _load_rules_bundle_cached()
     except Exception as exc:
-        _code, err = format_engine_error(exc)
-        return {**err, "status": "error"}
+        return {**format_engine_error(exc), "status": "error"}
     all_templates: dict[str, Any] = rules["templates"]
     unique_ids = list(dict.fromkeys(template_ids))
     unknown = [tid for tid in unique_ids if tid not in all_templates]
@@ -315,8 +316,7 @@ def audit_and_render(
     try:
         result = audit_deck(validated_deck)
     except Exception as exc:
-        _code, payload = format_engine_error(exc)
-        return {**payload, "status": "error", "rendered": False}
+        return {**format_engine_error(exc), "status": "error", "rendered": False}
 
     report = _build_audit_report(validated_deck, result, include_all_fields=include_all_fields)
     if resolved_output is None:
@@ -331,8 +331,7 @@ def audit_and_render(
         prs, summary = generate_presentation(validated_deck)
         pptx_bytes = serialize_presentation_bytes(prs)
     except Exception as exc:
-        _code, payload = format_engine_error(exc)
-        return {**payload, "status": "error", "rendered": False}
+        return {**format_engine_error(exc), "status": "error", "rendered": False}
 
     try:
         with resolved_output.open("wb") as fh:
@@ -342,7 +341,6 @@ def audit_and_render(
 
     report["rendered"] = True
     report["output_path"] = str(resolved_output)
-    report["rendered_slides"] = summary["rendered_slides"]
     report["duration_ms"] = summary["duration_ms"]
     return report
 
@@ -422,50 +420,30 @@ def _run_server_cli() -> int:
 
     try:
         output_dir = cast(Path, args.output_dir).resolve()
-        if not output_dir.is_dir():
-            emit_stderr_json(
-                {
-                    "event": "io_error",
-                    "stage": "startup",
-                    "message": f"Output directory does not exist: {output_dir}",
-                }
-            )
-            return 3
+        is_dir = output_dir.is_dir()
     except OSError as exc:
-        emit_stderr_json(
-            {
-                "event": "io_error",
-                "stage": "startup",
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
-        )
+        emit_stderr_json(format_io_error(exc, stage="startup"))
+        return 3
+    if not is_dir:
+        not_found = FileNotFoundError(f"Output directory does not exist: {output_dir}")
+        emit_stderr_json(format_io_error(not_found, stage="startup"))
         return 3
 
     try:
         _load_rules_bundle_cached()
         server = create_mcp_server(output_dir=output_dir)
     except Exception as exc:
-        code, payload = format_engine_error(exc)
-        emit_stderr_json(payload)
-        return code
+        emit_stderr_json(format_engine_error(exc))
+        return 2
 
     try:
         server.run(transport="stdio")
     except OSError as exc:
-        emit_stderr_json(
-            {
-                "event": "io_error",
-                "stage": "runtime",
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
-        )
+        emit_stderr_json(format_io_error(exc, stage="runtime"))
         return 3
     except Exception as exc:
-        code, payload = format_engine_error(exc)
-        emit_stderr_json(payload)
-        return code
+        emit_stderr_json(format_engine_error(exc))
+        return 2
     return 0
 
 

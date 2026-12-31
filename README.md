@@ -22,7 +22,7 @@
    純粋インメモリ監査モジュール（`audit.py`）が実寸枠と固定フォントサイズから安全率（見出し90%・本文/セル80%）適用後の上限文字数（`rec_chars`）を逆算し、`devtools.py` が `artifacts/AI_SLIDE_RULES.md`・`artifacts/ai_slide_rules.json`・`examples/sample_deck.json`・`README.md` カタログ・目視確認用スライド（`artifacts/visual_check_deck.pptx`、Git 未追跡）を一括同期します。また `audit_deck` / `audit_and_render` により実枠容量・Tier 2 審美/密度 Lint の非破壊監査を提供します。
 3. **第3層 上流 LLM・プレイブック (`AI_SLIDE_RULES.md`, `slide-engine-mcp`, `.agents/skills/`)**:
    生成AIは `artifacts/AI_SLIDE_RULES.md`・`ai_slide_rules.json` または公式 MCP Server（`slide-engine-mcp`）の段階的開示ツールを参照し、上限文字数内に要約した構造化 JSON を生成します（リポジトリ同梱の `.agents/skills/` には上流スライド構成プレイブックと出力後 Visual QA 補助手順を収録）。
-4. **第4層 Run-time Dumb Renderer (`controller.py`, `__main__.py`, `mcp_server.py`)**:
+4. **第4層 Run-time Dumb Renderer (`controller.py`, `cli.py`, `__main__.py`, `mcp_server.py`)**:
    本番レンダラーは実行時の文字幅推測や動的フォント縮小ループを一切行わず、「OpenXML や物理枠を破壊する Tier 1 構造整合性」のみを検証して固定座標・固定フォントで `.pptx` を決定論的に出力します（1,000字以内の文字数超過・審美 Lint の微調整は上流の監査ループまたは PowerPoint 上の最終調整に委ねます）。
 
 ---
@@ -53,6 +53,7 @@ slide-engine/
 │   ├── core_charts.py            # [SSOT] ChartStyle・ComboChartStyle・入力検証・6種ネイティブチャート描画サブシステム
 │   ├── models.py                 # [SSOT] プラグイン基底データ契約 (StrictModel、SafeText、FiniteFloat、BasePayload、TemplateSpec)
 │   ├── controller.py             # Deckモデル (SlideDefinition、PresentationDeck)・プラグイン探索/統合レジストリ (discover_core_files / get_template_registry)・描画オーケストレーター
+│   ├── cli.py                    # [CLI/Telemetry] StrictArgumentParser・STDERR JSON テレメトリ整形・共通終了コード写像 (0/1/2/3)
 │   ├── audit.py                  # [SDK] 純粋インメモリ実枠容量計算・加重幅計測 (text_width_em)・Pre-flight 監査 (audit_deck / FieldCapacity / LintIssue)
 │   ├── devtools.py               # [Build-time] サンプル包絡検証・AIルール/サンプルJSON/READMEカタログ一括同期・監査不動点検証
 │   ├── mcp_server.py             # [Agent/MCP] 公式 MCP Server (`slide-engine-mcp`, オプション `[mcp]` 依存): 段階的スキーマ配信＆実枠監査・確定出力
@@ -181,7 +182,7 @@ docker compose run --rm engine \
 
 すべての終了経路（Exit Code `0 / 1 / 2 / 3`）において、**標準エラー出力（`STDERR`）** には単一行 JSON テレメトリのみが出力されます。
 
-- **Exit Code `0`（成功）:** `{"event": "deck_generation_summary", "total_slides": 90, "rendered_slides": 90, "duration_ms": 135.4}`
+- **Exit Code `0`（成功）:** `{"event": "deck_generation_summary", "total_slides": 90, "duration_ms": 135.4}`
 - **Exit Code `1`（入力・検証エラー）:** `event: "validation_error"`（構造化 `errors` 配列）、`event: "cli_usage_error"`、または `event: "input_size_error"`（`max_bytes` 付き）
 - **Exit Code `2`（エンジン障害）:** `event: "fatal_engine_error"`（`error_type`, `message`, `traceback` 付き）
 - **Exit Code `3`（I/O エラー）:** `event: "io_error"`（`stage: "input" | "output"`, `error_type`, `message` 付き）

@@ -11,13 +11,16 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-from slide_engine.controller import (
+from slide_engine.cli import (
     CliUsageError,
-    PresentationDeck,
     StrictArgumentParser,
     emit_stderr_json,
     format_deck_load_error,
     format_engine_error,
+    format_io_error,
+)
+from slide_engine.controller import (
+    PresentationDeck,
     generate_presentation,
     load_deck_bounded,
     serialize_presentation_bytes,
@@ -78,33 +81,24 @@ def _run() -> int:
     try:
         deck = _load_deck(args.input_file)
     except Exception as exc:
-        code, payload = format_deck_load_error(exc, include_stage=True, include_traceback=True)
+        code, payload = format_deck_load_error(exc, include_traceback=True)
         emit_stderr_json(payload)
         return code
 
     try:
         prs, summary = generate_presentation(deck)
     except Exception as exc:
-        code, payload = format_engine_error(exc, include_traceback=True)
-        emit_stderr_json(payload)
-        return code
+        emit_stderr_json(format_engine_error(exc, include_traceback=True))
+        return 2
 
     try:
         _save_presentation(prs, args.output_file)
     except OSError as exc:
-        emit_stderr_json(
-            {
-                "event": "io_error",
-                "stage": "output",
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
-        )
+        emit_stderr_json(format_io_error(exc, stage="output"))
         return 3
     except Exception as exc:
-        code, payload = format_engine_error(exc, include_traceback=True)
-        emit_stderr_json(payload)
-        return code
+        emit_stderr_json(format_engine_error(exc, include_traceback=True))
+        return 2
 
     emit_stderr_json(summary)
     return 0

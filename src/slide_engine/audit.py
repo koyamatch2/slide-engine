@@ -631,15 +631,17 @@ def _audit_pane(
     marked = walk_payload_strings(payload, metas, _mark)
     slide = add_clean_slide(prs)
     render_fn = build_dynamic_dispatch_table()[target.template_id]
-    observed = {
-        lim.field_path: lim
-        for lim in _observe_and_calculate(
+    try:
+        limits = _observe_and_calculate(
             lambda: render_fn(slide, marked, target.box),
             target.template_id,
             target.layout_mode,
             indexed_metas,
         )
-    }
+    except Exception as exc:
+        exc.add_note(f"Slide {target.slide_index} ({target.pane}, {target.template_id})")
+        raise
+    observed = {lim.field_path: lim for lim in limits}
     capacities = [
         _make_capacity(
             target.slide_index,

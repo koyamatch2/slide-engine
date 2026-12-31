@@ -35,12 +35,11 @@ from slide_engine.audit import (
     text_width_em,
     walk_payload_strings,
 )
+from slide_engine.cli import CliUsageError, StrictArgumentParser
 from slide_engine.controller import (
     SPLIT_RATIO_WEIGHTS,
-    CliUsageError,
     PresentationDeck,
     SlideDefinition,
-    StrictArgumentParser,
     discover_core_files,
     generate_presentation,
     get_template_registry,
@@ -1130,7 +1129,7 @@ def main() -> int:
     prs.save(str(deck_path))
     print(
         f"[OK] Generated visual check deck: {deck_path.resolve()} "
-        f"({summary['rendered_slides']} slides, {summary['duration_ms']}ms)"
+        f"({summary['total_slides']} slides, {summary['duration_ms']}ms)"
     )
     return 0
 
