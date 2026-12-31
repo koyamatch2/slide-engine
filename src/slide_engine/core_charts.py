@@ -30,15 +30,17 @@ from pydantic import (
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from slide_engine._ooxml import (
+    OoxmlChartSeries,
     OoxmlColor,
     build_chart_data,
+    clear_fill,
     disable_point_invert_if_negative,
     rgb_color,
-    set_d_lbls_fill_xml,
+    set_d_lbls_fill,
     set_fill,
     set_line_style,
     split_combo_bar_line_chart,
-    style_point_d_lbl_xml,
+    style_point_d_lbl,
 )
 from slide_engine.core_base import (
     BoundingBox,
@@ -438,7 +440,7 @@ def _style_value_axis_ticks_and_grid(
     val_axis.tick_labels.number_format = axis_number_format
     val_axis.major_tick_mark = val_axis.minor_tick_mark = XL_TICK_MARK.NONE
     _chart_font(val_axis.tick_labels.font, color_key)
-    set_fill(val_axis.format.line.fill)
+    clear_fill(val_axis.format.line.fill)
     val_axis.has_major_gridlines = show_gridlines
     if show_gridlines:
         set_line_style(
@@ -582,7 +584,7 @@ def _style_point_data_label(
 ) -> None:
     """Style a single chart data-point label with explicit format, value flag, and optional white fill."""
     pt_dl.position = label_pos
-    style_point_d_lbl_xml(
+    style_point_d_lbl(
         pt_dl,
         number_format,
         fill_color=SlideMaster.COLORS["bg_white"] if white_bg else None,
@@ -606,7 +608,7 @@ def _apply_series_data_labels(
     dl.number_format = number_format
     _chart_font(dl.font, fg_key, size_pt=SlideMaster.FONT_PT_LABEL, bold=bold)
     if white_bg:
-        set_d_lbls_fill_xml(dl, SlideMaster.COLORS["bg_white"])
+        set_d_lbls_fill(dl, SlideMaster.COLORS["bg_white"])
 
 
 def _resolve_label_fg_key(
@@ -1034,7 +1036,8 @@ def add_chart(
     )
     plot_series = _normalize_stacked_100_series(series) if profile.is_stacked_100 else series
     chart_data = build_chart_data(
-        categories, [(name, values, number_format) for name, values in plot_series]
+        categories,
+        [OoxmlChartSeries(name, values, number_format) for name, values in plot_series],
     )
     chart = _create_chart(slide, chart_type, chart_box, chart_data)
     _style_category_axis(chart.category_axis, profile, min_val=min_val, max_val=axis_max_val)
@@ -1220,8 +1223,8 @@ def add_combo_chart(
     chart_data = build_chart_data(
         categories,
         [
-            *((name, values, bar_dl_fmt) for name, values in bar_series),
-            (line_name, line_vals_seq, line_dl_fmt),
+            *(OoxmlChartSeries(name, values, bar_dl_fmt) for name, values in bar_series),
+            OoxmlChartSeries(line_name, line_vals_seq, line_dl_fmt),
         ],
     )
     chart = _create_chart(slide, XL_CHART_TYPE.COLUMN_CLUSTERED, chart_box, chart_data)

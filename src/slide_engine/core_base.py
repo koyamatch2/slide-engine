@@ -30,14 +30,15 @@ from slide_engine._ooxml import (
     OoxmlBorder,
     OoxmlColor,
     add_text_paragraph,
-    apply_native_bullet_xml,
+    apply_native_bullet,
     apply_table_cell_borders,
+    clear_fill,
     configure_font,
-    insert_slidenum_field_xml,
+    insert_slidenum_field,
     pt_length,
     rgb_color,
     set_fill,
-    set_first_slide_number_xml,
+    set_first_slide_number,
     strip_table_style_id,
 )
 from slide_engine.models import (
@@ -525,7 +526,7 @@ def _write_paragraphs(tf: TextFrame, specs: Sequence[ParagraphSpec]) -> None:
         if (space_after := spec.effective_space_after_pt(is_last=idx == last_idx)) is not None:
             p.space_after = pt_length(space_after)
         if spec.is_bullet:
-            apply_native_bullet_xml(
+            apply_native_bullet(
                 p,
                 SlideMaster.BULLET_HANGING_INDENT_PT,
                 color,
@@ -603,7 +604,10 @@ def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
         top=_border_pair(style.border_top),
         bottom=_border_pair(style.border_bottom),
     )
-    set_fill(cell.fill, SlideMaster.COLORS[style.bg_color] if style.bg_color is not None else None)
+    if style.bg_color is None:
+        clear_fill(cell.fill)
+    else:
+        set_fill(cell.fill, SlideMaster.COLORS[style.bg_color])
 
 
 def _merge_border(
@@ -725,7 +729,7 @@ def create_presentation(*, first_slide_number: int | None = None) -> Presentatio
     prs.slide_width = SlideMaster.SLIDE_WIDTH
     prs.slide_height = SlideMaster.SLIDE_HEIGHT
     if first_slide_number is not None:
-        set_first_slide_number_xml(prs, _int(first_slide_number))
+        set_first_slide_number(prs, _int(first_slide_number))
     return prs
 
 
@@ -756,7 +760,7 @@ class ShapeBuilder:
         p.alignment = PP_ALIGN.RIGHT
         p.line_spacing = SlideMaster.LINE_HEIGHT_MULTIPLIER
         apply_master_font(p.font, SlideMaster.FONT_PT_CAPTION, SlideMaster.COLORS["text_muted"])
-        fld_font = insert_slidenum_field_xml(p, slide.slide_id)
+        fld_font = insert_slidenum_field(p, slide.slide_id)
         apply_master_font(fld_font, SlideMaster.FONT_PT_CAPTION, SlideMaster.COLORS["text_muted"])
 
     @staticmethod
@@ -780,7 +784,7 @@ class ShapeBuilder:
         shape = slide.shapes.add_shape(shape_type, box.left, box.top, box.width, box.height)
         shape.shadow.inherit = False
         set_fill(shape.fill, SlideMaster.COLORS[bg_color])
-        set_fill(shape.line.fill)
+        clear_fill(shape.line.fill)
         if adj is not None:
             shape.adjustments[0] = adj
 

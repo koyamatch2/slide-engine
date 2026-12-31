@@ -64,7 +64,7 @@ max-args = 6
 python_version = "3.12"
 strict = true
 
-# python-pptx 未型付けメソッド呼び出しを ACL 層に局所化する。
+# python-pptx 未型付けメソッド呼び出しを _ooxml 検疫層に局所化する。
 [[tool.mypy.overrides]]
 module = "slide_engine._ooxml"
 disallow_untyped_calls = false
