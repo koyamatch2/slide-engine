@@ -639,7 +639,8 @@ def _audit_pane(
             indexed_metas,
         )
     except Exception as exc:
-        exc.add_note(f"Slide {target.slide_index} ({target.pane}, {target.template_id})")
+        pane_label = "body" if target.layout_mode == "single" else target.pane
+        exc.add_note(f"slides[{target.slide_index}] ({pane_label}, {target.template_id})")
         raise
     observed = {lim.field_path: lim for lim in limits}
     capacities = [

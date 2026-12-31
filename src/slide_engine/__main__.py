@@ -100,7 +100,7 @@ def _run() -> int:
         emit_stderr_json(format_engine_error(exc, include_traceback=True))
         return 2
 
-    emit_stderr_json(summary)
+    emit_stderr_json({"event": "deck_generation_summary", **summary})
     return 0
 
 

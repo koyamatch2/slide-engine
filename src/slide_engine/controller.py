@@ -163,7 +163,7 @@ class SlideDefinition(StrictModel):
     def _coerce_pane_payload(
         cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
     ) -> Any:
-        """Validate pane payload against its preceding template_id schema while forwarding context."""
+        """Validate pane payload against its preceding template_id schema."""
         if value is None:
             return handler(None)
         tid_key = "template_id" if info.field_name == "payload" else "right_template_id"
@@ -174,12 +174,9 @@ class SlideDefinition(StrictModel):
                 # Suppress secondary extra_forbidden errors when template_id is invalid or omitted.
                 return BasePayload()
             return handler(value)
-        if isinstance(value, spec.payload_type) and info.context is None:
+        if isinstance(value, spec.payload_type):
             return value
-        raw_payload = (
-            value.model_dump(mode="python") if isinstance(value, spec.payload_type) else value
-        )
-        return spec.payload_type.model_validate(raw_payload, context=info.context)
+        return spec.payload_type.model_validate(value)
 
     @model_validator(mode="after")
     def _validate_split_contract(self) -> Self:
@@ -350,9 +347,8 @@ def build_dynamic_dispatch_table() -> Mapping[str, RenderFunction]:
 
 
 class DeckGenerationSummary(TypedDict):
-    """Structured telemetry summary emitted after deck generation."""
+    """Structured summary returned after deck generation."""
 
-    event: Literal["deck_generation_summary"]
     total_slides: int
     duration_ms: float
 
@@ -380,11 +376,13 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
                 )
             else:
                 body_box = SlideMaster.FULL_CONTENT_BOX
-            pane = "left"
             if s.right_template_id is None or s.right_payload is None:
+                pane = "body"
                 dispatch[tid](slide, s.payload, body_box)
             else:
+                pane = "split"
                 left_box, right_box = split_pane_boxes(body_box, s.split_ratio or "50:50")
+                pane = "left"
                 dispatch[tid](slide, s.payload, left_box)
                 pane = "right"
                 tid = s.right_template_id
@@ -394,11 +392,10 @@ def generate_presentation(deck: PresentationDeck) -> tuple[PresentationType, Dec
                 tid = s.template_id
                 ShapeBuilder.set_speaker_notes(slide, s.notes)
         except Exception as exc:
-            exc.add_note(f"Slide {idx} ({pane}, {tid})")
+            exc.add_note(f"slides[{idx}] ({pane}, {tid})")
             raise
 
     return prs, {
-        "event": "deck_generation_summary",
         "total_slides": len(deck.slides),
         "duration_ms": round((time.perf_counter() - start_time) * _MS_PER_SECOND, 2),
     }
