@@ -1174,7 +1174,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },
@@ -1812,7 +1812,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },
@@ -2058,7 +2058,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },
@@ -2315,7 +2315,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },
@@ -2637,7 +2637,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },
@@ -2881,7 +2881,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },
@@ -3760,7 +3760,7 @@
           "UnitText": {
             "maxLength": 1000,
             "minLength": 1,
-            "pattern": "^[^()（）\\r\\n\\u0085\\u2028\\u2029]+$",
+            "pattern": "^[^()（）\\t\\r\\n\\u0085\\u2028\\u2029]+$",
             "type": "string"
           }
         },

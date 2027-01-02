@@ -44,10 +44,7 @@ __all__ = [
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 _XML_LINE_BREAKS: Final[str] = r"\r\n\u0085\u2028\u2029"
-_UNIT_TEXT_PATTERN: Final[str] = rf"^[^()（）{_XML_LINE_BREAKS}]+$"
-_EDGE_INLINE_SPACE_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A[^\S{_XML_LINE_BREAKS}]+|[^\S{_XML_LINE_BREAKS}]+\Z"
-)
+_UNIT_TEXT_PATTERN: Final[str] = rf"^[^()（）\t{_XML_LINE_BREAKS}]+$"
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVISIBLE_TRANS: Final[dict[int, int | None]] = str.maketrans("", "", "\u00ad\u200b\u2060\ufeff")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
@@ -160,13 +157,7 @@ type NotesText = Annotated[
     str, *_text_meta(lambda s: "\n".join(_split_notes_cleaned(s)), max_len=MAX_NOTES_LEN)
 ]
 type AsciiText = Annotated[str, *_text_meta(str.strip, pattern=ASCII_PRINTABLE_PATTERN)]
-type UnitText = Annotated[
-    str,
-    *_text_meta(
-        lambda s: _EDGE_INLINE_SPACE_RE.sub("", _TAB_RUN_RE.sub(" ", s)),
-        pattern=_UNIT_TEXT_PATTERN,
-    ),
-]
+type UnitText = Annotated[str, *_text_meta(str.strip, pattern=_UNIT_TEXT_PATTERN)]
 type FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
 # Pydantic V2 strict=True still allows bool for int Literals because bool subclasses int (True == 1).
