@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Final, NamedTuple, cast
 
 from pptx.chart.axis import ValueAxis
@@ -14,9 +13,11 @@ from pptx.enum.lang import MSO_LANGUAGE_ID
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import BaseOxmlElement, OxmlElement
 from pptx.text.text import Font
-from pptx.util import Centipoints, Length, Pt
+from pptx.util import Centipoints, Pt
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pptx.chart.chart import Chart
     from pptx.chart.datalabel import DataLabel, DataLabels
     from pptx.chart.series import _BaseSeries
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from pptx.presentation import Presentation as PresentationType
     from pptx.table import Table, _Cell
     from pptx.text.text import TextFrame, _Paragraph
+    from pptx.util import Length
 
 __all__ = [
     "OoxmlBorder",
@@ -59,8 +61,8 @@ type OoxmlColor = RGBColor
 class OoxmlBorder(NamedTuple):
     """Immutable border stroke token for native OpenXML table cell borders."""
 
-    width_pt: float
     color: OoxmlColor
+    width_pt: float
 
 
 class OoxmlChartSeries(NamedTuple):
@@ -74,6 +76,14 @@ class OoxmlChartSeries(NamedTuple):
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def _check_pt(pt: float, *, positive: bool = False) -> float:
+    _require(
+        not isinstance(pt, bool) and math.isfinite(pt) and (pt > 0.0 if positive else pt >= 0.0),
+        f"pt must be finite and {'>' if positive else '>='} 0, got {pt!r}.",
+    )
+    return pt
 
 
 def _tags(spec: str) -> tuple[str, ...]:
@@ -103,18 +113,14 @@ _VAL_AX_POST_CROSS_BETWEEN_TAGS: Final = _tags("c:majorUnit c:minorUnit c:dispUn
 _D_LBL_TAIL: Final = _tags(
     "c:txPr c:dLblPos c:showLegendKey c:showVal c:showCatName c:showSerName c:showPercent c:showBubbleSize c:separator"
 )
-_D_LBL_POST_NUM_FMT_TAGS: Final = ("c:spPr", *_D_LBL_TAIL, "c:extLst")
+_D_LBL_POST_SP_PR_TAGS: Final = (*_D_LBL_TAIL, "c:extLst")
 _D_LBLS_POST_SP_PR_TAGS: Final = (*_D_LBL_TAIL, "c:showLeaderLines", "c:leaderLines", "c:extLst")
 
 
-def _el(
-    tag: str, *children: BaseOxmlElement, text: str | None = None, **attrs: str
-) -> BaseOxmlElement:
-    """Create an OpenXML element with optional child elements, text, and attributes."""
+def _el(tag: str, *children: BaseOxmlElement, **attrs: str) -> BaseOxmlElement:
+    """Create an OpenXML element with optional child elements and attributes."""
     node = OxmlElement(tag)
     node.attrib.update(attrs)
-    if text is not None:
-        node.text = text
     node.extend(children)
     return node
 
@@ -133,18 +139,19 @@ def _replace_children(
 
 def rgb_color(r: int, g: int, b: int) -> OoxmlColor:
     """Create an immutable OpenXML RGB color token."""
+    _require(not any(isinstance(c, bool) for c in (r, g, b)), "RGB channels must be int.")
     return RGBColor(r, g, b)
 
 
 def pt_length(pt: float) -> Length:
     """Convert points to EMU Length."""
-    return Pt(pt)
+    return Pt(_check_pt(pt))
 
 
 def set_line_style(line: LineFormat, color: OoxmlColor, width_pt: float) -> None:
     """Apply solid color and point width to a shape or chart line."""
     line.color.rgb = color
-    line.width = Pt(width_pt)
+    line.width = Pt(_check_pt(width_pt, positive=True))
 
 
 def set_fill(fill: FillFormat, color: OoxmlColor) -> None:
@@ -182,7 +189,7 @@ def configure_font(
         _R_PR_POST_FONT_TAGS,
     )
     # Avoid Pt() EMU round-trip truncation so OOXML @sz equals exact centipoints.
-    font.size = Centipoints(round(font_pt * 100))
+    font.size = Centipoints(round(_check_pt(font_pt, positive=True) * 100))
     font.color.rgb = color
     font.bold = bold
 
@@ -191,11 +198,7 @@ def apply_native_bullet(
     paragraph: _Paragraph, indent_pt: float, color: OoxmlColor, bullet_typeface: str
 ) -> None:
     """Apply hanging indent and OpenXML bullet properties before post-bullet paragraph elements."""
-    _require(
-        math.isfinite(indent_pt) and indent_pt >= 0.0,
-        f"indent_pt must be finite and >= 0, got {indent_pt!r}.",
-    )
-    indent_emu = int(Pt(indent_pt))
+    indent_emu = int(pt_length(indent_pt))
     p_pr = paragraph._p.get_or_add_pPr()
     p_pr.set("marL", str(indent_emu))
     p_pr.set("indent", str(-indent_emu))
@@ -225,12 +228,8 @@ def insert_slidenum_field(paragraph: _Paragraph, slide_id: int) -> Font:
     """Insert a deterministic UUIDv5 native slidenum field and return its Font proxy."""
     root = paragraph._p.getroottree().getroot()
     ordinal = len(root.findall(f".//{qn('a:fld')}"))
-    fld = cast("CT_TextField", OxmlElement("a:fld"))
-    fld.set(
-        "id",
-        f"{{{uuid.uuid5(_SLIDE_NUM_NAMESPACE, f'slidenum:{slide_id}:{ordinal}')}}}".upper(),
-    )
-    fld.set("type", "slidenum")
+    fld_id = f"{{{uuid.uuid5(_SLIDE_NUM_NAMESPACE, f'slidenum:{slide_id}:{ordinal}')}}}".upper()
+    fld = cast("CT_TextField", _el("a:fld", id=fld_id, type="slidenum"))
     fld_rpr = fld.get_or_add_rPr()
     fld.get_or_add_t().text = "‹#›"
     paragraph._p.insert_element_before(fld, "a:endParaRPr")
@@ -245,15 +244,11 @@ def strip_table_style_id(table: Table) -> None:
 def _border_el(tag: str, border: OoxmlBorder | None) -> BaseOxmlElement:
     if border is None:
         return _el(f"a:{tag}", _el("a:noFill"))
-    _require(
-        math.isfinite(border.width_pt) and border.width_pt > 0.0,
-        f"border.width_pt must be finite and > 0, got {border.width_pt!r}.",
-    )
     return _el(
         f"a:{tag}",
         _el("a:solidFill", _el("a:srgbClr", val=str(border.color))),
         _el("a:prstDash", val="solid"),
-        w=str(int(Pt(border.width_pt))),
+        w=str(int(Pt(_check_pt(border.width_pt, positive=True)))),
         cap="flat",
         cmpd="sng",
         algn="ctr",
@@ -327,15 +322,15 @@ def split_combo_bar_line_chart(chart: Chart, bar_series_count: int) -> tuple[Val
     line_sers = sers[bar_series_count:]
     for ser in line_sers:
         ser.remove_all(*_BAR_ONLY_SER_TAGS)
-    line_chart = _el("c:lineChart", _el("c:grouping", val="standard"), _el("c:varyColors", val="0"))
-    line_chart.extend(
-        (
-            *line_sers,
-            _el("c:marker", val="1"),
-            _el("c:smooth", val="0"),
-            _el("c:axId", val=_SECONDARY_CAT_AX_ID),
-            _el("c:axId", val=_SECONDARY_VAL_AX_ID),
-        )
+    line_chart = _el(
+        "c:lineChart",
+        _el("c:grouping", val="standard"),
+        _el("c:varyColors", val="0"),
+        *line_sers,
+        _el("c:marker", val="1"),
+        _el("c:smooth", val="0"),
+        _el("c:axId", val=_SECONDARY_CAT_AX_ID),
+        _el("c:axId", val=_SECONDARY_VAL_AX_ID),
     )
     bar_chart.addnext(line_chart)
 
@@ -384,32 +379,34 @@ def disable_point_invert_if_negative(series: _BaseSeries, point_idx: int) -> Non
     )
 
 
-def _set_label_sp_pr(
-    parent: BaseOxmlElement, fill_color: OoxmlColor, successors: Sequence[str]
-) -> None:
-    sp_pr = _el(
+def _label_sp_pr_el(fill_color: OoxmlColor | None) -> BaseOxmlElement:
+    if fill_color is None:
+        return _el("c:spPr")
+    return _el(
         "c:spPr",
         _el("a:solidFill", _el("a:srgbClr", val=str(fill_color))),
         _el("a:ln", _el("a:noFill")),
     )
-    _replace_children(parent, ("c:delete", "c:spPr"), (sp_pr,), successors)
 
 
 def style_point_d_lbl(
     d_lbl: DataLabel, number_format: str, *, fill_color: OoxmlColor | None = None
 ) -> None:
-    """Apply schema-ordered c:numFmt and optional solid borderless c:spPr on c:dLbl."""
+    """Apply schema-ordered c:numFmt and c:spPr (None writes empty <c:spPr/>) on c:dLbl."""
     el = cast(BaseOxmlElement, d_lbl._get_or_add_dLbl())
     _replace_children(
         el,
-        ("c:delete", "c:numFmt"),
-        (_el("c:numFmt", formatCode=number_format, sourceLinked="0"),),
-        _D_LBL_POST_NUM_FMT_TAGS,
+        ("c:delete", "c:numFmt", "c:spPr"),
+        (_el("c:numFmt", formatCode=number_format, sourceLinked="0"), _label_sp_pr_el(fill_color)),
+        _D_LBL_POST_SP_PR_TAGS,
     )
-    if fill_color is not None:
-        _set_label_sp_pr(el, fill_color, _D_LBL_POST_NUM_FMT_TAGS[1:])
 
 
 def set_d_lbls_fill(d_lbls: DataLabels, fill_color: OoxmlColor) -> None:
     """Apply solid borderless c:spPr on series-level c:dLbls in ECMA-376 schema order."""
-    _set_label_sp_pr(cast(BaseOxmlElement, d_lbls._element), fill_color, _D_LBLS_POST_SP_PR_TAGS)
+    _replace_children(
+        cast(BaseOxmlElement, d_lbls._element),
+        ("c:delete", "c:spPr"),
+        (_label_sp_pr_el(fill_color),),
+        _D_LBLS_POST_SP_PR_TAGS,
+    )

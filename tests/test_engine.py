@@ -490,7 +490,19 @@ def test_xml_safety_boundary() -> None:
 
     bad_payloads = [
         _json_bytes({"slides": [{**HEADER_SLIDE_RAW, "title": f"A{ch}B"}]})
-        for ch in ("\x00", "\x08", "\x0b", "\x0c", "\x1f", "\ufffe", "\uffff")
+        for ch in (
+            "\x00",
+            "\x08",
+            "\x0b",
+            "\x0c",
+            "\x1f",
+            "\x7f",
+            "\x80",
+            "\x9f",
+            "\u202e",
+            "\ufffe",
+            "\uffff",
+        )
     ]
     bad_payloads.append(
         _json_bytes({"slides": [{**HEADER_SLIDE_RAW, "title": "SURROGATE_MARKER"}]}).replace(

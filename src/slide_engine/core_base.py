@@ -44,7 +44,7 @@ from slide_engine._ooxml import (
 from slide_engine.models import (
     FiniteFloat,
     ImmutableSeq,
-    clean_text_lines,
+    normalize_notes_lines,
     validate_xml_text,
 )
 
@@ -589,7 +589,7 @@ class TableCell:
 
 
 def _border_pair(spec: TableBorderSpec | None) -> OoxmlBorder | None:
-    return None if spec is None else OoxmlBorder(spec.width_pt, SlideMaster.COLORS[spec.color])
+    return None if spec is None else OoxmlBorder(SlideMaster.COLORS[spec.color], spec.width_pt)
 
 
 def _apply_table_cell_style(cell: Any, style: TableCellStyle) -> None:
@@ -847,7 +847,7 @@ class ShapeBuilder:
     @staticmethod
     def set_speaker_notes(slide: Slide, notes: str) -> None:
         """Write styled speaker notes paragraphs to slide's native notesSlide without layout observation."""
-        lines = clean_text_lines(notes, keep_blank_lines=True)
+        lines = normalize_notes_lines(notes)
         _require(bool(lines), "Speaker notes must be a non-empty string.")
         tf = slide.notes_slide.notes_text_frame
         if tf is None:

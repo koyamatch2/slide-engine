@@ -1,7 +1,6 @@
 """Plugin data contract layer defining Pydantic V2 schemas, boundary types, and template specs."""
 
-from __future__ import annotations
-
+import inspect
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -19,7 +18,6 @@ from pydantic import (
     StringConstraints,
     TypeAdapter,
     model_validator,
-    validate_call,
 )
 
 __all__ = [
@@ -39,89 +37,76 @@ __all__ = [
     "StrictModel",
     "TemplateSpec",
     "UnitText",
-    "clean_text_lines",
     "normalize_key",
+    "normalize_notes_lines",
     "validate_xml_text",
 ]
 
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
-_XML_LINE_BREAKS: Final[str] = r"\r\n\x85\u2028\u2029"
+_XML_LINE_BREAKS: Final[str] = r"\r\n\u0085\u2028\u2029"
 _UNIT_TEXT_PATTERN: Final[str] = rf"^[^()（）{_XML_LINE_BREAKS}]+$"
-_LINE_BREAK_RE: Final[re.Pattern[str]] = re.compile(rf"[{_XML_LINE_BREAKS}]")
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVISIBLE_TRANS: Final[dict[int, int | None]] = str.maketrans("", "", "\u00ad\u200b\u2060\ufeff")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f"
+    r"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+    r"\ud800-\udfff\ufffe\uffff]"
 )
-_STRICT_CALL_CONFIG: Final[ConfigDict] = ConfigDict(strict=True)
 _VALIDATE_STRICT_INT: Final[Callable[[object], int]] = TypeAdapter(StrictInt).validate_python
 
 MAX_TEXT_LEN: Final[int] = 1000
 MAX_NOTES_LEN: Final[int] = 4000
 _MAX_RAW_LEN_MULTIPLIER: Final[int] = 2
-_NO_SPACE_AFTER_ASCII: Final[str] = "(-/["
-_NO_SPACE_BEFORE_ASCII: Final[str] = "),.;:!?%]"
+_WIDE_EAW: Final[frozenset[str]] = frozenset({"W", "F"})
 
 
-def _check_xml_chars(text: str) -> None:
+def validate_xml_text(text: str) -> None:
+    """Fail fast when text is not str or contains XML 1.0 forbidden or unsafe control chars."""
+    if not isinstance(text, str):
+        raise ValueError(f"Expected str, got {type(text).__name__}.")
     if _INVALID_XML_CHAR_RE.search(text):
-        raise ValueError("Text contains characters forbidden in XML 1.0.")
+        raise ValueError(
+            "Text contains characters forbidden in XML 1.0 or unsafe control characters."
+        )
 
 
 def _sanitize_inline(text: str) -> str:
-    _check_xml_chars(text)
+    validate_xml_text(text)
     return _TAB_RUN_RE.sub(" ", text.translate(_INVISIBLE_TRANS))
 
 
-@validate_call(config=_STRICT_CALL_CONFIG)
-def validate_xml_text(text: str) -> None:
-    """Fail fast when text is not str or contains characters forbidden in XML 1.0."""
-    _check_xml_chars(text)
-
-
-def _format_notes_paragraphs(cleaned: str) -> str:
-    return "\n\n".join(
-        "\n".join(grp)
-        for has_text, grp in groupby((line.strip() for line in cleaned.splitlines()), key=bool)
-        if has_text
-    )
-
-
-@validate_call(config=_STRICT_CALL_CONFIG)
-def clean_text_lines(value: str, *, keep_blank_lines: bool = False) -> tuple[str, ...]:
-    """Validate XML 1.0 safety and normalize invisible chars, tabs, and blank lines into clean lines."""
-    cleaned = _sanitize_inline(value)
-    if keep_blank_lines:
-        return tuple(_format_notes_paragraphs(cleaned).splitlines())
-    return tuple(s for line in cleaned.splitlines() if (s := line.strip()))
-
-
-def _needs_ascii_space(prev_ch: str, next_ch: str) -> bool:
-    return (
-        prev_ch.isascii()
-        and next_ch.isascii()
-        and prev_ch not in _NO_SPACE_AFTER_ASCII
-        and next_ch not in _NO_SPACE_BEFORE_ASCII
-    )
+def normalize_notes_lines(value: str) -> tuple[str, ...]:
+    """Validate XML safety and normalize speaker notes into lines with single blank separators."""
+    lines: list[str] = []
+    for has_text, grp in groupby(
+        (line.strip() for line in _sanitize_inline(value).splitlines()), key=bool
+    ):
+        if has_text:
+            if lines:
+                lines.append("")
+            lines.extend(grp)
+    return tuple(lines)
 
 
 def _format_single_line(cleaned: str) -> str:
     parts = [s for line in cleaned.splitlines() if (s := line.strip())]
     if not parts:
         return ""
-    return parts[0] + "".join(
-        f" {b}" if _needs_ascii_space(a[-1], b[0]) else b for a, b in pairwise(parts)
-    )
-
-
-def _format_unit_line(cleaned: str) -> str:
-    if _LINE_BREAK_RE.search(cleaned):
-        raise ValueError("Unit text must be a single-line string.")
-    return cleaned.strip()
+    result = [parts[0]]
+    for prev, nxt in pairwise(parts):
+        if (
+            unicodedata.east_asian_width(prev[-1]) not in _WIDE_EAW
+            and unicodedata.east_asian_width(nxt[0]) not in _WIDE_EAW
+        ):
+            result.append(" ")
+        result.append(nxt)
+    return "".join(result)
 
 
 def _text_validator(
-    formatter: Callable[[str], str], *, max_len: int = MAX_TEXT_LEN
+    formatter: Callable[[str], str],
+    *,
+    max_len: int = MAX_TEXT_LEN,
 ) -> BeforeValidator:
     raw_cap = max_len * _MAX_RAW_LEN_MULTIPLIER
 
@@ -136,15 +121,26 @@ def _text_validator(
 
 
 def _text_constraints(
-    *, max_len: int = MAX_TEXT_LEN, pattern: str | None = None
+    *,
+    max_len: int = MAX_TEXT_LEN,
+    pattern: str | None = None,
+    strip_whitespace: bool = False,
 ) -> StringConstraints:
-    return StringConstraints(strict=True, min_length=1, max_length=max_len, pattern=pattern)
+    return StringConstraints(
+        strict=True,
+        min_length=1,
+        max_length=max_len,
+        pattern=pattern,
+        strip_whitespace=strip_whitespace,
+    )
 
 
-@validate_call(config=_STRICT_CALL_CONFIG)
 def normalize_key(text: str) -> str:
-    """Normalize text for duplicate/equality checks using NFKC, stripping, and casefolding."""
-    return unicodedata.normalize("NFKC", text).strip().casefold()
+    """Normalize text for duplicate/equality checks via invisible stripping, NFKC, whitespace collapse, and casefold."""
+    if not isinstance(text, str):
+        raise ValueError(f"Expected str, got {type(text).__name__}.")
+    raw = text.translate(_INVISIBLE_TRANS)
+    return " ".join(unicodedata.normalize("NFKC", raw).split()).casefold()
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,17 +163,16 @@ type SafeText = Annotated[str, _text_constraints(), _text_validator(_format_sing
 type NotesText = Annotated[
     str,
     _text_constraints(max_len=MAX_NOTES_LEN),
-    _text_validator(_format_notes_paragraphs, max_len=MAX_NOTES_LEN),
+    _text_validator(lambda s: "\n".join(normalize_notes_lines(s)), max_len=MAX_NOTES_LEN),
 ]
 type AsciiText = Annotated[
     str,
-    _text_constraints(pattern=ASCII_PRINTABLE_PATTERN),
-    _text_validator(_format_single_line),
+    _text_constraints(pattern=ASCII_PRINTABLE_PATTERN, strip_whitespace=True),
 ]
 type UnitText = Annotated[
     str,
     _text_constraints(pattern=_UNIT_TEXT_PATTERN),
-    _text_validator(_format_unit_line),
+    _text_validator(lambda s: s.strip(" ")),
 ]
 type FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
@@ -187,7 +182,7 @@ type SlideLayoutType = Literal["cover", "section", "body"]
 
 
 class StrictModel(BaseModel):
-    """Immutable strict base model forbidding extra fields, coercion, and non-finite floats."""
+    """Immutable strict base model forbidding extra fields, type coercion, and non-finite floats."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False, strict=True)
 
@@ -225,7 +220,11 @@ class TemplateSpec(StrictModel):
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
         """Enforce structural consistency on declared plugin metadata."""
-        if self.payload_type is BasePayload or not self.payload_type.model_fields:
+        if (
+            self.payload_type is BasePayload
+            or inspect.isabstract(self.payload_type)
+            or not self.payload_type.model_fields
+        ):
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
@@ -236,5 +235,5 @@ class TemplateSpec(StrictModel):
                 ("uses_chart_rules", self.uses_chart_rules),
             ):
                 if enabled:
-                    raise ValueError(f"{flag} requires layout_type='body'.")
+                    raise ValueError(f"{flag} requires renders_header=True.")
         return self
