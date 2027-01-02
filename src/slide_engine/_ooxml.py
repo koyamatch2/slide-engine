@@ -79,7 +79,10 @@ _MIN_FONT_CENTIPOINTS: Final[int] = 100
 _MAX_FONT_CENTIPOINTS: Final[int] = 400_000
 _MAX_FONT_PT: Final[float] = 4000.0
 _MAX_LINE_WIDTH_PT: Final[float] = 1584.0
-_MAX_COORD_PT: Final[float] = 2_147_483_647.0
+_MAX_XSD_INT: Final[int] = 2_147_483_647
+_MAX_UNSIGNED_INT: Final[int] = 4_294_967_295
+_MAX_TEXT_MARGIN_PT: Final[float] = 4032.0
+_MAX_COORD_PT: Final[float] = float(_MAX_XSD_INT)
 
 
 def _require(condition: bool, message: str) -> None:
@@ -219,7 +222,7 @@ def apply_native_bullet(
     paragraph: _Paragraph, indent_pt: float, color: OoxmlColor, bullet_typeface: str
 ) -> None:
     """Apply hanging indent and OpenXML bullet properties before post-bullet paragraph elements."""
-    indent_emu = pt_length(indent_pt)
+    indent_emu = Pt(_check_pt(indent_pt, max_pt=_MAX_TEXT_MARGIN_PT))
     p_pr = paragraph._p.get_or_add_pPr()
     p_pr.set("marL", str(indent_emu))
     p_pr.set("indent", str(-indent_emu))
@@ -238,7 +241,7 @@ def apply_native_bullet(
 
 def set_first_slide_number(prs: PresentationType, first_num: int) -> None:
     """Set firstSlideNum on the presentation XML root."""
-    prs.element.set("firstSlideNum", str(_int(first_num)))
+    prs.element.set("firstSlideNum", str(_int(first_num, 0, _MAX_XSD_INT)))
 
 
 def insert_slidenum_field(paragraph: _Paragraph, slide_id: int) -> Font:
@@ -285,10 +288,11 @@ def apply_table_cell_borders(
 ) -> None:
     """Apply ECMA-376 ordered borders (lnL, lnR, lnT, lnB); None overwrites that side with <a:noFill/>."""
     sides = (("lnL", left), ("lnR", right), ("lnT", top), ("lnB", bottom))
+    borders = [_border_el(tag, border) for tag, border in sides]
     _replace_children(
         cell._tc.get_or_add_tcPr(),
         _TC_PR_BORDER_TAGS,
-        [_border_el(tag, border) for tag, border in sides],
+        borders,
         _TC_PR_POST_BORDER_TAGS,
     )
 
@@ -324,14 +328,18 @@ def split_combo_bar_line_chart(chart: Chart, bar_series_count: int) -> tuple[Val
         "split_combo_bar_line_chart requires at least 2 series.",
     )
     split_idx = _int(bar_series_count, 1, len(sers) - 1)
-    for tag in ("c:axId", "c:crossAx"):
-        for node in plot_area.iter(qn(tag)):
-            val = node.attrib["val"].removeprefix("-")
-            _require(
-                val not in _SECONDARY_AX_IDS,
-                f"Primary axis ID {val!r} collides with secondary axis ID.",
-            )
-            node.set("val", val)
+    ax_updates = [
+        (node, node.attrib["val"].removeprefix("-"))
+        for tag in ("c:axId", "c:crossAx")
+        for node in plot_area.iter(qn(tag))
+    ]
+    for _, val in ax_updates:
+        _require(
+            val not in _SECONDARY_AX_IDS,
+            f"Primary axis ID {val!r} collides with secondary axis ID.",
+        )
+    for node, val in ax_updates:
+        node.set("val", val)
 
     val_ax_1 = cast("CT_ValAx", val_axes[0])
     _replace_children(
@@ -394,7 +402,7 @@ def split_combo_bar_line_chart(chart: Chart, bar_series_count: int) -> tuple[Val
 
 def disable_point_invert_if_negative(series: _BaseSeries, point_idx: int) -> None:
     """Insert <c:invertIfNegative val='0'/> on a highlighted data point in schema order."""
-    idx = _int(point_idx)
+    idx = _int(point_idx, 0, _MAX_UNSIGNED_INT)
     d_pt = cast("BaseOxmlElement", series._element.get_or_add_dPt_for_point(idx))
     _replace_children(
         d_pt, ("c:invertIfNegative",), (_el("c:invertIfNegative", val="0"),), _D_PT_POST_INVERT_TAGS
