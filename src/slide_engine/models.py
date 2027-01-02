@@ -45,6 +45,9 @@ __all__ = [
 ASCII_PRINTABLE_PATTERN: Final[str] = r"^[\x20-\x7e]+$"
 _XML_LINE_BREAKS: Final[str] = r"\r\n\u0085\u2028\u2029"
 _UNIT_TEXT_PATTERN: Final[str] = rf"^[^()（）{_XML_LINE_BREAKS}]+$"
+_EDGE_INLINE_SPACE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"\A[^\S{_XML_LINE_BREAKS}]+|[^\S{_XML_LINE_BREAKS}]+\Z"
+)
 _TAB_RUN_RE: Final[re.Pattern[str]] = re.compile(r"\t+")
 _INVISIBLE_TRANS: Final[dict[int, int | None]] = str.maketrans("", "", "\u00ad\u200b\u2060\ufeff")
 _INVALID_XML_CHAR_RE: Final[re.Pattern[str]] = re.compile(
@@ -70,16 +73,15 @@ def validate_xml_text(text: str) -> None:
         )
 
 
-def _sanitize_inline(text: str) -> str:
+def _strip_invisibles(text: str) -> str:
     validate_xml_text(text)
-    return _TAB_RUN_RE.sub(" ", text.translate(_INVISIBLE_TRANS))
+    return text.translate(_INVISIBLE_TRANS)
 
 
-def normalize_notes_lines(value: str) -> tuple[str, ...]:
-    """Validate XML safety and normalize speaker notes into lines with single blank separators."""
+def _split_notes_cleaned(cleaned: str) -> tuple[str, ...]:
     lines: list[str] = []
     for has_text, grp in groupby(
-        (line.strip() for line in _sanitize_inline(value).splitlines()), key=bool
+        (line.strip() for line in _TAB_RUN_RE.sub(" ", cleaned).splitlines()), key=bool
     ):
         if has_text:
             if lines:
@@ -88,8 +90,13 @@ def normalize_notes_lines(value: str) -> tuple[str, ...]:
     return tuple(lines)
 
 
+def normalize_notes_lines(value: str) -> tuple[str, ...]:
+    """Validate XML safety and normalize speaker notes into lines with single blank separators."""
+    return _split_notes_cleaned(_strip_invisibles(value))
+
+
 def _format_single_line(cleaned: str) -> str:
-    parts = [s for line in cleaned.splitlines() if (s := line.strip())]
+    parts = [s for line in _TAB_RUN_RE.sub(" ", cleaned).splitlines() if (s := line.strip())]
     if not parts:
         return ""
     result = [parts[0]]
@@ -103,11 +110,12 @@ def _format_single_line(cleaned: str) -> str:
     return "".join(result)
 
 
-def _text_validator(
+def _text_meta(
     formatter: Callable[[str], str],
     *,
     max_len: int = MAX_TEXT_LEN,
-) -> BeforeValidator:
+    pattern: str | None = None,
+) -> tuple[StringConstraints, BeforeValidator]:
     raw_cap = max_len * _MAX_RAW_LEN_MULTIPLIER
 
     def _validate(value: object) -> object:
@@ -115,23 +123,11 @@ def _text_validator(
             return value
         if len(value) > raw_cap:
             raise ValueError(f"Raw text exceeds maximum allowed length of {raw_cap} characters.")
-        return formatter(_sanitize_inline(value))
+        return formatter(_strip_invisibles(value))
 
-    return BeforeValidator(_validate)
-
-
-def _text_constraints(
-    *,
-    max_len: int = MAX_TEXT_LEN,
-    pattern: str | None = None,
-    strip_whitespace: bool = False,
-) -> StringConstraints:
-    return StringConstraints(
-        strict=True,
-        min_length=1,
-        max_length=max_len,
-        pattern=pattern,
-        strip_whitespace=strip_whitespace,
+    return (
+        StringConstraints(strict=True, min_length=1, max_length=max_len, pattern=pattern),
+        BeforeValidator(_validate),
     )
 
 
@@ -159,20 +155,17 @@ class Quota:
 
 
 type ImmutableSeq[T] = Annotated[Sequence[T], AfterValidator(tuple)]
-type SafeText = Annotated[str, _text_constraints(), _text_validator(_format_single_line)]
+type SafeText = Annotated[str, *_text_meta(_format_single_line)]
 type NotesText = Annotated[
-    str,
-    _text_constraints(max_len=MAX_NOTES_LEN),
-    _text_validator(lambda s: "\n".join(normalize_notes_lines(s)), max_len=MAX_NOTES_LEN),
+    str, *_text_meta(lambda s: "\n".join(_split_notes_cleaned(s)), max_len=MAX_NOTES_LEN)
 ]
-type AsciiText = Annotated[
-    str,
-    _text_constraints(pattern=ASCII_PRINTABLE_PATTERN, strip_whitespace=True),
-]
+type AsciiText = Annotated[str, *_text_meta(str.strip, pattern=ASCII_PRINTABLE_PATTERN)]
 type UnitText = Annotated[
     str,
-    _text_constraints(pattern=_UNIT_TEXT_PATTERN),
-    _text_validator(lambda s: s.strip(" ")),
+    *_text_meta(
+        lambda s: _EDGE_INLINE_SPACE_RE.sub("", _TAB_RUN_RE.sub(" ", s)),
+        pattern=_UNIT_TEXT_PATTERN,
+    ),
 ]
 type FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 type NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0.0)]
@@ -220,11 +213,7 @@ class TemplateSpec(StrictModel):
     @model_validator(mode="after")
     def _validate_spec_contracts(self) -> Self:
         """Enforce structural consistency on declared plugin metadata."""
-        if (
-            self.payload_type is BasePayload
-            or inspect.isabstract(self.payload_type)
-            or not self.payload_type.model_fields
-        ):
+        if inspect.isabstract(self.payload_type) or not self.payload_type.model_fields:
             raise ValueError("payload_type must be a concrete BasePayload subclass with fields.")
         if self.supports_narrow_pane and not self.supports_split:
             raise ValueError("supports_narrow_pane requires supports_split=True.")
